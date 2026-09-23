@@ -1,0 +1,18 @@
+[package]
+name = "glyph-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Glyph session: coordinates store, crypto, and the iroh node"
+
+[dependencies]
+async-channel.workspace = true
+dirs.workspace = true
+glyph-crypto.workspace = true
+glyph-net.workspace = true
+glyph-protocol.workspace = true
+glyph-store.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

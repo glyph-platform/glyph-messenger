@@ -1,0 +1,90 @@
+mod app;
+mod call_window;
+mod prefs;
+
+use std::borrow::Cow;
+
+use gpui_kit::{AssetSource, SharedString};
+use tracing_subscriber::EnvFilter;
+
+gpui_kit::assets::icon_assets!(
+    ExtraIcons,
+    [
+        Users,
+        Phone,
+        PhoneCall,
+        PhoneOff,
+        PhoneIncoming,
+        Video,
+        VideoOff,
+        Paperclip,
+        Send,
+        MessageSquare,
+        MessagesSquare,
+        UserPlus,
+        Mic,
+        MicOff,
+        CheckCheck,
+        Image,
+        Maximize,
+        Minimize,
+        Volume2,
+        VolumeX,
+    ]
+);
+
+struct GlyphAssets;
+
+impl AssetSource for GlyphAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui_kit::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("glyph=info,glyph_net=info,iroh=warn")),
+        )
+        .init();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("glyph-net")
+        .build()
+        .expect("tokio runtime");
+    let handle = rt.handle().clone();
+    std::thread::Builder::new()
+        .name("glyph-tokio".into())
+        .spawn(move || {
+            let _keep = rt;
+            std::thread::park();
+        })
+        .expect("park tokio");
+
+    gpui_kit::application().with_assets(GlyphAssets).run(move |cx| {
+        gpui_kit::init(cx);
+        prefs::Preferences::init(cx);
+        let session = match handle.block_on(glyph_core::Session::start(None)) {
+            Ok(session) => session,
+            Err(err) => {
+                tracing::error!("failed to start session: {err:#}");
+                cx.quit();
+                return;
+            }
+        };
+        app::start(cx, session);
+    });
+}

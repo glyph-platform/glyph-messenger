@@ -1,0 +1,17 @@
+//! Application session: the façade the UI talks to.
+//!
+//! `Session` owns identity, the redb store, and the iroh node, and translates
+//! between [`AppCommand`] / [`AppEvent`] and the lower layers.
+
+mod error;
+mod events;
+mod session;
+
+pub use error::{CoreError, Result};
+pub use events::{AppCommand, AppEvent, CallPhase, ImportReport, StoreBackupData};
+pub use glyph_protocol::{
+    Attachment, BlobHash, CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId,
+    PresenceStatus, unix_now_ms,
+};
+pub use glyph_store::{ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile};
+pub use session::{Session, data_dir, downloads_glyph_dir, is_image_attachment};

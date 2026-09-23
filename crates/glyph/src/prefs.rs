@@ -1,0 +1,951 @@
+use std::path::PathBuf;
+
+use glyph_core::{
+    AppCommand, BlobHash, ChatId, ChatKind, ChatRecord, ContactRecord, EndpointId, MessageId,
+    MessageRecord, MessageStatus, PresenceStatus, Profile, StoreBackupData, unix_now_ms,
+};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use gpui_kit::component::setting::{
+    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+};
+use gpui_kit::component::{
+    ActiveTheme, Sizable, StyledExt, Theme, ThemeMode, WindowExt, h_flex, v_flex,
+};
+use gpui_kit::{
+    App, AppContext, ClipboardItem, Context, Global, Render, SharedString, Window, div,
+    prelude::*, px,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+const MIN_FONT: f32 = 12.0;
+const MAX_FONT: f32 = 22.0;
+const MIN_RADIUS: f32 = 0.0;
+const MAX_RADIUS: f32 = 16.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl AppearanceMode {
+    fn as_key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        match key {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub appearance: AppearanceMode,
+    pub font_size: f32,
+    pub radius: f32,
+    pub shadow: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self { appearance: AppearanceMode::System, font_size: 16.0, radius: 8.0, shadow: true }
+    }
+}
+
+impl Global for Preferences {}
+
+impl Preferences {
+    pub fn path() -> PathBuf {
+        glyph_core::data_dir().join("settings.json")
+    }
+
+    pub fn load() -> Self {
+        match std::fs::read_to_string(Self::path()) {
+            Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_vec_pretty(self)?)?;
+        Ok(())
+    }
+
+    pub fn global(cx: &App) -> &Self {
+        cx.global()
+    }
+
+    pub fn global_mut(cx: &mut App) -> &mut Self {
+        cx.global_mut()
+    }
+
+    pub fn init(cx: &mut App) {
+        let prefs = Self::load();
+        prefs.apply(None, cx);
+        cx.set_global(prefs);
+    }
+
+    pub fn apply(&self, window: Option<&mut Window>, cx: &mut App) {
+        match self.appearance {
+            AppearanceMode::System => Theme::sync_system_appearance(window, cx),
+            AppearanceMode::Light => Theme::change(ThemeMode::Light, window, cx),
+            AppearanceMode::Dark => Theme::change(ThemeMode::Dark, window, cx),
+        }
+        {
+            let theme = Theme::global_mut(cx);
+            theme.font_size = px(self.font_size.clamp(MIN_FONT, MAX_FONT));
+            theme.radius = px(self.radius.clamp(MIN_RADIUS, MAX_RADIUS));
+            theme.radius_lg = px((self.radius + 4.0).clamp(MIN_RADIUS, MAX_RADIUS + 4.0));
+            theme.shadow = self.shadow;
+        }
+        Theme::sync_base(cx);
+        cx.refresh_windows();
+    }
+
+    pub fn update(cx: &mut App, edit: impl FnOnce(&mut Self)) {
+        edit(cx.global_mut::<Self>());
+        let snapshot = cx.global::<Self>().clone();
+        snapshot.apply(None, cx);
+        if let Err(err) = snapshot.save() {
+            tracing::warn!("failed to write settings: {err:#}");
+        }
+    }
+}
+
+pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
+    Settings::new("glyph-settings")
+        .sidebar_width(px(200.))
+        .page(
+            SettingPage::new("Appearance")
+                .icon(IconName::Sun)
+                .description("Theme, type size, and surface treatment.")
+                .default_open(true)
+                .group(
+                    SettingGroup::new()
+                        .title("Theme")
+                        .item(
+                            SettingItem::new(
+                                "Color mode",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("system".into(), "System".into()),
+                                        ("light".into(), "Light".into()),
+                                        ("dark".into(), "Dark".into()),
+                                    ],
+                                    |cx| {
+                                        SharedString::from(
+                                            Preferences::global(cx).appearance.as_key(),
+                                        )
+                                    },
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.appearance = AppearanceMode::from_key(&value);
+                                        });
+                                    },
+                                )
+                                .default_value(SharedString::from(
+                                    AppearanceMode::System.as_key(),
+                                )),
+                            )
+                            .description("Follow the desktop appearance, or lock light/dark.")
+                            .keywords(["theme", "dark", "light", "system"]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Font size",
+                                SettingField::number_input(
+                                    NumberFieldOptions { min: MIN_FONT as f64, max: MAX_FONT as f64, step: 1.0 },
+                                    |cx| Preferences::global(cx).font_size as f64,
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.font_size =
+                                                (value as f32).clamp(MIN_FONT, MAX_FONT);
+                                        });
+                                    },
+                                )
+                                .default_value(16.0),
+                            )
+                            .description("Base UI size, in pixels.")
+                            .keywords(["type", "scale", "text"]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Surfaces")
+                        .item(
+                            SettingItem::new(
+                                "Corner radius",
+                                SettingField::number_input(
+                                    NumberFieldOptions {
+                                        min: MIN_RADIUS as f64,
+                                        max: MAX_RADIUS as f64,
+                                        step: 1.0,
+                                    },
+                                    |cx| Preferences::global(cx).radius as f64,
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.radius =
+                                                (value as f32).clamp(MIN_RADIUS, MAX_RADIUS);
+                                        });
+                                    },
+                                )
+                                .default_value(8.0),
+                            )
+                            .description("Rounding on buttons, inputs, and bubbles.")
+                            .keywords(["round", "radius"]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Shadows",
+                                SettingField::switch(
+                                    |cx| Preferences::global(cx).shadow,
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| prefs.shadow = value);
+                                    },
+                                )
+                                .default_value(true),
+                            )
+                            .description("Elevation on dialogs, menus, and sheets.")
+                            .keywords(["shadow", "depth"]),
+                        ),
+                ),
+        )
+        .page(
+            SettingPage::new("Data")
+                .icon(IconName::Folder)
+                .description("Local files and a backup of appearance settings.")
+                .group(
+                    SettingGroup::new()
+                        .title("Storage")
+                        .item(
+                            SettingItem::new(
+                                "Data folder",
+                                SettingField::render(|_, _, cx| {
+                                    let path = glyph_core::data_dir().display().to_string();
+                                    h_flex().gap_2().items_center().child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(path.clone()),
+                                    ).child(
+                                        Button::new("copy-data-dir")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Copy)
+                                            .tooltip("Copy path")
+                                            .on_click(move |_, window, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    path.clone(),
+                                                ));
+                                                window.push_notification("path copied", cx);
+                                            }),
+                                    )
+                                }),
+                            )
+                            .description(
+                                "Identity, chats, media, and settings.json are stored here.",
+                            )
+                            .keywords(["folder", "path", "directory"]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Backup")
+                        .item(
+                            SettingItem::new(
+                                "Export backup",
+                                SettingField::render({
+                                    let commands = commands.clone();
+                                    move |_, _, _| {
+                                        let commands = commands.clone();
+                                        Button::new("backup-settings")
+                                            .primary()
+                                            .label("Backup…")
+                                            .on_click(move |_, window, cx| {
+                                                open_backup_dialog(window, cx, commands.clone());
+                                            })
+                                    }
+                                }),
+                            )
+                            .description(
+                                "Сохраните профиль, историю чатов или настройки оформления в JSON.",
+                            )
+                            .keywords(["backup", "export", "json", "save", "бекап"]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Restore backup",
+                                SettingField::render({
+                                    let commands = commands.clone();
+                                    move |_, _, _| {
+                                        let commands = commands.clone();
+                                        Button::new("restore-settings")
+                                            .label("Restore…")
+                                            .on_click(move |_, window, cx| {
+                                                do_restore(window, cx, commands.clone());
+                                            })
+                                    }
+                                }),
+                            )
+                            .description("Восстановите профиль, чаты или настройки из резервной копии.")
+                            .keywords(["restore", "import", "json", "восстановление"]),
+                        ),
+                ),
+        )
+}
+
+pub struct BackupPickerState {
+    pub include_profile: bool,
+    pub include_chats: bool,
+    pub include_settings: bool,
+}
+
+impl Render for BackupPickerState {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let profile = self.include_profile;
+        let chats = self.include_chats;
+        let settings = self.include_settings;
+
+        v_flex()
+            .gap_2()
+            .w_full()
+            .child(
+                h_flex()
+                    .id("opt-profile")
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .p_2_5()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(if profile { cx.theme().primary } else { cx.theme().border })
+                    .bg(if profile { cx.theme().primary.opacity(0.08) } else { cx.theme().background })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.include_profile = !this.include_profile;
+                        cx.notify();
+                    }))
+                    .child(
+                        v_flex()
+                            .child(div().text_sm().font_medium().child("Профиль"))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Имя пользователя, статус и информация о себе")),
+                    )
+                    .child(
+                        Checkbox::new("chk-profile")
+                            .checked(profile)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.include_profile = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .id("opt-chats")
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .p_2_5()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(if chats { cx.theme().primary } else { cx.theme().border })
+                    .bg(if chats { cx.theme().primary.opacity(0.08) } else { cx.theme().background })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.include_chats = !this.include_chats;
+                        cx.notify();
+                    }))
+                    .child(
+                        v_flex()
+                            .child(div().text_sm().font_medium().child("Чаты"))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Диалоги, группы, сообщения и контакты")),
+                    )
+                    .child(
+                        Checkbox::new("chk-chats")
+                            .checked(chats)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.include_chats = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .id("opt-settings")
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .p_2_5()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(if settings { cx.theme().primary } else { cx.theme().border })
+                    .bg(if settings { cx.theme().primary.opacity(0.08) } else { cx.theme().background })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.include_settings = !this.include_settings;
+                        cx.notify();
+                    }))
+                    .child(
+                        v_flex()
+                            .child(div().text_sm().font_medium().child("Настройки"))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Оформление, тема, размер шрифта и тени")),
+                    )
+                    .child(
+                        Checkbox::new("chk-settings")
+                            .checked(settings)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.include_settings = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+}
+
+fn open_backup_dialog(window: &mut Window, cx: &mut App, commands: mpsc::Sender<AppCommand>) {
+    let picker = cx.new(|_| BackupPickerState {
+        include_profile: true,
+        include_chats: true,
+        include_settings: true,
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        let picker = picker.clone();
+        let commands = commands.clone();
+        dialog
+            .child(
+                DialogHeader::new()
+                    .child(DialogTitle::new().child("Резервное копирование"))
+                    .child(DialogDescription::new().child("Выберите данные для включения в резервную копию:")),
+            )
+            .child(picker.clone())
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("backup-cancel")
+                            .outline()
+                            .label("Отмена")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("backup-ok")
+                            .primary()
+                            .label("Экспорт…")
+                            .on_click(move |_, window, cx| {
+                                let profile = picker.read(cx).include_profile;
+                                let chats = picker.read(cx).include_chats;
+                                let settings = picker.read(cx).include_settings;
+                                if !profile && !chats && !settings {
+                                    window.push_notification("Выберите хотя бы один пункт для бекапа", cx);
+                                    return;
+                                }
+                                window.close_dialog(cx);
+                                do_backup(window, cx, commands.clone(), profile, chats, settings);
+                            }),
+                    ),
+            )
+    });
+}
+
+fn do_backup(
+    window: &mut Window,
+    cx: &mut App,
+    commands: mpsc::Sender<AppCommand>,
+    include_profile: bool,
+    include_chats: bool,
+    include_settings: bool,
+) {
+    let settings = if include_settings {
+        Some(Preferences::global(cx).clone())
+    } else {
+        None
+    };
+    window
+        .spawn(cx, async move |cx| {
+            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+            let _ = commands
+                .send(AppCommand::ExportStoreBackup {
+                    include_profile,
+                    include_chats,
+                    reply: reply_tx,
+                })
+                .await;
+            let store_data = match reply_rx.await {
+                Ok(Ok(data)) => data,
+                Ok(Err(err)) => {
+                    let _ = cx.update(|window, cx| {
+                        window.push_notification(format!("Ошибка экспорта данных: {err}"), cx);
+                    });
+                    return;
+                }
+                Err(_) => {
+                    let _ = cx.update(|window, cx| {
+                        window.push_notification("Служба сессии не ответила", cx);
+                    });
+                    return;
+                }
+            };
+
+            let backup_file = build_backup_file(store_data, settings);
+            let json_bytes = match serde_json::to_vec_pretty(&backup_file) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    let _ = cx.update(|window, cx| {
+                        window.push_notification(format!("Ошибка сериализации бекапа: {err}"), cx);
+                    });
+                    return;
+                }
+            };
+
+            let path = cx
+                .background_spawn(async {
+                    rfd::FileDialog::new()
+                        .set_file_name("glyph-backup.json")
+                        .add_filter("JSON", &["json"])
+                        .save_file()
+                })
+                .await;
+
+            let Some(path) = path else { return };
+            let result = std::fs::write(&path, json_bytes);
+            let _ = cx.update(|window, cx| match result {
+                Ok(()) => {
+                    window.push_notification(
+                        format!("Бекап сохранен в {}", path.display()),
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    window.push_notification(format!("Ошибка записи файла: {err}"), cx);
+                }
+            });
+        })
+        .detach();
+}
+
+fn do_restore(
+    window: &mut Window,
+    cx: &mut App,
+    commands: mpsc::Sender<AppCommand>,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            let path = cx
+                .background_spawn(async {
+                    rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file()
+                })
+                .await;
+            let Some(path) = path else { return };
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(err) => {
+                    let _ = cx.update(|window, cx| {
+                        window.push_notification(format!("Ошибка чтения файла: {err}"), cx);
+                    });
+                    return;
+                }
+            };
+
+            let (store_data, settings_opt) = if let Ok(backup) = serde_json::from_str::<BackupFile>(&raw) {
+                (parse_store_backup(&backup), backup.settings)
+            } else if let Ok(legacy_prefs) = serde_json::from_str::<Preferences>(&raw) {
+                (StoreBackupData::default(), Some(legacy_prefs))
+            } else {
+                let _ = cx.update(|window, cx| {
+                    window.push_notification("Неверный формат файла резервной копии", cx);
+                });
+                return;
+            };
+
+            let settings_restored = if let Some(prefs) = settings_opt {
+                let _ = cx.update(|window, cx| {
+                    *Preferences::global_mut(cx) = prefs.clone();
+                    prefs.apply(Some(window), cx);
+                    let _ = prefs.save();
+                });
+                true
+            } else {
+                false
+            };
+
+            let has_store_data = store_data.profile.is_some()
+                || store_data.chats.is_some()
+                || store_data.contacts.is_some()
+                || store_data.messages.is_some();
+
+            let report_opt = if has_store_data {
+                let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+                let _ = commands
+                    .send(AppCommand::ImportStoreBackup {
+                        data: store_data,
+                        reply: reply_tx,
+                    })
+                    .await;
+                reply_rx.await.ok().and_then(|res| res.ok())
+            } else {
+                None
+            };
+
+            let _ = cx.update(|window, cx| {
+                let mut parts = Vec::new();
+                if settings_restored {
+                    parts.push("настройки".to_string());
+                }
+                if let Some(report) = report_opt {
+                    if report.profile_imported {
+                        parts.push("профиль".to_string());
+                    }
+                    if report.chats_imported > 0 || report.messages_imported > 0 {
+                        parts.push(format!(
+                            "чаты ({}) и сообщения ({})",
+                            report.chats_imported, report.messages_imported
+                        ));
+                    }
+                    if report.contacts_imported > 0 {
+                        parts.push(format!("контакты ({})", report.contacts_imported));
+                    }
+                }
+                if parts.is_empty() {
+                    window.push_notification(
+                        "Резервная копия не содержит данных для восстановления",
+                        cx,
+                    );
+                } else {
+                    window.push_notification(
+                        format!("Восстановлено: {}", parts.join(", ")),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BackupFile {
+    #[serde(default = "default_backup_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub timestamp_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ProfileBackupJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chats: Option<Vec<ChatBackupJson>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<MessageBackupJson>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contacts: Option<Vec<ContactBackupJson>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Preferences>,
+}
+
+fn default_backup_version() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProfileBackupJson {
+    pub display_name: String,
+    pub bio: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_hash: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatBackupJson {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+    pub members: Vec<String>,
+    pub created_ms: u64,
+    pub last_message_ms: u64,
+    pub last_preview: String,
+    pub unread: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MessageBackupJson {
+    pub id: String,
+    pub chat_id: String,
+    pub sender: String,
+    pub body: String,
+    pub timestamp_ms: u64,
+    pub status: String,
+    pub outgoing: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ContactBackupJson {
+    pub endpoint_id: String,
+    pub display_name: String,
+    pub bio: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    pub addrs: Vec<String>,
+    pub added_ms: u64,
+    pub last_seen_ms: u64,
+}
+
+fn build_backup_file(data: StoreBackupData, settings: Option<Preferences>) -> BackupFile {
+    let profile = data.profile.map(|p| ProfileBackupJson {
+        display_name: p.display_name,
+        bio: p.bio,
+        status: p.status,
+        avatar_hash: p.avatar_hash.map(|h| h.to_string()),
+    });
+    let chats = data.chats.map(|list| {
+        list.into_iter()
+            .map(|c| ChatBackupJson {
+                id: c.id.to_string(),
+                kind: match c.kind {
+                    ChatKind::Direct => "direct".into(),
+                    ChatKind::Group => "group".into(),
+                },
+                title: c.title,
+                peer: c.peer.map(|p| p.to_string()),
+                members: c.members.into_iter().map(|m| m.to_string()).collect(),
+                created_ms: c.created_ms,
+                last_message_ms: c.last_message_ms,
+                last_preview: c.last_preview,
+                unread: c.unread,
+            })
+            .collect()
+    });
+    let messages = data.messages.map(|list| {
+        list.into_iter()
+            .map(|m| MessageBackupJson {
+                id: m.id.to_string(),
+                chat_id: m.chat_id.to_string(),
+                sender: m.sender.to_string(),
+                body: m.body,
+                timestamp_ms: m.timestamp_ms,
+                status: match m.status {
+                    MessageStatus::Pending => "Pending".into(),
+                    MessageStatus::Sent => "Sent".into(),
+                    MessageStatus::Delivered => "Delivered".into(),
+                    MessageStatus::Read => "Read".into(),
+                    MessageStatus::Failed => "Failed".into(),
+                },
+                outgoing: m.outgoing,
+            })
+            .collect()
+    });
+    let contacts = data.contacts.map(|list| {
+        list.into_iter()
+            .map(|c| ContactBackupJson {
+                endpoint_id: c.endpoint_id.to_string(),
+                display_name: c.display_name,
+                bio: c.bio,
+                status: c.status,
+                avatar_hash: c.avatar_hash.map(|h| h.to_string()),
+                relay_url: c.relay_url,
+                addrs: c.addrs,
+                added_ms: c.added_ms,
+                last_seen_ms: c.last_seen_ms,
+            })
+            .collect()
+    });
+    BackupFile {
+        version: 1,
+        timestamp_ms: unix_now_ms(),
+        profile,
+        chats,
+        messages,
+        contacts,
+        settings,
+    }
+}
+
+fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
+    let profile = file.profile.as_ref().map(|p| Profile {
+        display_name: p.display_name.clone(),
+        bio: p.bio.clone(),
+        status: p.status.clone(),
+        avatar_hash: p.avatar_hash.as_deref().and_then(|s| s.parse::<BlobHash>().ok()),
+    });
+    let chats = file.chats.as_ref().map(|list| {
+        list.iter()
+            .filter_map(|c| {
+                let id = c.id.parse::<ChatId>().ok()?;
+                let kind = if c.kind == "group" {
+                    ChatKind::Group
+                } else {
+                    ChatKind::Direct
+                };
+                let peer = c.peer.as_deref().and_then(|p| p.parse::<EndpointId>().ok());
+                let members = c
+                    .members
+                    .iter()
+                    .filter_map(|m| m.parse::<EndpointId>().ok())
+                    .collect();
+                Some(ChatRecord {
+                    id,
+                    kind,
+                    title: c.title.clone(),
+                    peer,
+                    members,
+                    created_ms: c.created_ms,
+                    last_message_ms: c.last_message_ms,
+                    last_preview: c.last_preview.clone(),
+                    unread: c.unread,
+                })
+            })
+            .collect()
+    });
+    let messages = file.messages.as_ref().map(|list| {
+        list.iter()
+            .filter_map(|m| {
+                let id = m.id.parse::<MessageId>().ok()?;
+                let chat_id = m.chat_id.parse::<ChatId>().ok()?;
+                let sender = m.sender.parse::<EndpointId>().ok()?;
+                let status = match m.status.as_str() {
+                    "Pending" => MessageStatus::Pending,
+                    "Sent" => MessageStatus::Sent,
+                    "Delivered" => MessageStatus::Delivered,
+                    "Read" => MessageStatus::Read,
+                    _ => MessageStatus::Failed,
+                };
+                Some(MessageRecord {
+                    id,
+                    chat_id,
+                    sender,
+                    body: m.body.clone(),
+                    timestamp_ms: m.timestamp_ms,
+                    status,
+                    outgoing: m.outgoing,
+                    attachments: Vec::new(),
+                })
+            })
+            .collect()
+    });
+    let contacts = file.contacts.as_ref().map(|list| {
+        list.iter()
+            .filter_map(|c| {
+                let endpoint_id = c.endpoint_id.parse::<EndpointId>().ok()?;
+                let avatar_hash =
+                    c.avatar_hash.as_deref().and_then(|s| s.parse::<BlobHash>().ok());
+                Some(ContactRecord {
+                    endpoint_id,
+                    display_name: c.display_name.clone(),
+                    bio: c.bio.clone(),
+                    status: c.status.clone(),
+                    avatar_hash,
+                    relay_url: c.relay_url.clone(),
+                    addrs: c.addrs.clone(),
+                    presence: PresenceStatus::Offline,
+                    added_ms: c.added_ms,
+                    last_seen_ms: c.last_seen_ms,
+                })
+            })
+            .collect()
+    });
+    StoreBackupData {
+        profile,
+        chats,
+        messages,
+        contacts,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_json_roundtrip() {
+        let prefs = Preferences {
+            appearance: AppearanceMode::Dark,
+            font_size: 18.0,
+            radius: 6.0,
+            shadow: false,
+        };
+        let raw = serde_json::to_string(&prefs).unwrap();
+        let parsed: Preferences = serde_json::from_str(&raw).unwrap();
+        assert_eq!(prefs, parsed);
+    }
+
+    #[test]
+    fn backup_file_roundtrip() {
+        let file = BackupFile {
+            version: 1,
+            timestamp_ms: 12345,
+            profile: Some(ProfileBackupJson {
+                display_name: "Alice".into(),
+                bio: "Bio".into(),
+                status: "Online".into(),
+                avatar_hash: None,
+            }),
+            chats: Some(vec![ChatBackupJson {
+                id: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".into(),
+                kind: "direct".into(),
+                title: "Alice".into(),
+                peer: Some("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".into()),
+                members: vec![],
+                created_ms: 100,
+                last_message_ms: 200,
+                last_preview: "hi".into(),
+                unread: 0,
+            }]),
+            messages: Some(vec![]),
+            contacts: Some(vec![]),
+            settings: Some(Preferences::default()),
+        };
+        let raw = serde_json::to_string(&file).unwrap();
+        let parsed: BackupFile = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.profile.as_ref().unwrap().display_name, "Alice");
+        assert_eq!(parsed.chats.as_ref().unwrap().len(), 1);
+        assert!(parsed.settings.is_some());
+
+        let store_data = parse_store_backup(&parsed);
+        assert_eq!(store_data.profile.unwrap().display_name, "Alice");
+        assert_eq!(store_data.chats.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn selective_backup_only_profile_and_settings() {
+        let file = BackupFile {
+            version: 1,
+            timestamp_ms: 100,
+            profile: Some(ProfileBackupJson {
+                display_name: "Bob".into(),
+                bio: "".into(),
+                status: "".into(),
+                avatar_hash: None,
+            }),
+            chats: None,
+            messages: None,
+            contacts: None,
+            settings: Some(Preferences::default()),
+        };
+        let raw = serde_json::to_string(&file).unwrap();
+        let parsed: BackupFile = serde_json::from_str(&raw).unwrap();
+        assert!(parsed.chats.is_none());
+        assert!(parsed.profile.is_some());
+        assert!(parsed.settings.is_some());
+    }
+}

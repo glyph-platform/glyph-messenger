@@ -1,0 +1,259 @@
+use std::path::Path;
+
+use glyph_crypto::Identity;
+use glyph_protocol::{ALPN, CALL_ALPN, ChatId, EndpointId, InviteTicket};
+use iroh::Endpoint;
+use iroh::endpoint::presets;
+use iroh::protocol::Router;
+use tokio::sync::mpsc;
+use tracing::info;
+
+use crate::addr::ticket_from_endpoint;
+use crate::blobs::BlobStore;
+use crate::call::CallProtocol;
+use crate::dm::DirectProtocol;
+use crate::error::{NetError, Result};
+use crate::events::{NetCommand, NetEvent};
+use crate::gossip::GossipRooms;
+
+pub struct Node {
+    pub events: async_channel::Receiver<NetEvent>,
+    cmd_tx: mpsc::Sender<NetCommand>,
+    pub endpoint_id: EndpointId,
+}
+
+pub struct NodeConfig {
+    pub identity: Identity,
+    pub display_name: String,
+    pub data_dir: std::path::PathBuf,
+}
+
+impl Node {
+    pub async fn start(config: NodeConfig) -> Result<Self> {
+        let (event_tx, event_rx) = async_channel::bounded(256);
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
+
+        let endpoint = Endpoint::builder(presets::N0)
+            .secret_key(config.identity.secret().clone())
+            .alpns(vec![
+                ALPN.to_vec(),
+                CALL_ALPN.to_vec(),
+                iroh_gossip::ALPN.to_vec(),
+                iroh_blobs::ALPN.to_vec(),
+            ])
+            .bind()
+            .await?;
+
+        let _ = endpoint.online().await;
+        let endpoint_id = config.identity.endpoint_id();
+        info!(%endpoint_id, "endpoint bound");
+
+        let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
+        let blobs = BlobStore::open(&config.data_dir.join("blobs")).await?;
+        let blobs_proto = blobs.protocol();
+
+        let dm = DirectProtocol::new(
+            config.identity.clone(),
+            config.display_name.clone(),
+            endpoint.clone(),
+            event_tx.clone(),
+        );
+        let rooms = GossipRooms::new(gossip.clone(), event_tx.clone());
+        let calls = CallProtocol::new(endpoint.clone(), event_tx.clone());
+
+        let router = Router::builder(endpoint.clone())
+            .accept(ALPN, dm.clone())
+            .accept(CALL_ALPN, calls.clone())
+            .accept(iroh_gossip::ALPN, gossip)
+            .accept(iroh_blobs::ALPN, blobs_proto)
+            .spawn();
+
+        let ticket =
+            ticket_from_endpoint(&config.identity, &endpoint.addr(), config.display_name.clone())?;
+        let _ = event_tx.send(NetEvent::Listening { endpoint_id, ticket: ticket.clone() }).await;
+
+        tokio::spawn(command_loop(
+            cmd_rx,
+            dm,
+            rooms,
+            blobs,
+            calls,
+            endpoint.clone(),
+            router,
+            event_tx,
+        ));
+
+        Ok(Self { events: event_rx, cmd_tx, endpoint_id })
+    }
+
+    pub fn commands(&self) -> mpsc::Sender<NetCommand> {
+        self.cmd_tx.clone()
+    }
+
+    pub async fn send_direct(&self, peer: EndpointId, packed: Vec<u8>) -> Result<()> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(NetCommand::SendDirect { peer, packed, reply: Some(reply) })
+            .await
+            .map_err(|_| NetError::Closed)?;
+        rx.await.map_err(|_| NetError::Closed)?
+    }
+
+    pub async fn connect_ticket(&self, ticket: InviteTicket) -> Result<()> {
+        self.cmd_tx.send(NetCommand::Connect { ticket }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn join_group(&self, chat_id: ChatId, bootstrap: Vec<EndpointId>) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::JoinGroup { chat_id, bootstrap })
+            .await
+            .map_err(|_| NetError::Closed)
+    }
+
+    pub async fn broadcast(&self, chat_id: ChatId, packed: Vec<u8>) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::Broadcast { chat_id, packed })
+            .await
+            .map_err(|_| NetError::Closed)
+    }
+
+    pub async fn put_blob(&self, bytes: Vec<u8>) -> Result<[u8; 32]> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(NetCommand::PutBlob { bytes, reply })
+            .await
+            .map_err(|_| NetError::Closed)?;
+        rx.await.map_err(|_| NetError::Closed)?.map_err(NetError::Other)
+    }
+
+    pub async fn fetch_blob(
+        &self,
+        hash: [u8; 32],
+        from: EndpointId,
+        dest: std::path::PathBuf,
+    ) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::FetchBlob { hash, from, dest })
+            .await
+            .map_err(|_| NetError::Closed)
+    }
+
+    pub async fn dial_call(&self, peer: EndpointId) -> Result<()> {
+        self.cmd_tx.send(NetCommand::DialCall { peer }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn hangup_call(&self) -> Result<()> {
+        self.cmd_tx.send(NetCommand::HangupCall).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn mute_call(&self, muted: bool) -> Result<()> {
+        self.cmd_tx.send(NetCommand::MuteCall { muted }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn shutdown(&self) -> Result<()> {
+        self.cmd_tx.send(NetCommand::Shutdown).await.map_err(|_| NetError::Closed)
+    }
+}
+
+async fn command_loop(
+    mut cmds: mpsc::Receiver<NetCommand>,
+    dm: DirectProtocol,
+    rooms: GossipRooms,
+    blobs: BlobStore,
+    calls: CallProtocol,
+    endpoint: Endpoint,
+    router: Router,
+    events: async_channel::Sender<NetEvent>,
+) {
+    while let Some(cmd) = cmds.recv().await {
+        match cmd {
+            NetCommand::SendDirect { peer, packed, reply } => {
+                let res = dm.send(peer, packed).await;
+                if let Err(ref err) = res {
+                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                }
+                if let Some(reply) = reply {
+                    let _ = reply.send(res);
+                }
+            }
+            NetCommand::Connect { ticket } => match crate::addr::endpoint_addr_from_ticket(&ticket)
+            {
+                Ok(addr) => {
+                    if let Err(err) = dm.connect_peer(addr).await {
+                        let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                    }
+                }
+                Err(err) => {
+                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                }
+            },
+            NetCommand::JoinGroup { chat_id, bootstrap } => {
+                if let Err(err) = rooms.join(chat_id, bootstrap).await {
+                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                }
+            }
+            NetCommand::Broadcast { chat_id, packed } => {
+                if let Err(err) = rooms.broadcast(chat_id, packed).await {
+                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                }
+            }
+            NetCommand::PutBlob { bytes, reply } => {
+                let result = blobs.put(&bytes).await.map_err(|e| e.to_string());
+                if let Ok(hash) = result {
+                    let _ =
+                        events.send(NetEvent::FileStored { hash, size: bytes.len() as u64 }).await;
+                    let _ = reply.send(Ok(hash));
+                } else if let Err(err) = result {
+                    let _ = events.send(NetEvent::Error { message: err.clone() }).await;
+                    let _ = reply.send(Err(err));
+                }
+            }
+            NetCommand::FetchBlob { hash, from, dest } => {
+                match blobs.fetch(hash, from, &endpoint).await {
+                    Ok(bytes) => {
+                        if let Some(parent) = dest.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        if let Err(err) = std::fs::write(&dest, &bytes) {
+                            let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                        } else {
+                            let _ = events.send(NetEvent::BlobReady { hash, path: dest }).await;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                    }
+                }
+            }
+            NetCommand::DialCall { peer } => {
+                if let Err(err) = calls.dial(peer).await {
+                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                }
+            }
+            NetCommand::HangupCall => {
+                calls.hangup().await;
+            }
+            NetCommand::MuteCall { muted } => {
+                calls.set_muted(muted).await;
+            }
+            NetCommand::Shutdown => {
+                let _ = router.shutdown().await;
+                break;
+            }
+        }
+    }
+}
+
+pub fn default_data_dir() -> std::path::PathBuf {
+    dirs_fallback().join("glyph")
+}
+
+fn dirs_fallback() -> std::path::PathBuf {
+    std::env::var_os("GLYPH_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            #[allow(deprecated)]
+            std::env::home_dir().map(|h| h.join(".local/share"))
+        })
+        .unwrap_or_else(|| Path::new(".").join("data"))
+}

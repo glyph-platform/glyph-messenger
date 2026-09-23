@@ -1,0 +1,17 @@
+[package]
+name = "glyph-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Cap'n Proto wire protocol for the Glyph messenger"
+
+[dependencies]
+blake3.workspace = true
+capnp.workspace = true
+data-encoding.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+capnpc.workspace = true

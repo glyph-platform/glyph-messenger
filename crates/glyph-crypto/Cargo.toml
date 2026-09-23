@@ -1,0 +1,17 @@
+[package]
+name = "glyph-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Identity and signatures for Glyph. One Ed25519 key is both the iroh endpoint id and the application signing key."
+
+[dependencies]
+glyph-protocol.workspace = true
+iroh-base.workspace = true
+openmls.workspace = true
+openmls_basic_credential.workspace = true
+openmls_rust_crypto.workspace = true
+openmls_traits.workspace = true
+thiserror.workspace = true
+tls_codec.workspace = true

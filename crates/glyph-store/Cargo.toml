@@ -1,0 +1,13 @@
+[package]
+name = "glyph-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Local persistence for Glyph (redb)"
+
+[dependencies]
+glyph-protocol.workspace = true
+redb.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

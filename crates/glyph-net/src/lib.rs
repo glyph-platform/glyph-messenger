@@ -1,0 +1,26 @@
+//! Iroh-backed networking for Glyph.
+//!
+//! ALPNs on one [`iroh::Endpoint`]:
+//! - `glyph/dm/1` — signed 1:1 streams
+//! - `glyph/call/1` — voice media
+//! - iroh-gossip — group rooms
+//! - iroh-blobs — BLAKE3 file transfer
+
+mod addr;
+mod blobs;
+mod call;
+mod dm;
+mod error;
+mod events;
+mod framing;
+mod gossip;
+mod node;
+
+pub use addr::{
+    addrs_equal_enough, describe_addr, endpoint_addr_from_ticket, glyph_id, iroh_id,
+    ticket_from_endpoint,
+};
+pub use error::{NetError, Result};
+pub use events::{NetCommand, NetEvent};
+pub use node::default_data_dir;
+pub use node::{Node, NodeConfig};

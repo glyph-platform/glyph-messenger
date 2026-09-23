@@ -1,0 +1,1529 @@
+use std::path::PathBuf;
+
+use std::collections::HashMap;
+
+use glyph_crypto::{Identity, MlsEngine, MlsPlaintext};
+use glyph_net::{NetEvent, Node, NodeConfig};
+use glyph_protocol::{
+    Attachment, BlobHash, CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, Payload,
+    PresenceStatus, ReceiptKind, unix_now_ms,
+};
+use glyph_store::{
+    ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile, Store,
+};
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+
+use crate::error::{CoreError, Result};
+use crate::events::{AppCommand, AppEvent, CallPhase, ImportReport, StoreBackupData};
+
+pub struct Session {
+    pub events: async_channel::Receiver<AppEvent>,
+    cmd_tx: mpsc::Sender<AppCommand>,
+    pub endpoint_id: EndpointId,
+    pub data_dir: PathBuf,
+}
+
+impl Session {
+    pub async fn start(display_name: Option<String>) -> Result<Self> {
+        let data_dir = data_dir();
+        std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Other(e.to_string()))?;
+
+        let identity = Identity::load_or_create(&data_dir.join("identity.key"))?;
+        let mls = MlsEngine::open(&data_dir.join("mls"), identity.endpoint_id())?;
+        let store = Store::open(&data_dir.join("glyph.redb"))?;
+        if let Some(name) = display_name {
+            store.set_display_name(&name)?;
+        }
+        let profile = store.profile()?;
+
+        let node = Node::start(NodeConfig {
+            identity: identity.clone(),
+            display_name: profile.display_name.clone(),
+            data_dir: data_dir.clone(),
+        })
+        .await?;
+
+        let (app_tx, app_rx) = async_channel::bounded(256);
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
+        let endpoint_id = node.endpoint_id;
+
+        tokio::spawn(run(RunState {
+            identity,
+            store,
+            node,
+            mls,
+            key_packages: HashMap::new(),
+            app_tx,
+            cmd_rx,
+            profile,
+            data_dir: data_dir.clone(),
+            call: CallPhase::Idle,
+            active_chat: None,
+        }));
+
+        Ok(Self { events: app_rx, cmd_tx, endpoint_id, data_dir })
+    }
+
+    pub fn commands(&self) -> mpsc::Sender<AppCommand> {
+        self.cmd_tx.clone()
+    }
+}
+
+struct RunState {
+    identity: Identity,
+    store: Store,
+    node: Node,
+    mls: MlsEngine,
+    key_packages: HashMap<EndpointId, Vec<u8>>,
+    app_tx: async_channel::Sender<AppEvent>,
+    cmd_rx: mpsc::Receiver<AppCommand>,
+    profile: Profile,
+    data_dir: PathBuf,
+    call: CallPhase,
+    active_chat: Option<ChatId>,
+}
+
+async fn run(mut state: RunState) {
+    emit_snapshot(&state).await;
+    loop {
+        tokio::select! {
+            event = state.node.events.recv() => {
+                match event {
+                    Ok(ev) => handle_net(&mut state, ev).await,
+                    Err(_) => break,
+                }
+            }
+            cmd = state.cmd_rx.recv() => {
+                match cmd {
+                    Some(AppCommand::Shutdown) => {
+                        let _ = state.node.shutdown().await;
+                        break;
+                    }
+                    Some(cmd) => handle_cmd(&mut state, cmd).await,
+                    None => break,
+                }
+            }
+        }
+    }
+}
+
+async fn handle_net(state: &mut RunState, event: NetEvent) {
+    match event {
+        NetEvent::Listening { ticket, endpoint_id, .. } => {
+            let _ = state
+                .app_tx
+                .send(AppEvent::Ready {
+                    ticket,
+                    profile: state.profile.clone(),
+                    endpoint_id,
+                    data_dir: state.data_dir.clone(),
+                })
+                .await;
+            emit_snapshot(state).await;
+        }
+        NetEvent::Incoming { envelope, packed, via_gossip } => {
+            let _ = packed;
+            match envelope.payload {
+                Payload::Chat { chat_id, message_id, body, attachments, .. } => {
+                    handle_incoming_chat(
+                        state,
+                        envelope.sender,
+                        chat_id,
+                        message_id,
+                        body,
+                        attachments,
+                        envelope.timestamp_ms,
+                        via_gossip,
+                    )
+                    .await;
+                }
+                Payload::Receipt { message_id, kind } => {
+                    handle_receipt_or_ack(state, message_id, kind).await;
+                }
+                Payload::Ack { message_id } => {
+                    handle_receipt_or_ack(state, message_id, ReceiptKind::Delivered).await;
+                }
+                Payload::Handshake { display_name, avatar_hash, .. } => {
+                    upsert_online(state, envelope.sender, display_name.clone());
+                    if let Ok(Some(mut c)) = state.store.get_contact(envelope.sender) {
+                        c.avatar_hash = avatar_hash;
+                        let _ = state.store.upsert_contact(&c);
+                    }
+                    let _ = state
+                        .app_tx
+                        .send(AppEvent::PeerOnline { endpoint_id: envelope.sender, display_name })
+                        .await;
+                    emit_contacts(state).await;
+                    let _ = send_own_profile(state, Some(envelope.sender)).await;
+                    let _ = send_key_package(state, envelope.sender).await;
+                    let _ = maybe_bootstrap_dm_mls(state, envelope.sender).await;
+                }
+                Payload::HandshakeAck { display_name, .. } => {
+                    upsert_online(state, envelope.sender, display_name.clone());
+                    let _ = state
+                        .app_tx
+                        .send(AppEvent::PeerOnline { endpoint_id: envelope.sender, display_name })
+                        .await;
+                    emit_contacts(state).await;
+                    let _ = send_own_profile(state, Some(envelope.sender)).await;
+                    let _ = send_key_package(state, envelope.sender).await;
+                    let _ = maybe_bootstrap_dm_mls(state, envelope.sender).await;
+                }
+                Payload::Presence { status, .. } => {
+                    if let Ok(Some(mut c)) = state.store.get_contact(envelope.sender) {
+                        c.presence = status;
+                        c.last_seen_ms = unix_now_ms();
+                        let _ = state.store.upsert_contact(&c);
+                        emit_contacts(state).await;
+                    }
+                }
+                Payload::Typing { chat_id, is_typing } => {
+                    let _ = state
+                        .app_tx
+                        .send(AppEvent::Typing { chat_id, endpoint_id: envelope.sender, is_typing })
+                        .await;
+                }
+                Payload::Invite { chat_id, title, bootstrap } => {
+                    let chat = ChatRecord::group(chat_id, title, bootstrap.clone());
+                    let _ = state.store.upsert_chat(&chat);
+                    let _ = state.node.join_group(chat_id, bootstrap).await;
+                    emit_chats(state).await;
+                }
+                Payload::Profile { display_name, avatar_hash, bio, status } => {
+                    upsert_online(state, envelope.sender, display_name.clone());
+                    if let Ok(Some(mut c)) = state.store.get_contact(envelope.sender) {
+                        c.display_name = display_name;
+                        c.bio = bio;
+                        c.status = status;
+                        c.avatar_hash = avatar_hash;
+                        let _ = state.store.upsert_contact(&c);
+                    }
+                    if let Some(hash) = avatar_hash {
+                        fetch_media(state, hash, envelope.sender, None, Some("image/png")).await;
+                    }
+                    emit_contacts(state).await;
+                }
+                Payload::FileOffer { chat_id, attachment } => {
+                    fetch_media(
+                        state,
+                        attachment.blob_hash,
+                        envelope.sender,
+                        Some(&attachment.name),
+                        Some(&attachment.mime),
+                    )
+                    .await;
+                    let msg = MessageRecord {
+                        id: glyph_protocol::MessageId::new(),
+                        chat_id,
+                        sender: envelope.sender,
+                        body: String::new(),
+                        timestamp_ms: envelope.timestamp_ms,
+                        status: MessageStatus::Delivered,
+                        outgoing: false,
+                        attachments: vec![attachment],
+                    };
+                    let _ = state.store.insert_message(&msg);
+                    let _ = state
+                        .app_tx
+                        .send(AppEvent::IncomingMessage { chat_id, message: msg })
+                        .await;
+                    emit_chats(state).await;
+                }
+                Payload::CallInvite { call_id, chat_id, media } => {
+                    state.call =
+                        CallPhase::Incoming { call_id, chat_id, peer: envelope.sender, media };
+                    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+                }
+                Payload::CallAccept { call_id } => {
+                    if let CallPhase::Outgoing { call_id: id, chat_id, peer, media } = state.call {
+                        if id == call_id {
+                            state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+                            let _ = state.node.dial_call(peer).await;
+                            let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+                        }
+                    }
+                }
+                Payload::CallReject { call_id, reason } => {
+                    if call_matches(&state.call, call_id) {
+                        state.call = CallPhase::Idle;
+                        let _ = state.node.hangup_call().await;
+                        let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+                        let _ = state
+                            .app_tx
+                            .send(AppEvent::Error(format!("call declined: {reason}")))
+                            .await;
+                    }
+                }
+                Payload::CallHangup { call_id } => {
+                    if call_matches(&state.call, call_id) {
+                        state.call = CallPhase::Idle;
+                        let _ = state.node.hangup_call().await;
+                        let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+                    }
+                }
+                Payload::MlsKeyPackage { package } => {
+                    state.key_packages.insert(envelope.sender, package);
+                    let _ = maybe_bootstrap_dm_mls(state, envelope.sender).await;
+                    let _ = add_pending_group_members(state, envelope.sender).await;
+                }
+                Payload::Mls { chat_id, wire, ratchet_tree } => {
+                    if let Err(err) =
+                        ingest_mls(state, envelope.sender, chat_id, wire, ratchet_tree).await
+                    {
+                        warn!(%err, "mls ingest");
+                    }
+                }
+                _ => {}
+            }
+        }
+        NetEvent::PeerOnline { endpoint_id, display_name } => {
+            upsert_online(state, endpoint_id, display_name.clone());
+            let _ = send_key_package(state, endpoint_id).await;
+            if let Ok(pending) = state.store.take_outbox(endpoint_id) {
+                for packed in pending {
+                    let _ = state.node.send_direct(endpoint_id, packed).await;
+                }
+            }
+            let _ = state.app_tx.send(AppEvent::PeerOnline { endpoint_id, display_name }).await;
+            emit_contacts(state).await;
+        }
+        NetEvent::PeerOffline { endpoint_id } => {
+            if let Ok(Some(mut c)) = state.store.get_contact(endpoint_id) {
+                c.presence = PresenceStatus::Offline;
+                let _ = state.store.upsert_contact(&c);
+            }
+            let _ = state.app_tx.send(AppEvent::PeerOffline { endpoint_id }).await;
+            emit_contacts(state).await;
+        }
+        NetEvent::GossipJoined { chat_id } => {
+            info!(?chat_id, "joined group");
+        }
+        NetEvent::FileStored { .. } => {}
+        NetEvent::BlobReady { hash, path } => {
+            let _ = state.app_tx.send(AppEvent::MediaReady { hash, path }).await;
+        }
+        NetEvent::CallConnected { peer } => {
+            if let CallPhase::Incoming { call_id, chat_id, peer: p, media } = state.call {
+                if p == peer {
+                    state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+                    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+                }
+            }
+        }
+        NetEvent::CallEnded { .. } => {
+            if !matches!(state.call, CallPhase::Idle) {
+                state.call = CallPhase::Idle;
+                let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+            }
+        }
+        NetEvent::Error { message } => {
+            let _ = state.app_tx.send(AppEvent::Error(message)).await;
+        }
+    }
+}
+
+async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
+    match cmd {
+        AppCommand::UpdateProfile { display_name, bio, status, avatar_path } => {
+            if let Err(err) = update_profile(state, display_name, bio, status, avatar_path).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            } else {
+                let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
+            }
+        }
+        AppCommand::AddContact(ticket) => {
+            match add_contact(state, ticket).await {
+                Ok(chat_id) => {
+                    state.active_chat = Some(chat_id);
+                    let _ = state.store.mark_chat_read(chat_id);
+                    emit_snapshot(state).await;
+                    emit_messages(state, chat_id).await;
+                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
+                }
+                Err(err) => {
+                    let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+                }
+            }
+        }
+        AppCommand::StartDirectChat { peer } => {
+            match start_direct_chat(state, peer).await {
+                Ok(chat_id) => {
+                    state.active_chat = Some(chat_id);
+                    let _ = state.store.mark_chat_read(chat_id);
+                    emit_snapshot(state).await;
+                    emit_messages(state, chat_id).await;
+                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
+                }
+                Err(err) => {
+                    let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+                }
+            }
+        }
+        AppCommand::SendText { chat_id, body } => {
+            if let Err(err) = send_text(state, chat_id, body).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+            emit_messages(state, chat_id).await;
+            emit_chats(state).await;
+        }
+        AppCommand::SendMedia { chat_id, path } => {
+            if let Err(err) = send_media(state, chat_id, path).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+            emit_messages(state, chat_id).await;
+            emit_chats(state).await;
+        }
+        AppCommand::RetryMessage { chat_id, message_id } => {
+            if let Err(err) = retry_message(state, chat_id, message_id).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+            emit_messages(state, chat_id).await;
+            emit_chats(state).await;
+        }
+        AppCommand::OpenChat(chat_id) => {
+            state.active_chat = Some(chat_id);
+            let _ = state.store.mark_chat_read(chat_id);
+            send_read_receipts_for_chat(state, chat_id).await;
+            emit_messages(state, chat_id).await;
+            emit_chats(state).await;
+        }
+        AppCommand::CreateGroup { title, members } => {
+            match create_group(state, title, members).await {
+                Ok(chat_id) => {
+                    state.active_chat = Some(chat_id);
+                    let _ = state.store.mark_chat_read(chat_id);
+                    emit_chats(state).await;
+                    emit_messages(state, chat_id).await;
+                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
+                }
+                Err(err) => {
+                    let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+                }
+            }
+        }
+        AppCommand::InviteToGroup { chat_id, members } => {
+            if let Err(err) = invite_to_group(state, chat_id, members).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            } else {
+                emit_chats(state).await;
+            }
+        }
+        AppCommand::MarkRead(chat_id) => {
+            let _ = state.store.mark_chat_read(chat_id);
+            send_read_receipts_for_chat(state, chat_id).await;
+            emit_chats(state).await;
+        }
+        AppCommand::StartCall { chat_id, video } => {
+            if let Err(err) = start_call(state, chat_id, video).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::AcceptCall => {
+            if let Err(err) = accept_call(state).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::RejectCall => {
+            if let Err(err) = reject_call(state).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::HangupCall => {
+            if let Err(err) = hangup_call(state).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::MuteCall { muted } => {
+            if let CallPhase::Active { call_id, chat_id, peer, media, .. } = state.call {
+                state.call = CallPhase::Active { call_id, chat_id, peer, media, muted };
+                let _ = state.node.mute_call(muted).await;
+                let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+            }
+        }
+        AppCommand::ExportStoreBackup { include_profile, include_chats, reply } => {
+            let result = export_store_backup(state, include_profile, include_chats);
+            let _ = reply.send(result);
+        }
+        AppCommand::ImportStoreBackup { data, reply } => {
+            let result = import_store_backup(state, data).await;
+            let _ = reply.send(result);
+        }
+        AppCommand::Shutdown => {}
+    }
+}
+
+async fn add_contact(state: &mut RunState, ticket: InviteTicket) -> Result<ChatId> {
+    glyph_crypto::verify_ticket(&ticket)?;
+    let mut contact = ContactRecord::new(ticket.endpoint_id, ticket.display_name.clone());
+    contact.relay_url = ticket.relay_url.clone();
+    contact.addrs = ticket.addrs.clone();
+    state.store.upsert_contact(&contact)?;
+    let chat = ChatRecord::direct(
+        state.identity.endpoint_id(),
+        ticket.endpoint_id,
+        ticket.display_name.clone(),
+    );
+    state.store.upsert_chat(&chat)?;
+    let _ = state.node.connect_ticket(ticket).await;
+    Ok(chat.id)
+}
+
+async fn start_direct_chat(state: &mut RunState, peer: EndpointId) -> Result<ChatId> {
+    let name = state
+        .store
+        .get_contact(peer)?
+        .map(|c| c.display_name)
+        .unwrap_or_else(|| peer.fmt_short());
+    let chat = ChatRecord::direct(state.identity.endpoint_id(), peer, name);
+    state.store.upsert_chat(&chat)?;
+    Ok(chat.id)
+}
+
+async fn send_text(state: &mut RunState, chat_id: ChatId, body: String) -> Result<()> {
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    let message_id = glyph_protocol::MessageId::new();
+    let payload = Payload::Chat {
+        chat_id,
+        message_id,
+        body: body.clone(),
+        reply_to: None,
+        attachments: vec![],
+    };
+    let (env, _) = state.identity.sign_envelope(payload)?;
+    let msg = MessageRecord {
+        id: message_id,
+        chat_id,
+        sender: state.identity.endpoint_id(),
+        body,
+        timestamp_ms: env.timestamp_ms,
+        status: MessageStatus::Pending,
+        outgoing: true,
+        attachments: vec![],
+    };
+    state.store.insert_message(&msg)?;
+    if let Err(err) = seal_and_send(state, &chat, env.payload.clone()).await {
+        let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
+        let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+        return Err(err);
+    }
+    let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Sent);
+    spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, msg.id);
+    Ok(())
+}
+
+async fn retry_message(state: &mut RunState, chat_id: ChatId, message_id: MessageId) -> Result<()> {
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    let msg = state
+        .store
+        .get_message(chat_id, message_id)?
+        .ok_or_else(|| CoreError::Other("unknown message".into()))?;
+
+    let _ = state.store.set_message_status(chat_id, message_id, MessageStatus::Pending);
+    emit_messages(state, chat_id).await;
+
+    let payload = Payload::Chat {
+        chat_id,
+        message_id,
+        body: msg.body.clone(),
+        reply_to: None,
+        attachments: msg.attachments.clone(),
+    };
+    let (env, _) = state.identity.sign_envelope(payload)?;
+    if let Err(err) = seal_and_send(state, &chat, env.payload).await {
+        let _ = state.store.set_message_status(chat_id, message_id, MessageStatus::Failed);
+        let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+        return Err(err);
+    }
+    let _ = state.store.set_message_status(chat_id, message_id, MessageStatus::Sent);
+    spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, message_id);
+    Ok(())
+}
+
+fn spawn_delivery_timeout(
+    store: Store,
+    app_tx: async_channel::Sender<AppEvent>,
+    chat_id: ChatId,
+    message_id: MessageId,
+) {
+    spawn_delivery_timeout_with_duration(
+        store,
+        app_tx,
+        chat_id,
+        message_id,
+        std::time::Duration::from_secs(10),
+    );
+}
+
+pub(crate) fn spawn_delivery_timeout_with_duration(
+    store: Store,
+    app_tx: async_channel::Sender<AppEvent>,
+    chat_id: ChatId,
+    message_id: MessageId,
+    duration: std::time::Duration,
+) {
+    tokio::spawn(async move {
+        tokio::time::sleep(duration).await;
+        if let Ok(Some(msg)) = store.get_message(chat_id, message_id) {
+            if msg.status == MessageStatus::Sent || msg.status == MessageStatus::Pending {
+                let _ = store.set_message_status(chat_id, message_id, MessageStatus::Failed);
+                if let Ok(messages) = store.messages(chat_id, 500) {
+                    let _ = app_tx.send(AppEvent::Messages { chat_id, messages }).await;
+                }
+                let _ = app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+            }
+        }
+    });
+}
+
+async fn handle_incoming_chat(
+    state: &mut RunState,
+    sender: EndpointId,
+    chat_id: ChatId,
+    message_id: MessageId,
+    body: String,
+    attachments: Vec<Attachment>,
+    timestamp_ms: u64,
+    via_gossip: bool,
+) {
+    let msg = MessageRecord {
+        id: message_id,
+        chat_id,
+        sender,
+        body,
+        timestamp_ms,
+        status: MessageStatus::Delivered,
+        outgoing: false,
+        attachments: attachments.clone(),
+    };
+    if let Err(err) = state.store.insert_message(&msg) {
+        warn!(%err, "store incoming");
+    }
+    ensure_incoming_chat(state, sender, chat_id, via_gossip);
+    for att in &attachments {
+        fetch_media(state, att.blob_hash, sender, Some(&att.name), Some(&att.mime)).await;
+    }
+    let _ = state
+        .app_tx
+        .send(AppEvent::IncomingMessage { chat_id, message: msg })
+        .await;
+    emit_chats(state).await;
+
+    // Send delivery receipt back
+    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
+        let _ = seal_and_send(
+            state,
+            &chat,
+            Payload::Receipt { message_id, kind: ReceiptKind::Delivered },
+        )
+        .await;
+
+        if state.active_chat == Some(chat_id) {
+            let _ = seal_and_send(
+                state,
+                &chat,
+                Payload::Receipt { message_id, kind: ReceiptKind::Read },
+            )
+            .await;
+        }
+    }
+}
+
+async fn handle_receipt_or_ack(state: &RunState, message_id: MessageId, kind: ReceiptKind) {
+    process_receipt(&state.store, &state.app_tx, message_id, kind).await;
+}
+
+pub(crate) async fn process_receipt(
+    store: &Store,
+    app_tx: &async_channel::Sender<AppEvent>,
+    message_id: MessageId,
+    kind: ReceiptKind,
+) {
+    if let Ok(Some(msg)) = store.find_message(message_id) {
+        let new_status = match kind {
+            ReceiptKind::Delivered => {
+                if msg.status == MessageStatus::Read {
+                    MessageStatus::Read
+                } else {
+                    MessageStatus::Delivered
+                }
+            }
+            ReceiptKind::Read => MessageStatus::Read,
+        };
+        let _ = store.set_message_status(msg.chat_id, message_id, new_status);
+        if let Ok(messages) = store.messages(msg.chat_id, 500) {
+            let _ = app_tx.send(AppEvent::Messages { chat_id: msg.chat_id, messages }).await;
+        }
+    }
+}
+
+async fn send_read_receipts_for_chat(state: &mut RunState, chat_id: ChatId) {
+    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
+        if let Ok(msgs) = state.store.messages(chat_id, 200) {
+            for m in msgs {
+                if !m.outgoing {
+                    let _ = seal_and_send(
+                        state,
+                        &chat,
+                        Payload::Receipt { message_id: m.id, kind: ReceiptKind::Read },
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+}
+
+fn upsert_online(state: &RunState, id: EndpointId, name: String) {
+    let mut contact = state
+        .store
+        .get_contact(id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| ContactRecord::new(id, name.clone()));
+    if !name.is_empty() {
+        contact.display_name = name;
+    }
+    contact.presence = PresenceStatus::Online;
+    contact.last_seen_ms = unix_now_ms();
+    let _ = state.store.upsert_contact(&contact);
+    if state
+        .store
+        .get_chat(ChatId::direct(state.identity.endpoint_id(), id))
+        .ok()
+        .flatten()
+        .is_none()
+    {
+        let chat =
+            ChatRecord::direct(state.identity.endpoint_id(), id, contact.display_name.clone());
+        let _ = state.store.upsert_chat(&chat);
+    }
+}
+
+fn ensure_incoming_chat(state: &RunState, sender: EndpointId, chat_id: ChatId, via_gossip: bool) {
+    if state.store.get_chat(chat_id).ok().flatten().is_some() {
+        return;
+    }
+    if via_gossip {
+        let chat =
+            ChatRecord::group(chat_id, "group".into(), vec![state.identity.endpoint_id(), sender]);
+        let _ = state.store.upsert_chat(&chat);
+    } else {
+        let name = state
+            .store
+            .get_contact(sender)
+            .ok()
+            .flatten()
+            .map(|c| c.display_name)
+            .unwrap_or_else(|| sender.fmt_short());
+        let chat = ChatRecord::direct(state.identity.endpoint_id(), sender, name);
+        let _ = state.store.upsert_chat(&chat);
+    }
+}
+
+#[allow(dead_code)]
+fn find_chat_for_message(state: &RunState, id: glyph_protocol::MessageId) -> Option<ChatId> {
+    state.store.find_message(id).ok().flatten().map(|m| m.chat_id)
+}
+
+async fn emit_snapshot(state: &RunState) {
+    emit_chats(state).await;
+    emit_contacts(state).await;
+}
+
+async fn emit_chats(state: &RunState) {
+    if let Ok(chats) = state.store.chats() {
+        let _ = state.app_tx.send(AppEvent::Chats(chats)).await;
+    }
+}
+
+async fn emit_contacts(state: &RunState) {
+    if let Ok(contacts) = state.store.contacts() {
+        let _ = state.app_tx.send(AppEvent::Contacts(contacts)).await;
+    }
+}
+
+async fn emit_messages(state: &RunState, chat_id: ChatId) {
+    if let Ok(messages) = state.store.messages(chat_id, 500) {
+        for msg in &messages {
+            for att in &msg.attachments {
+                if is_image_attachment(Some(&att.name), Some(&att.mime)) {
+                    let dest = image_dest_path(att.blob_hash.0, Some(&att.name), Some(&att.mime));
+                    if dest.exists() {
+                        let _ = state
+                            .app_tx
+                            .send(AppEvent::MediaReady { hash: att.blob_hash.0, path: dest })
+                            .await;
+                    }
+                } else {
+                    let dest = media_path(&state.data_dir, att.blob_hash.0);
+                    if dest.exists() {
+                        let _ = state
+                            .app_tx
+                            .send(AppEvent::MediaReady { hash: att.blob_hash.0, path: dest })
+                            .await;
+                    }
+                }
+            }
+        }
+        let _ = state.app_tx.send(AppEvent::Messages { chat_id, messages }).await;
+    }
+}
+
+async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
+    let to_send = if state.mls.has_group(chat.id) {
+        let inner = glyph_protocol::encode_payload(&payload).map_err(CoreError::from)?;
+        let wire = state.mls.encrypt(chat.id, &inner)?;
+        Payload::Mls { chat_id: chat.id, wire, ratchet_tree: Vec::new() }
+    } else {
+        payload
+    };
+    send_payload(state, chat, to_send).await?;
+    Ok(())
+}
+
+async fn send_key_package(state: &mut RunState, peer: EndpointId) -> Result<()> {
+    let package = state.mls.key_package()?;
+    let (_, packed) = state.identity.sign_envelope(Payload::MlsKeyPackage { package })?;
+    state.node.send_direct(peer, packed).await?;
+    Ok(())
+}
+
+async fn maybe_bootstrap_dm_mls(state: &mut RunState, peer: EndpointId) -> Result<()> {
+    let me = state.identity.endpoint_id();
+    if me.0 >= peer.0 {
+        return Ok(());
+    }
+    let Some(kp) = state.key_packages.get(&peer).cloned() else {
+        return Ok(());
+    };
+    let chat_id = ChatId::direct(me, peer);
+    if state.mls.has_group(chat_id) {
+        return Ok(());
+    }
+    state.mls.create_group(chat_id)?;
+    let added = state.mls.add_member(chat_id, &kp)?;
+    let chat = state
+        .store
+        .get_chat(chat_id)?
+        .unwrap_or_else(|| ChatRecord::direct(me, peer, peer.fmt_short()));
+    send_payload(
+        state,
+        &chat,
+        Payload::Mls { chat_id, wire: added.welcome, ratchet_tree: added.ratchet_tree },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn add_pending_group_members(state: &mut RunState, peer: EndpointId) -> Result<()> {
+    let Some(kp) = state.key_packages.get(&peer).cloned() else {
+        return Ok(());
+    };
+    let chats = state.store.chats().unwrap_or_default();
+    for chat in chats {
+        if chat.kind != ChatKind::Group || !chat.members.contains(&peer) {
+            continue;
+        }
+        if !state.mls.has_group(chat.id) {
+            continue;
+        }
+        if let Ok(added) = state.mls.add_member(chat.id, &kp) {
+            let _ = send_payload(
+                state,
+                &chat,
+                Payload::Mls { chat_id: chat.id, wire: added.commit, ratchet_tree: Vec::new() },
+            )
+            .await;
+            let (_, packed) = state.identity.sign_envelope(Payload::Mls {
+                chat_id: chat.id,
+                wire: added.welcome,
+                ratchet_tree: added.ratchet_tree,
+            })?;
+            let _ = state.node.send_direct(peer, packed).await;
+        }
+    }
+    Ok(())
+}
+
+async fn ingest_mls(
+    state: &mut RunState,
+    sender: EndpointId,
+    chat_id: ChatId,
+    wire: Vec<u8>,
+    ratchet_tree: Vec<u8>,
+) -> Result<()> {
+    if !state.mls.has_group(chat_id) {
+        state.mls.join_welcome(chat_id, &wire, &ratchet_tree)?;
+        if state.store.get_chat(chat_id)?.is_none() {
+            let title = state
+                .store
+                .get_contact(sender)
+                .ok()
+                .flatten()
+                .map(|c| c.display_name)
+                .unwrap_or_else(|| "group".into());
+            let chat =
+                ChatRecord::group(chat_id, title, vec![state.identity.endpoint_id(), sender]);
+            let _ = state.store.upsert_chat(&chat);
+            let _ = state.node.join_group(chat_id, vec![sender]).await;
+            emit_chats(state).await;
+        }
+        return Ok(());
+    }
+    match state.mls.decrypt(chat_id, &wire)? {
+        MlsPlaintext::Application(bytes) => {
+            let inner = glyph_protocol::decode_payload(&bytes)?;
+            match inner {
+                Payload::Chat { message_id, body, attachments, .. } => {
+                    handle_incoming_chat(
+                        state,
+                        sender,
+                        chat_id,
+                        message_id,
+                        body,
+                        attachments,
+                        unix_now_ms(),
+                        false,
+                    )
+                    .await;
+                }
+                Payload::Receipt { message_id, kind } => {
+                    handle_receipt_or_ack(state, message_id, kind).await;
+                }
+                Payload::Ack { message_id } => {
+                    handle_receipt_or_ack(state, message_id, ReceiptKind::Delivered).await;
+                }
+                _ => {}
+            }
+        }
+        MlsPlaintext::Handshake => {}
+    }
+    Ok(())
+}
+
+async fn create_group(state: &mut RunState, title: String, members: Vec<EndpointId>) -> Result<ChatId> {
+    let chat_id = ChatId::random();
+    let mut all = vec![state.identity.endpoint_id()];
+    all.extend(members.iter().copied());
+    let chat = ChatRecord::group(chat_id, title, all);
+    state.store.upsert_chat(&chat)?;
+    state.mls.create_group(chat_id)?;
+    state.node.join_group(chat_id, Vec::new()).await?;
+    invite_to_group(state, chat_id, members).await?;
+    Ok(chat_id)
+}
+
+async fn invite_to_group(
+    state: &mut RunState,
+    chat_id: ChatId,
+    members: Vec<EndpointId>,
+) -> Result<()> {
+    let mut chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    if !state.mls.has_group(chat_id) {
+        state.mls.create_group(chat_id)?;
+    }
+    for peer in members {
+        if !chat.members.contains(&peer) {
+            chat.members.push(peer);
+        }
+        let (_, packed) = state.identity.sign_envelope(Payload::Invite {
+            chat_id,
+            title: chat.title.clone(),
+            bootstrap: vec![state.identity.endpoint_id()],
+        })?;
+        if let Err(_err) = state.node.send_direct(peer, packed.clone()).await {
+            let _ = state.store.enqueue_outbox(&packed, peer);
+        }
+        if let Some(kp) = state.key_packages.get(&peer).cloned() {
+            match state.mls.add_member(chat_id, &kp) {
+                Ok(added) => {
+                    let _ = send_payload(
+                        state,
+                        &chat,
+                        Payload::Mls { chat_id, wire: added.commit, ratchet_tree: Vec::new() },
+                    )
+                    .await;
+                    let (_, packed) = state.identity.sign_envelope(Payload::Mls {
+                        chat_id,
+                        wire: added.welcome,
+                        ratchet_tree: added.ratchet_tree,
+                    })?;
+                    if let Err(_err) = state.node.send_direct(peer, packed.clone()).await {
+                        let _ = state.store.enqueue_outbox(&packed, peer);
+                    }
+                }
+                Err(err) => warn!(%err, "mls add member"),
+            }
+        }
+    }
+    state.store.upsert_chat(&chat)?;
+    Ok(())
+}
+
+pub(crate) fn do_export_store_backup(
+    store: &Store,
+    include_profile: bool,
+    include_chats: bool,
+) -> Result<StoreBackupData> {
+    let profile = if include_profile {
+        Some(store.profile()?)
+    } else {
+        None
+    };
+    let (chats, messages, contacts) = if include_chats {
+        let chats = store.chats()?;
+        let messages = store.all_messages()?;
+        let contacts = store.contacts()?;
+        (Some(chats), Some(messages), Some(contacts))
+    } else {
+        (None, None, None)
+    };
+    Ok(StoreBackupData { profile, chats, messages, contacts })
+}
+
+pub(crate) fn do_import_store_data(
+    store: &Store,
+    data: StoreBackupData,
+) -> Result<ImportReport> {
+    let mut report = ImportReport::default();
+    if let Some(profile) = data.profile {
+        store.set_profile(&profile)?;
+        report.profile_imported = true;
+    }
+    if let Some(contacts) = data.contacts {
+        for c in contacts {
+            let _ = store.upsert_contact(&c);
+            report.contacts_imported += 1;
+        }
+    }
+    if let Some(chats) = data.chats {
+        for c in chats {
+            let _ = store.upsert_chat(&c);
+            report.chats_imported += 1;
+        }
+    }
+    if let Some(messages) = data.messages {
+        for m in messages {
+            let _ = store.insert_message(&m);
+            report.messages_imported += 1;
+        }
+    }
+    Ok(report)
+}
+
+fn export_store_backup(
+    state: &RunState,
+    include_profile: bool,
+    include_chats: bool,
+) -> Result<StoreBackupData> {
+    do_export_store_backup(&state.store, include_profile, include_chats)
+}
+
+async fn import_store_backup(
+    state: &mut RunState,
+    data: StoreBackupData,
+) -> Result<ImportReport> {
+    let new_profile = data.profile.clone();
+    let report = do_import_store_data(&state.store, data)?;
+    if let Some(profile) = new_profile {
+        state.profile = profile;
+        let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
+    }
+    emit_snapshot(state).await;
+    if let Some(active) = state.active_chat {
+        emit_messages(state, active).await;
+    }
+    Ok(report)
+}
+
+async fn send_payload(
+    state: &mut RunState,
+    chat: &ChatRecord,
+    payload: Payload,
+) -> Result<Vec<u8>> {
+    let (_, packed) = state.identity.sign_envelope(payload)?;
+    match chat.kind {
+        ChatKind::Direct => {
+            if let Some(peer) = chat.peer {
+                if let Err(err) = state.node.send_direct(peer, packed.clone()).await {
+                    state.store.enqueue_outbox(&packed, peer)?;
+                    return Err(err.into());
+                }
+            }
+        }
+        ChatKind::Group => {
+            state.node.broadcast(chat.id, packed.clone()).await?;
+        }
+    }
+    Ok(packed)
+}
+
+async fn send_own_profile(state: &mut RunState, peer: Option<EndpointId>) -> Result<()> {
+    let payload = Payload::Profile {
+        display_name: state.profile.display_name.clone(),
+        avatar_hash: state.profile.avatar_hash,
+        bio: state.profile.bio.clone(),
+        status: state.profile.status.clone(),
+    };
+    let (_, packed) = state.identity.sign_envelope(payload)?;
+    if let Some(peer) = peer {
+        state.node.send_direct(peer, packed).await?;
+    }
+    Ok(())
+}
+
+async fn update_profile(
+    state: &mut RunState,
+    display_name: String,
+    bio: String,
+    status: String,
+    avatar_path: Option<PathBuf>,
+) -> Result<()> {
+    let mut avatar_hash = state.profile.avatar_hash;
+    if let Some(path) = avatar_path {
+        let bytes = std::fs::read(&path).map_err(|e| CoreError::Other(e.to_string()))?;
+        let hash = state.node.put_blob(bytes.clone()).await?;
+        avatar_hash = Some(BlobHash(hash));
+        let dest = media_path(&state.data_dir, hash);
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&dest, &bytes);
+        let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest }).await;
+    }
+    let presence = match status.trim().to_lowercase().as_str() {
+        "занят" | "busy" => PresenceStatus::Busy,
+        "не в сети" | "offline" => PresenceStatus::Offline,
+        _ => PresenceStatus::Online,
+    };
+    state.profile.display_name = display_name;
+    state.profile.bio = bio;
+    state.profile.status = status;
+    state.profile.avatar_hash = avatar_hash;
+    state.store.set_profile(&state.profile)?;
+    for contact in state.store.contacts().unwrap_or_default() {
+        let _ = send_own_profile(state, Some(contact.endpoint_id)).await;
+        if let Ok((_, packed)) = state.identity.sign_envelope(Payload::Presence {
+            status: presence,
+            chat_id: None,
+        }) {
+            let _ = state.node.send_direct(contact.endpoint_id, packed).await;
+        }
+    }
+    Ok(())
+}
+
+async fn send_media(state: &mut RunState, chat_id: ChatId, path: PathBuf) -> Result<()> {
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    let bytes = std::fs::read(&path).map_err(|e| CoreError::Other(e.to_string()))?;
+    let hash = state.node.put_blob(bytes.clone()).await?;
+    let dest = media_path(&state.data_dir, hash);
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&dest, &bytes);
+    let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest.clone() }).await;
+    let att = Attachment {
+        blob_hash: BlobHash(hash),
+        name: path.file_name().and_then(|s| s.to_str()).unwrap_or("file").to_string(),
+        mime: mime_from_path(&path),
+        size: bytes.len() as u64,
+    };
+    let message_id = glyph_protocol::MessageId::new();
+    let payload = Payload::Chat {
+        chat_id,
+        message_id,
+        body: String::new(),
+        reply_to: None,
+        attachments: vec![att.clone()],
+    };
+    let (env, _) = state.identity.sign_envelope(payload)?;
+    let msg = MessageRecord {
+        id: message_id,
+        chat_id,
+        sender: state.identity.endpoint_id(),
+        body: String::new(),
+        timestamp_ms: env.timestamp_ms,
+        status: MessageStatus::Pending,
+        outgoing: true,
+        attachments: vec![att],
+    };
+    state.store.insert_message(&msg)?;
+    if let Err(err) = seal_and_send(state, &chat, env.payload.clone()).await {
+        let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
+        let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+        return Err(err);
+    }
+    let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Sent);
+    spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, msg.id);
+    Ok(())
+}
+
+async fn start_call(state: &mut RunState, chat_id: ChatId, video: bool) -> Result<()> {
+    if !matches!(state.call, CallPhase::Idle) {
+        return Err(CoreError::Other("already in a call".into()));
+    }
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    let peer = chat.peer.ok_or_else(|| CoreError::Other("calls are 1:1 only".into()))?;
+    let call_id = CallId::new();
+    let media = if video { CallMedia::AudioVideo } else { CallMedia::Audio };
+    send_payload(state, &chat, Payload::CallInvite { call_id, chat_id, media }).await?;
+    state.call = CallPhase::Outgoing { call_id, chat_id, peer, media };
+    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+    Ok(())
+}
+
+async fn accept_call(state: &mut RunState) -> Result<()> {
+    let CallPhase::Incoming { call_id, chat_id, peer, media } = state.call else {
+        return Err(CoreError::Other("no incoming call".into()));
+    };
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    send_payload(state, &chat, Payload::CallAccept { call_id }).await?;
+    state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+    Ok(())
+}
+
+async fn reject_call(state: &mut RunState) -> Result<()> {
+    let CallPhase::Incoming { call_id, chat_id, .. } = state.call else {
+        return Err(CoreError::Other("no incoming call".into()));
+    };
+    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
+        let _ = send_payload(state, &chat, Payload::CallReject { call_id, reason: "busy".into() })
+            .await;
+    }
+    state.call = CallPhase::Idle;
+    let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+    Ok(())
+}
+
+async fn hangup_call(state: &mut RunState) -> Result<()> {
+    let (call_id, chat_id) = match state.call {
+        CallPhase::Outgoing { call_id, chat_id, .. }
+        | CallPhase::Active { call_id, chat_id, .. } => (call_id, chat_id),
+        _ => {
+            state.call = CallPhase::Idle;
+            let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+            return Ok(());
+        }
+    };
+    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
+        let _ = send_payload(state, &chat, Payload::CallHangup { call_id }).await;
+    }
+    let _ = state.node.hangup_call().await;
+    state.call = CallPhase::Idle;
+    let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+    Ok(())
+}
+
+pub fn downloads_glyph_dir() -> PathBuf {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(|| PathBuf::from("Downloads"))
+        .join("Glyph")
+}
+
+pub fn is_image_attachment(name: Option<&str>, mime: Option<&str>) -> bool {
+    if let Some(m) = mime {
+        if m.starts_with("image/") {
+            return true;
+        }
+    }
+    if let Some(n) = name {
+        let p = std::path::Path::new(n);
+        if let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) {
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn image_dest_path(hash: [u8; 32], name: Option<&str>, mime: Option<&str>) -> PathBuf {
+    let dir = downloads_glyph_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    let safe_name = name
+        .and_then(|n| std::path::Path::new(n).file_name().and_then(|s| s.to_str()))
+        .filter(|s| !s.is_empty() && !s.chars().all(|c| c == '.'));
+
+    if let Some(name_str) = safe_name {
+        let candidate = dir.join(name_str);
+        if !candidate.exists() {
+            return candidate;
+        }
+        let hex_short = &hex[..8];
+        let p = std::path::Path::new(name_str);
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("png");
+        let disambiguated = dir.join(format!("{stem}_{hex_short}.{ext}"));
+        if !disambiguated.exists() {
+            return candidate;
+        }
+        disambiguated
+    } else {
+        let ext = match mime.unwrap_or("") {
+            "image/jpeg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            "image/svg+xml" => "svg",
+            _ => "png",
+        };
+        dir.join(format!("{hex}.{ext}"))
+    }
+}
+
+async fn fetch_media(
+    state: &RunState,
+    hash: BlobHash,
+    from: EndpointId,
+    name: Option<&str>,
+    mime: Option<&str>,
+) {
+    let dest = if is_image_attachment(name, mime) {
+        image_dest_path(hash.0, name, mime)
+    } else {
+        media_path(&state.data_dir, hash.0)
+    };
+    if dest.exists() {
+        let _ = state.app_tx.send(AppEvent::MediaReady { hash: hash.0, path: dest }).await;
+        return;
+    }
+    let _ = state.node.fetch_blob(hash.0, from, dest).await;
+}
+
+fn media_path(data_dir: &PathBuf, hash: [u8; 32]) -> PathBuf {
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    data_dir.join("media").join(hex)
+}
+
+fn mime_from_path(path: &PathBuf) -> String {
+    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("pdf") => "application/pdf",
+        _ => "application/octet-stream",
+    }
+    .into()
+}
+
+fn call_matches(phase: &CallPhase, call_id: CallId) -> bool {
+    match phase {
+        CallPhase::Outgoing { call_id: id, .. }
+        | CallPhase::Incoming { call_id: id, .. }
+        | CallPhase::Active { call_id: id, .. } => *id == call_id,
+        CallPhase::Idle => false,
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("GLYPH_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("glyph")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_process_receipt_updates_status() {
+        let dir = std::env::temp_dir().join(format!(
+            "glyph-core-test-receipt-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("glyph.redb")).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+        let chat = ChatRecord::direct(me, peer, "peer".into());
+        store.upsert_chat(&chat).unwrap();
+
+        let msg_id = MessageId::new();
+        let msg = MessageRecord {
+            id: msg_id,
+            chat_id: chat.id,
+            sender: me,
+            body: "hello world".into(),
+            timestamp_ms: unix_now_ms(),
+            status: MessageStatus::Sent,
+            outgoing: true,
+            attachments: vec![],
+        };
+        store.insert_message(&msg).unwrap();
+
+        let (app_tx, app_rx) = async_channel::bounded(16);
+
+        // Process Delivered receipt
+        process_receipt(&store, &app_tx, msg_id, ReceiptKind::Delivered).await;
+        let found = store.find_message(msg_id).unwrap().unwrap();
+        assert_eq!(found.status, MessageStatus::Delivered);
+        assert!(matches!(app_rx.recv().await.unwrap(), AppEvent::Messages { .. }));
+
+        // Process Read receipt
+        process_receipt(&store, &app_tx, msg_id, ReceiptKind::Read).await;
+        let found = store.find_message(msg_id).unwrap().unwrap();
+        assert_eq!(found.status, MessageStatus::Read);
+        assert!(matches!(app_rx.recv().await.unwrap(), AppEvent::Messages { .. }));
+
+        // Delivered receipt arriving after Read must NOT downgrade to Delivered
+        process_receipt(&store, &app_tx, msg_id, ReceiptKind::Delivered).await;
+        let found = store.find_message(msg_id).unwrap().unwrap();
+        assert_eq!(found.status, MessageStatus::Read);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_delivery_timeout_marks_failed() {
+        let dir = std::env::temp_dir().join(format!(
+            "glyph-core-test-timeout-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("glyph.redb")).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+        let chat = ChatRecord::direct(me, peer, "peer".into());
+        store.upsert_chat(&chat).unwrap();
+
+        let msg_id = MessageId::new();
+        let msg = MessageRecord {
+            id: msg_id,
+            chat_id: chat.id,
+            sender: me,
+            body: "will fail".into(),
+            timestamp_ms: unix_now_ms(),
+            status: MessageStatus::Sent,
+            outgoing: true,
+            attachments: vec![],
+        };
+        store.insert_message(&msg).unwrap();
+
+        let (app_tx, app_rx) = async_channel::bounded(16);
+
+        // Spawn short delivery timeout
+        spawn_delivery_timeout_with_duration(
+            store.clone(),
+            app_tx,
+            chat.id,
+            msg_id,
+            std::time::Duration::from_millis(50),
+        );
+
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+
+        let found = store.find_message(msg_id).unwrap().unwrap();
+        assert_eq!(found.status, MessageStatus::Failed);
+
+        let mut got_messages = false;
+        let mut got_failed = false;
+        while let Ok(ev) = app_rx.try_recv() {
+            match ev {
+                AppEvent::Messages { .. } => got_messages = true,
+                AppEvent::MessageDeliveryFailed { chat_id, message_id } => {
+                    assert_eq!(chat_id, chat.id);
+                    assert_eq!(message_id, msg_id);
+                    got_failed = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(got_messages);
+        assert!(got_failed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_image_attachment_destination() {
+        assert!(is_image_attachment(Some("photo.png"), None));
+        assert!(is_image_attachment(None, Some("image/jpeg")));
+        assert!(is_image_attachment(Some("screenshot.webp"), Some("application/octet-stream")));
+        assert!(!is_image_attachment(Some("doc.pdf"), Some("application/pdf")));
+
+        let dir = downloads_glyph_dir();
+        assert!(dir.ends_with("Glyph"));
+
+        let hash = [42u8; 32];
+        let dest = image_dest_path(hash, Some("test_pic.jpg"), Some("image/jpeg"));
+        assert!(dest.starts_with(&dir));
+        assert_eq!(dest.file_name().unwrap(), "test_pic.jpg");
+    }
+
+    #[tokio::test]
+    async fn test_export_and_import_store_backup() {
+        let dir = std::env::temp_dir().join(format!("glyph-backup-test-{}", unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([10u8; 32]);
+        let peer = EndpointId([20u8; 32]);
+
+        store.set_profile(&Profile {
+            display_name: "Original".into(),
+            bio: "Original bio".into(),
+            status: "Online".into(),
+            avatar_hash: None,
+        }).unwrap();
+        let contact = ContactRecord::new(peer, "Bob".into());
+        store.upsert_contact(&contact).unwrap();
+        let chat = ChatRecord::direct(me, peer, "Bob".into());
+        store.upsert_chat(&chat).unwrap();
+        let msg = MessageRecord {
+            id: MessageId::new(),
+            chat_id: chat.id,
+            sender: me,
+            body: "backup me".into(),
+            timestamp_ms: unix_now_ms(),
+            status: MessageStatus::Delivered,
+            outgoing: true,
+            attachments: vec![],
+        };
+        store.insert_message(&msg).unwrap();
+
+        let backup = do_export_store_backup(&store, true, true).unwrap();
+        assert_eq!(backup.profile.as_ref().unwrap().display_name, "Original");
+        assert_eq!(backup.chats.as_ref().unwrap().len(), 1);
+        assert_eq!(backup.messages.as_ref().unwrap().len(), 1);
+        assert_eq!(backup.contacts.as_ref().unwrap().len(), 1);
+
+        let profile_only = do_export_store_backup(&store, true, false).unwrap();
+        assert!(profile_only.profile.is_some());
+        assert!(profile_only.chats.is_none());
+        assert!(profile_only.messages.is_none());
+        assert!(profile_only.contacts.is_none());
+
+        let restore_dir = std::env::temp_dir().join(format!("glyph-restore-test-{}", unix_now_ms()));
+        let restore_store = Store::open(&restore_dir).unwrap();
+
+        let report = do_import_store_data(&restore_store, backup).unwrap();
+        assert_eq!(report.profile_imported, true);
+        assert_eq!(report.chats_imported, 1);
+        assert_eq!(report.messages_imported, 1);
+        assert_eq!(report.contacts_imported, 1);
+
+        let restored_profile = restore_store.profile().unwrap();
+        assert_eq!(restored_profile.display_name, "Original");
+        let restored_chats = restore_store.chats().unwrap();
+        assert_eq!(restored_chats.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&restore_dir);
+    }
+}

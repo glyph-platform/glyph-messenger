@@ -1,0 +1,692 @@
+use std::path::Path;
+
+use glyph_protocol::{ChatId, EndpointId, MessageId};
+use redb::{Database, ReadableTable, TableDefinition};
+
+use crate::error::{Result, StoreError};
+use crate::models::{ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile};
+use glyph_protocol::PresenceStatus;
+
+const CONTACTS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("contacts");
+const CHATS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("chats");
+const MESSAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("messages");
+const OUTBOX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("outbox");
+const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
+
+/// Local source of truth. All values are length-prefixed field encodings so
+/// we don't pull a second serializer into the store crate.
+#[derive(Clone)]
+pub struct Store {
+    db: std::sync::Arc<Database>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let db = Database::create(path)?;
+        let store = Self { db: std::sync::Arc::new(db) };
+        store.init()?;
+        Ok(store)
+    }
+
+    fn init(&self) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        let _ = tx.open_table(CONTACTS)?;
+        let _ = tx.open_table(CHATS)?;
+        let _ = tx.open_table(MESSAGES)?;
+        let _ = tx.open_table(OUTBOX)?;
+        let _ = tx.open_table(META)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn profile(&self) -> Result<Profile> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(META)?;
+        if let Some(v) = table.get("profile")? {
+            return decode_profile(v.value());
+        }
+        match table.get("display_name")? {
+            Some(v) => Ok(Profile {
+                display_name: String::from_utf8_lossy(v.value()).into_owned(),
+                ..Profile::default()
+            }),
+            None => Ok(Profile::default()),
+        }
+    }
+
+    pub fn set_profile(&self, profile: &Profile) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(META)?;
+            let bytes = encode_profile(profile);
+            table.insert("profile", bytes.as_slice())?;
+            table.insert("display_name", profile.display_name.as_bytes())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_display_name(&self, name: &str) -> Result<()> {
+        let mut profile = self.profile()?;
+        profile.display_name = name.to_string();
+        self.set_profile(&profile)
+    }
+
+    pub fn upsert_contact(&self, contact: &ContactRecord) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(CONTACTS)?;
+            let bytes = encode_contact(contact);
+            table.insert(contact.endpoint_id.as_bytes().as_slice(), bytes.as_slice())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_contact(&self, id: EndpointId) -> Result<Option<ContactRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(CONTACTS)?;
+        match table.get(id.as_bytes().as_slice())? {
+            Some(v) => Ok(Some(decode_contact(v.value())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn contacts(&self) -> Result<Vec<ContactRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(CONTACTS)?;
+        let mut out = Vec::new();
+        for entry in table.iter()? {
+            let (_, v) = entry?;
+            out.push(decode_contact(v.value())?);
+        }
+        out.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        Ok(out)
+    }
+
+    pub fn upsert_chat(&self, chat: &ChatRecord) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(CHATS)?;
+            let bytes = encode_chat(chat);
+            table.insert(chat.id.as_bytes().as_slice(), bytes.as_slice())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_chat(&self, id: ChatId) -> Result<Option<ChatRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(CHATS)?;
+        match table.get(id.as_bytes().as_slice())? {
+            Some(v) => Ok(Some(decode_chat(v.value())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn chats(&self) -> Result<Vec<ChatRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(CHATS)?;
+        let mut out = Vec::new();
+        for entry in table.iter()? {
+            let (_, v) = entry?;
+            out.push(decode_chat(v.value())?);
+        }
+        out.sort_by(|a, b| {
+            let a_time = a.last_message_ms.max(a.created_ms);
+            let b_time = b.last_message_ms.max(b.created_ms);
+            b_time.cmp(&a_time)
+        });
+        Ok(out)
+    }
+
+    pub fn all_messages(&self) -> Result<Vec<MessageRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(MESSAGES)?;
+        let mut out = Vec::new();
+        for entry in table.iter()? {
+            let (_, v) = entry?;
+            out.push(decode_message(v.value())?);
+        }
+        out.sort_by(|a, b| a.timestamp_ms.cmp(&b.timestamp_ms));
+        Ok(out)
+    }
+
+    pub fn insert_message(&self, msg: &MessageRecord) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(MESSAGES)?;
+            let key = message_key(msg.chat_id, msg.timestamp_ms, msg.id);
+            let bytes = encode_message(msg);
+            table.insert(key.as_slice(), bytes.as_slice())?;
+        }
+        {
+            let mut chats = tx.open_table(CHATS)?;
+            let updated = {
+                chats
+                    .get(msg.chat_id.as_bytes().as_slice())?
+                    .map(|existing| {
+                        let mut chat = decode_chat(existing.value())?;
+                        chat.last_message_ms = msg.timestamp_ms;
+                        chat.last_preview = truncate(&msg.preview(), 80);
+                        if !msg.outgoing {
+                            chat.unread = chat.unread.saturating_add(1);
+                        }
+                        Ok::<_, StoreError>(encode_chat(&chat))
+                    })
+                    .transpose()?
+            };
+            if let Some(encoded) = updated {
+                chats.insert(msg.chat_id.as_bytes().as_slice(), encoded.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn messages(&self, chat_id: ChatId, limit: usize) -> Result<Vec<MessageRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(MESSAGES)?;
+        let prefix = chat_id.0;
+        let mut out = Vec::new();
+        for entry in table.iter()? {
+            let (k, v) = entry?;
+            let key = k.value();
+            if key.len() >= 32 && key[..32] == prefix {
+                out.push(decode_message(v.value())?);
+            }
+        }
+        if out.len() > limit {
+            let skip = out.len() - limit;
+            out = out.split_off(skip);
+        }
+        Ok(out)
+    }
+
+    pub fn mark_chat_read(&self, chat_id: ChatId) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut chats = tx.open_table(CHATS)?;
+            let updated = {
+                chats
+                    .get(chat_id.as_bytes().as_slice())?
+                    .map(|existing| {
+                        let mut chat = decode_chat(existing.value())?;
+                        chat.unread = 0;
+                        Ok::<_, StoreError>(encode_chat(&chat))
+                    })
+                    .transpose()?
+            };
+            if let Some(encoded) = updated {
+                chats.insert(chat_id.as_bytes().as_slice(), encoded.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_message(&self, chat_id: ChatId, id: MessageId) -> Result<Option<MessageRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(MESSAGES)?;
+        let prefix = chat_id.0;
+        for entry in table.iter()? {
+            let (k, v) = entry?;
+            let key = k.value();
+            if key.len() >= 32 && key[..32] == prefix {
+                let msg = decode_message(v.value())?;
+                if msg.id == id {
+                    return Ok(Some(msg));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn find_message(&self, id: MessageId) -> Result<Option<MessageRecord>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(MESSAGES)?;
+        for entry in table.iter()? {
+            let (_, v) = entry?;
+            let msg = decode_message(v.value())?;
+            if msg.id == id {
+                return Ok(Some(msg));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn set_message_status(
+        &self,
+        chat_id: ChatId,
+        id: MessageId,
+        status: MessageStatus,
+    ) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(MESSAGES)?;
+            let mut found = None;
+            for entry in table.iter()? {
+                let (k, v) = entry?;
+                let msg = decode_message(v.value())?;
+                if msg.id == id && msg.chat_id == chat_id {
+                    found = Some((k.value().to_vec(), msg));
+                    break;
+                }
+            }
+            if let Some((key, mut msg)) = found {
+                msg.status = status;
+                let encoded = encode_message(&msg);
+                table.insert(key.as_slice(), encoded.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn enqueue_outbox(&self, packed_envelope: &[u8], peer: EndpointId) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(OUTBOX)?;
+            let mut key = Vec::with_capacity(32 + 8);
+            key.extend_from_slice(&peer.0);
+            key.extend_from_slice(&glyph_protocol::unix_now_ms().to_be_bytes());
+            table.insert(key.as_slice(), packed_envelope)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn take_outbox(&self, peer: EndpointId) -> Result<Vec<Vec<u8>>> {
+        let tx = self.db.begin_write()?;
+        let mut items = Vec::new();
+        {
+            let mut table = tx.open_table(OUTBOX)?;
+            let mut keys = Vec::new();
+            for entry in table.iter()? {
+                let (k, v) = entry?;
+                let key = k.value();
+                if key.len() >= 32 && key[..32] == peer.0 {
+                    items.push(v.value().to_vec());
+                    keys.push(key.to_vec());
+                }
+            }
+            for key in keys {
+                table.remove(key.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(items)
+    }
+}
+
+fn message_key(chat_id: ChatId, ts: u64, id: MessageId) -> Vec<u8> {
+    let mut key = Vec::with_capacity(32 + 8 + 16);
+    key.extend_from_slice(&chat_id.0);
+    key.extend_from_slice(&ts.to_be_bytes());
+    key.extend_from_slice(&id.0);
+    key
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        s.chars().take(n).collect::<String>() + "…"
+    }
+}
+
+fn encode_contact(c: &ContactRecord) -> Vec<u8> {
+    let mut buf = Vec::new();
+    put_bytes(&mut buf, &c.endpoint_id.0);
+    put_str(&mut buf, &c.display_name);
+    put_str(&mut buf, c.relay_url.as_deref().unwrap_or(""));
+    put_u32(&mut buf, c.addrs.len() as u32);
+    for a in &c.addrs {
+        put_str(&mut buf, a);
+    }
+    buf.push(match c.presence {
+        PresenceStatus::Online => 0,
+        PresenceStatus::Away => 1,
+        PresenceStatus::Offline => 2,
+        PresenceStatus::Busy => 3,
+    });
+    buf.extend_from_slice(&c.added_ms.to_le_bytes());
+    buf.extend_from_slice(&c.last_seen_ms.to_le_bytes());
+    put_str(&mut buf, &c.bio);
+    put_str(&mut buf, &c.status);
+    put_bytes(&mut buf, c.avatar_hash.as_ref().map(|h| h.0.as_slice()).unwrap_or(&[]));
+    buf
+}
+
+fn decode_contact(bytes: &[u8]) -> Result<ContactRecord> {
+    let mut r = Reader::new(bytes);
+    let mut contact = ContactRecord {
+        endpoint_id: EndpointId::from_slice(r.bytes()?)
+            .map_err(|_| StoreError::Corrupt("contact id"))?,
+        display_name: r.str()?.to_string(),
+        bio: String::new(),
+        status: String::new(),
+        avatar_hash: None,
+        relay_url: {
+            let s = r.str()?;
+            if s.is_empty() { None } else { Some(s.to_string()) }
+        },
+        addrs: {
+            let n = r.u32()? as usize;
+            let mut addrs = Vec::with_capacity(n);
+            for _ in 0..n {
+                addrs.push(r.str()?.to_string());
+            }
+            addrs
+        },
+        presence: match r.u8()? {
+            0 => PresenceStatus::Online,
+            1 => PresenceStatus::Away,
+            3 => PresenceStatus::Busy,
+            _ => PresenceStatus::Offline,
+        },
+        added_ms: r.u64()?,
+        last_seen_ms: r.u64()?,
+    };
+    if r.has_remaining() {
+        contact.bio = r.str()?.to_string();
+        contact.status = r.str()?.to_string();
+        let av = r.bytes()?;
+        if !av.is_empty() {
+            contact.avatar_hash = Some(
+                glyph_protocol::BlobHash::from_slice(av)
+                    .map_err(|_| StoreError::Corrupt("avatar"))?,
+            );
+        }
+    }
+    Ok(contact)
+}
+
+fn encode_chat(c: &ChatRecord) -> Vec<u8> {
+    let mut buf = Vec::new();
+    put_bytes(&mut buf, &c.id.0);
+    buf.push(match c.kind {
+        ChatKind::Direct => 0,
+        ChatKind::Group => 1,
+    });
+    put_str(&mut buf, &c.title);
+    match c.peer {
+        Some(p) => {
+            buf.push(1);
+            put_bytes(&mut buf, &p.0);
+        }
+        None => buf.push(0),
+    }
+    put_u32(&mut buf, c.members.len() as u32);
+    for m in &c.members {
+        put_bytes(&mut buf, &m.0);
+    }
+    buf.extend_from_slice(&c.created_ms.to_le_bytes());
+    buf.extend_from_slice(&c.last_message_ms.to_le_bytes());
+    put_str(&mut buf, &c.last_preview);
+    buf.extend_from_slice(&c.unread.to_le_bytes());
+    buf
+}
+
+fn decode_chat(bytes: &[u8]) -> Result<ChatRecord> {
+    let mut r = Reader::new(bytes);
+    let id = ChatId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("chat id"))?;
+    let kind = match r.u8()? {
+        0 => ChatKind::Direct,
+        _ => ChatKind::Group,
+    };
+    let title = r.str()?.to_string();
+    let peer = if r.u8()? == 1 {
+        Some(EndpointId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("peer"))?)
+    } else {
+        None
+    };
+    let n = r.u32()? as usize;
+    let mut members = Vec::with_capacity(n);
+    for _ in 0..n {
+        members
+            .push(EndpointId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("member"))?);
+    }
+    Ok(ChatRecord {
+        id,
+        kind,
+        title,
+        peer,
+        members,
+        created_ms: r.u64()?,
+        last_message_ms: r.u64()?,
+        last_preview: r.str()?.to_string(),
+        unread: r.u32()?,
+    })
+}
+
+fn encode_message(m: &MessageRecord) -> Vec<u8> {
+    let mut buf = Vec::new();
+    put_bytes(&mut buf, &m.id.0);
+    put_bytes(&mut buf, &m.chat_id.0);
+    put_bytes(&mut buf, &m.sender.0);
+    put_str(&mut buf, &m.body);
+    buf.extend_from_slice(&m.timestamp_ms.to_le_bytes());
+    buf.push(match m.status {
+        MessageStatus::Pending => 0,
+        MessageStatus::Sent => 1,
+        MessageStatus::Delivered => 2,
+        MessageStatus::Read => 3,
+        MessageStatus::Failed => 4,
+    });
+    buf.push(u8::from(m.outgoing));
+    put_u32(&mut buf, m.attachments.len() as u32);
+    for att in &m.attachments {
+        put_bytes(&mut buf, &att.blob_hash.0);
+        put_str(&mut buf, &att.name);
+        put_str(&mut buf, &att.mime);
+        buf.extend_from_slice(&att.size.to_le_bytes());
+    }
+    buf
+}
+
+fn decode_message(bytes: &[u8]) -> Result<MessageRecord> {
+    let mut r = Reader::new(bytes);
+    let mut msg = MessageRecord {
+        id: MessageId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("msg id"))?,
+        chat_id: ChatId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("chat id"))?,
+        sender: EndpointId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("sender"))?,
+        body: r.str()?.to_string(),
+        timestamp_ms: r.u64()?,
+        status: match r.u8()? {
+            0 => MessageStatus::Pending,
+            1 => MessageStatus::Sent,
+            2 => MessageStatus::Delivered,
+            3 => MessageStatus::Read,
+            _ => MessageStatus::Failed,
+        },
+        outgoing: r.u8()? != 0,
+        attachments: Vec::new(),
+    };
+    if r.has_remaining() {
+        let n = r.u32()? as usize;
+        for _ in 0..n {
+            let hash = glyph_protocol::BlobHash::from_slice(r.bytes()?)
+                .map_err(|_| StoreError::Corrupt("att hash"))?;
+            let name = r.str()?.to_string();
+            let mime = r.str()?.to_string();
+            let size = r.u64()?;
+            msg.attachments.push(glyph_protocol::Attachment { blob_hash: hash, name, mime, size });
+        }
+    }
+    Ok(msg)
+}
+
+fn encode_profile(p: &Profile) -> Vec<u8> {
+    let mut buf = Vec::new();
+    put_str(&mut buf, &p.display_name);
+    put_str(&mut buf, &p.bio);
+    put_str(&mut buf, &p.status);
+    put_bytes(&mut buf, p.avatar_hash.as_ref().map(|h| h.0.as_slice()).unwrap_or(&[]));
+    buf
+}
+
+fn decode_profile(bytes: &[u8]) -> Result<Profile> {
+    let mut r = Reader::new(bytes);
+    let display_name = r.str()?.to_string();
+    let bio = r.str()?.to_string();
+    let status = r.str()?.to_string();
+    let av = r.bytes()?;
+    Ok(Profile {
+        display_name,
+        bio,
+        status,
+        avatar_hash: if av.is_empty() {
+            None
+        } else {
+            Some(
+                glyph_protocol::BlobHash::from_slice(av)
+                    .map_err(|_| StoreError::Corrupt("avatar"))?,
+            )
+        },
+    })
+}
+
+fn put_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
+    put_u32(buf, bytes.len() as u32);
+    buf.extend_from_slice(bytes);
+}
+
+fn put_str(buf: &mut Vec<u8>, s: &str) {
+    put_bytes(buf, s.as_bytes());
+}
+
+fn put_u32(buf: &mut Vec<u8>, n: u32) {
+    buf.extend_from_slice(&n.to_le_bytes());
+}
+
+struct Reader<'a> {
+    buf: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        Self { buf }
+    }
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        if self.buf.len() < n {
+            return Err(StoreError::Corrupt("eof"));
+        }
+        let (head, rest) = self.buf.split_at(n);
+        self.buf = rest;
+        Ok(head)
+    }
+
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn bytes(&mut self) -> Result<&'a [u8]> {
+        let n = self.u32()? as usize;
+        self.take(n)
+    }
+
+    fn str(&mut self) -> Result<&'a str> {
+        std::str::from_utf8(self.bytes()?).map_err(|_| StoreError::Corrupt("utf8"))
+    }
+
+    fn has_remaining(&self) -> bool {
+        !self.buf.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glyph_protocol::{ChatId, EndpointId, MessageId};
+
+    #[test]
+    fn persist_contact_and_message() {
+        let dir = std::env::temp_dir().join(format!(
+            "glyph-store-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("glyph.redb")).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+        store.upsert_contact(&ContactRecord::new(peer, "bob".into())).unwrap();
+        let chat = ChatRecord::direct(me, peer, "bob".into());
+        store.upsert_chat(&chat).unwrap();
+        let msg_id = MessageId::new();
+        store
+            .insert_message(&MessageRecord {
+                id: msg_id,
+                chat_id: chat.id,
+                sender: me,
+                body: "hi".into(),
+                timestamp_ms: 1,
+                status: MessageStatus::Sent,
+                outgoing: true,
+                attachments: vec![],
+            })
+            .unwrap();
+        assert_eq!(store.contacts().unwrap()[0].display_name, "bob");
+        assert_eq!(store.messages(chat.id, 10).unwrap()[0].body, "hi");
+
+        // Test get_message and find_message
+        let found = store.find_message(msg_id).unwrap().expect("message must exist");
+        assert_eq!(found.id, msg_id);
+        assert_eq!(found.status, MessageStatus::Sent);
+
+        let got = store.get_message(chat.id, msg_id).unwrap().expect("message must exist");
+        assert_eq!(got.id, msg_id);
+
+        store.set_message_status(chat.id, msg_id, MessageStatus::Delivered).unwrap();
+        let updated = store.find_message(msg_id).unwrap().expect("message must exist");
+        assert_eq!(updated.status, MessageStatus::Delivered);
+
+        store.set_message_status(chat.id, msg_id, MessageStatus::Read).unwrap();
+        let updated_read = store.find_message(msg_id).unwrap().expect("message must exist");
+        assert_eq!(updated_read.status, MessageStatus::Read);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = ChatId::direct(me, peer);
+    }
+
+    #[test]
+    fn chat_sorting_prefers_recent_created_or_message() {
+        let dir = std::env::temp_dir().join(format!("glyph-store-sort-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer1 = EndpointId([2u8; 32]);
+        let peer2 = EndpointId([3u8; 32]);
+
+        // Chat 1 created at 100 with last_message_ms = 150
+        let mut chat1 = ChatRecord::direct(me, peer1, "Alice".into());
+        chat1.created_ms = 100;
+        chat1.last_message_ms = 150;
+        store.upsert_chat(&chat1).unwrap();
+
+        // Chat 2 created at 200 with last_message_ms = 0 (newly created empty chat)
+        let mut chat2 = ChatRecord::direct(me, peer2, "Bob".into());
+        chat2.created_ms = 200;
+        chat2.last_message_ms = 0;
+        store.upsert_chat(&chat2).unwrap();
+
+        let chats = store.chats().unwrap();
+        assert_eq!(chats.len(), 2);
+        // Bob was created at 200 > Alice's last message at 150, so Bob must be at the top!
+        assert_eq!(chats[0].title, "Bob");
+        assert_eq!(chats[1].title, "Alice");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

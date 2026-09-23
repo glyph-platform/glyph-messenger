@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/glyph-protocol",
+    "crates/glyph-crypto",
+    "crates/glyph-store",
+    "crates/glyph-net",
+    "crates/glyph-core",
+    "crates/glyph",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/glyph-app/glyph"
+rust-version = "1.91"
+authors = ["Glyph contributors"]
+
+[workspace.dependencies]
+glyph-protocol = { path = "crates/glyph-protocol" }
+glyph-crypto = { path = "crates/glyph-crypto" }
+glyph-store = { path = "crates/glyph-store" }
+glyph-net = { path = "crates/glyph-net" }
+glyph-core = { path = "crates/glyph-core" }
+
+anyhow = "1"
+async-channel = "2"
+blake3 = "1.8"
+bytes = "1"
+capnp = "0.27"
+capnpc = "0.27"
+data-encoding = "2"
+dirs = "6"
+iroh = "1.2"
+iroh-base = { version = "1.2", features = ["key"] }
+iroh-blobs = { version = "0.103", features = ["fs-store"] }
+iroh-gossip = "0.101"
+n0-future = "0.3"
+openmls = { version = "0.9", features = ["openmls_rust_crypto"] }
+openmls_basic_credential = "0.6"
+openmls_rust_crypto = "0.6"
+openmls_traits = "0.6"
+tls_codec = "0.5"
+cpal = "0.15"
+parking_lot = "0.12"
+rand = "0.10"
+rfd = "0.15"
+redb = "2.6"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v7", "v4"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+debug = 1

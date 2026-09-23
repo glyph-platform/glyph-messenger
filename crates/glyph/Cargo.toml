@@ -1,0 +1,26 @@
+[package]
+name = "glyph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Glyph — a peer-to-peer messenger"
+
+[[bin]]
+name = "glyph"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+dirs.workspace = true
+glyph-core.workspace = true
+gpui-kit = "0.6"
+rfd.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tray-item = { version = "0.10", features = ["ksni"] }
+
