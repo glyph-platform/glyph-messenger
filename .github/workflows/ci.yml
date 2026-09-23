@@ -14,7 +14,7 @@ jobs:
       - name: Install capnproto and GPUI deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev pkg-config clang
+          sudo apt-get install -y capnproto libasound2-dev libdbus-1-dev libxkbcommon-dev libwayland-dev libvulkan-dev pkg-config clang
       - uses: Swatinem/rust-cache@v2
       - name: Test libraries
         run: cargo test --workspace --exclude glyph
