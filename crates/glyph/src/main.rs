@@ -1,6 +1,7 @@
 mod app;
 mod call_window;
 mod prefs;
+pub mod updater;
 
 use std::borrow::Cow;
 
@@ -75,8 +76,10 @@ fn main() {
         .expect("park tokio");
 
     gpui_kit::application().with_assets(GlyphAssets).run(move |cx| {
+        updater::init(handle.clone());
         gpui_kit::init(cx);
         prefs::Preferences::init(cx);
+        cx.set_global(updater::UpdaterState::default());
         let session = match handle.block_on(glyph_core::Session::start(None)) {
             Ok(session) => session,
             Err(err) => {

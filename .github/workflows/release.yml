@@ -39,6 +39,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
+        env:
+          GLYPH_BUILD_RUN_NUMBER: ${{ github.run_number }}
+          GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
+          GLYPH_BUILD_TAG: ${{ github.ref_name }}
         run: cargo build --release -p glyph
 
       - name: Package Linux archive
@@ -74,6 +78,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
+        env:
+          GLYPH_BUILD_RUN_NUMBER: ${{ github.run_number }}
+          GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
+          GLYPH_BUILD_TAG: ${{ github.ref_name }}
         run: cargo build --release -p glyph
 
       - name: Package Windows archive
@@ -168,9 +176,7 @@ jobs:
           cat <<EOF > dist/RELEASE_NOTES.md
           ## ${TITLE}
 
-          - **Source Commit:** [${SHORT_SHA}](https://github.com/glyph-messenger/glyph/commit/${GITHUB_SHA})
-          - **Branch / Ref:** \`${GITHUB_REF_NAME}\`
-          - **Workflow Run:** [#${{ github.run_number }}](https://github.com/glyph-messenger/glyph/actions/runs/${{ github.run_id }})
+          - **Build:** \`${SHORT_SHA}\`
           - **Release Type:** ${TYPE_LABEL}
 
           ### Downloads
@@ -194,7 +200,7 @@ jobs:
           echo "Checking repository ${TARGET_REPO}..."
           if ! gh api "repos/${TARGET_REPO}/commits" --silent 2>/dev/null; then
             echo "Repository ${TARGET_REPO} has no commits yet. Initializing with README.md..."
-            CONTENT_B64=$(printf "# Glyph Releases\n\nAutomated releases repository for [Glyph](https://github.com/glyph-messenger/glyph)." | base64 -w 0)
+            CONTENT_B64=$(printf "# Glyph Releases\n\nOfficial binary releases and downloads for Glyph messenger." | base64 -w 0)
             gh api --method PUT "repos/${TARGET_REPO}/contents/README.md" \
               -f message="Initial commit: initialize releases repository" \
               -f content="$CONTENT_B64"

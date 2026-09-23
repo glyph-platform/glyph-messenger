@@ -10,6 +10,8 @@ pub enum CoreError {
     Store(#[from] glyph_store::StoreError),
     #[error("net: {0}")]
     Net(#[from] glyph_net::NetError),
+    #[error("encryption is not ready for chat {0}")]
+    MlsNotReady(glyph_protocol::ChatId),
     #[error("{0}")]
     Other(String),
 }

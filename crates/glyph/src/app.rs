@@ -26,6 +26,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::message::{
     Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader,
 };
+use gpui_kit::component::searchable_list::SearchableListItem;
+use gpui_kit::component::select::{SearchableVec, Select, SelectState};
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
@@ -33,12 +35,10 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IndexPath, Placement, Root, Side, Sizable, StyledExt, TitleBar, WindowExt,
     h_flex, v_flex,
 };
-use gpui_kit::component::searchable_list::SearchableListItem;
-use gpui_kit::component::select::{SearchableVec, Select, SelectState};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, Hsla, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, RenderOnce, SharedString, Styled, Subscription, Window,
-    WindowBounds, WindowOptions, actions, div, img, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, Hsla,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, RenderOnce, SharedString,
+    Styled, Subscription, Window, WindowBounds, WindowOptions, actions, div, img, prelude::*, px,
 };
 use tokio::sync::mpsc;
 use tray_item::{IconSource, TrayItem};
@@ -91,12 +91,7 @@ impl RenderOnce for StatusDisplay {
         h_flex()
             .gap_2()
             .items_center()
-            .child(
-                div()
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(self.0.color(cx)),
-            )
+            .child(div().size(px(8.)).rounded_full().bg(self.0.color(cx)))
             .child(self.0.as_str())
     }
 }
@@ -156,28 +151,32 @@ pub fn start(cx: &mut App, session: Session) {
     let bounds = Bounds::centered(None, gpui_kit::size(px(1100.), px(720.)), cx);
     let events = session.events.clone();
     let commands = session.commands();
-    let window_handle = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..TitleBar::window_options()
-        },
-        |window, cx| {
-            window.on_window_should_close(cx, |window, _| {
-                window.minimize_window();
-                false
-            });
-            let view = cx.new(|cx| {
-                crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
-                let mut app = GlyphApp::new(commands, window, cx);
-                app.subscribe_events(events, cx);
-                app._tray = tray;
-                window.activate_window();
-                app
-            });
-            cx.new(|cx| Root::new(view, window, cx))
-        },
-    )
-    .unwrap();
+    let window_handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..TitleBar::window_options()
+            },
+            |window, cx| {
+                window.on_window_should_close(cx, |window, _| {
+                    window.minimize_window();
+                    false
+                });
+                let view = cx.new(|cx| {
+                    crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
+                    let mut app = GlyphApp::new(commands, window, cx);
+                    app.subscribe_events(events, cx);
+                    app._tray = tray;
+                    if crate::prefs::Preferences::global(cx).check_updates_on_startup {
+                        crate::updater::trigger_check(window, cx);
+                    }
+                    window.activate_window();
+                    app
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+        )
+        .unwrap();
 
     let any_window: AnyWindowHandle = window_handle.into();
     cx.spawn(async move |cx| {
@@ -236,7 +235,11 @@ pub struct GlyphApp {
 }
 
 impl GlyphApp {
-    fn new(commands: mpsc::Sender<AppCommand>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        commands: mpsc::Sender<AppCommand>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Поиск чатов…"));
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -259,11 +262,15 @@ impl GlyphApp {
                 cx.notify();
             }
         }));
-        subscriptions.push(cx.subscribe_in(&composer, window, |this, _state, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
-                this.send(window, cx);
-            }
-        }));
+        subscriptions.push(cx.subscribe_in(
+            &composer,
+            window,
+            |this, _state, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
+                    this.send(window, cx);
+                }
+            },
+        ));
 
         let call_model = cx.new(|_| CallViewModel {
             phase: CallPhase::Idle,
@@ -350,7 +357,9 @@ impl GlyphApp {
                 self.online = self
                     .contacts
                     .iter()
-                    .filter(|c| c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy)
+                    .filter(|c| {
+                        c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy
+                    })
                     .map(|c| c.endpoint_id)
                     .collect();
             }
@@ -560,11 +569,8 @@ impl GlyphApp {
         let peer_id = match active_chat.peer {
             Some(peer) => peer,
             None => {
-                if let Some(p) = active_chat
-                    .members
-                    .iter()
-                    .copied()
-                    .find(|m| Some(*m) != self.endpoint_id)
+                if let Some(p) =
+                    active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
                 {
                     p
                 } else if let Some(p) = active_chat.members.first().copied() {
@@ -575,11 +581,7 @@ impl GlyphApp {
             }
         };
 
-        let contact = self
-            .contacts
-            .iter()
-            .find(|c| c.endpoint_id == peer_id)
-            .cloned();
+        let contact = self.contacts.iter().find(|c| c.endpoint_id == peer_id).cloned();
         let display_name = contact
             .as_ref()
             .map(|c| c.display_name.clone())
@@ -600,9 +602,10 @@ impl GlyphApp {
                 .child(
                     DialogHeader::new()
                         .child(DialogTitle::new().child("Профиль собеседника"))
-                        .child(DialogDescription::new().child(
-                            "Информация о контакте и параметрах MLS P2P соединения."
-                        )),
+                        .child(
+                            DialogDescription::new()
+                                .child("Информация о контакте и параметрах MLS P2P соединения."),
+                        ),
                 )
                 .child(
                     v_flex()
@@ -618,16 +621,11 @@ impl GlyphApp {
                                     h_flex()
                                         .gap_1()
                                         .items_center()
-                                        .child(
-                                            div()
-                                                .size(px(7.))
-                                                .rounded_full()
-                                                .bg(if is_online {
-                                                    cx.theme().chart_bullish
-                                                } else {
-                                                    cx.theme().muted_foreground
-                                                }),
-                                        )
+                                        .child(div().size(px(7.)).rounded_full().bg(if is_online {
+                                            cx.theme().chart_bullish
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        }))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -636,7 +634,11 @@ impl GlyphApp {
                                                 } else {
                                                     cx.theme().muted_foreground
                                                 })
-                                                .child(if is_online { "В сети" } else { "Не в сети" }),
+                                                .child(if is_online {
+                                                    "В сети"
+                                                } else {
+                                                    "Не в сети"
+                                                }),
                                         ),
                                 )
                                 .when(!custom_status.is_empty(), |el| {
@@ -706,10 +708,15 @@ impl GlyphApp {
                                                         .icon(IconName::Copy)
                                                         .tooltip("Скопировать Endpoint ID")
                                                         .on_click(move |_, window, cx| {
-                                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                                endpoint_full_clone.clone(),
-                                                            ));
-                                                            window.push_notification("Endpoint ID скопирован", cx);
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(
+                                                                    endpoint_full_clone.clone(),
+                                                                ),
+                                                            );
+                                                            window.push_notification(
+                                                                "Endpoint ID скопирован",
+                                                                cx,
+                                                            );
                                                         }),
                                                 ),
                                         ),
@@ -754,10 +761,7 @@ impl GlyphApp {
         let current_status = UserStatus::from_str(&self.profile.status);
         self.profile_name.update(cx, |s, cx| s.set_value(&name, window, cx));
         self.profile_bio.update(cx, |s, cx| s.set_value(&bio, window, cx));
-        let selected_idx = UserStatus::ALL
-            .iter()
-            .position(|&s| s == current_status)
-            .unwrap_or(0);
+        let selected_idx = UserStatus::ALL.iter().position(|&s| s == current_status).unwrap_or(0);
         let status_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(UserStatus::ALL.to_vec()),
@@ -777,11 +781,11 @@ impl GlyphApp {
             let commands = commands.clone();
             dialog
                 .child(
-                    DialogHeader::new()
-                        .child(DialogTitle::new().child("Ваш профиль"))
-                        .child(DialogDescription::new().child(
-                            "Настройте имя пользователя, информацию о себе и сетевой статус."
-                        )),
+                    DialogHeader::new().child(DialogTitle::new().child("Ваш профиль")).child(
+                        DialogDescription::new().child(
+                            "Настройте имя пользователя, информацию о себе и сетевой статус.",
+                        ),
+                    ),
                 )
                 .child(
                     v_flex()
@@ -808,54 +812,57 @@ impl GlyphApp {
                                 ),
                         )
                         .child(
-                            Field::new()
-                                .label("Аватар")
-                                .child(
-                                    Button::new("profile-avatar")
-                                        .outline()
-                                        .icon(IconName::Image)
-                                        .label("Выбрать изображение…")
-                                        .on_click({
+                            Field::new().label("Аватар").child(
+                                Button::new("profile-avatar")
+                                    .outline()
+                                    .icon(IconName::Image)
+                                    .label("Выбрать изображение…")
+                                    .on_click({
+                                        let commands = commands.clone();
+                                        let name_in = name_in.clone();
+                                        let bio_in = bio_in.clone();
+                                        let status_select_in = status_select_in.clone();
+                                        move |_, window, cx| {
                                             let commands = commands.clone();
-                                            let name_in = name_in.clone();
-                                            let bio_in = bio_in.clone();
-                                            let status_select_in = status_select_in.clone();
-                                            move |_, window, cx| {
-                                                let commands = commands.clone();
-                                                let name = name_in.read(cx).value().to_string();
-                                                let bio = bio_in.read(cx).value().to_string();
-                                                let status = status_select_in
-                                                    .read(cx)
-                                                    .selected_value()
-                                                    .copied()
-                                                    .unwrap_or(UserStatus::Online)
-                                                    .as_str()
-                                                    .to_string();
-                                                window.close_dialog(cx);
-                                                cx.spawn(async move |cx| {
-                                                    let path = cx
-                                                        .background_spawn(async {
-                                                            rfd::FileDialog::new()
-                                                                .add_filter(
-                                                                    "image",
-                                                                    &["png", "jpg", "jpeg", "webp", "gif"],
-                                                                )
-                                                                .pick_file()
-                                                        })
-                                                        .await;
-                                                    if let Some(path) = path {
-                                                        let _ = commands.try_send(AppCommand::UpdateProfile {
+                                            let name = name_in.read(cx).value().to_string();
+                                            let bio = bio_in.read(cx).value().to_string();
+                                            let status = status_select_in
+                                                .read(cx)
+                                                .selected_value()
+                                                .copied()
+                                                .unwrap_or(UserStatus::Online)
+                                                .as_str()
+                                                .to_string();
+                                            window.close_dialog(cx);
+                                            cx.spawn(async move |cx| {
+                                                let path = cx
+                                                    .background_spawn(async {
+                                                        rfd::FileDialog::new()
+                                                            .add_filter(
+                                                                "image",
+                                                                &[
+                                                                    "png", "jpg", "jpeg", "webp",
+                                                                    "gif",
+                                                                ],
+                                                            )
+                                                            .pick_file()
+                                                    })
+                                                    .await;
+                                                if let Some(path) = path {
+                                                    let _ = commands.try_send(
+                                                        AppCommand::UpdateProfile {
                                                             display_name: name,
                                                             bio,
                                                             status,
                                                             avatar_path: Some(path),
-                                                        });
-                                                    }
-                                                })
-                                                .detach();
-                                            }
-                                        }),
-                                ),
+                                                        },
+                                                    );
+                                                }
+                                            })
+                                            .detach();
+                                        }
+                                    }),
+                            ),
                         ),
                 )
                 .footer(
@@ -866,33 +873,30 @@ impl GlyphApp {
                                 .label("Отмена")
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                        .child(
-                            Button::new("profile-save")
-                                .primary()
-                                .label("Сохранить")
-                                .on_click({
-                                    let name_in = name_in.clone();
-                                    let bio_in = bio_in.clone();
-                                    let status_select_in = status_select_in.clone();
-                                    let commands = commands.clone();
-                                    move |_, window, cx| {
-                                        let status = status_select_in
-                                            .read(cx)
-                                            .selected_value()
-                                            .copied()
-                                            .unwrap_or(UserStatus::Online)
-                                            .as_str()
-                                            .to_string();
-                                        let _ = commands.try_send(AppCommand::UpdateProfile {
-                                            display_name: name_in.read(cx).value().to_string(),
-                                            bio: bio_in.read(cx).value().to_string(),
-                                            status,
-                                            avatar_path: None,
-                                        });
-                                        window.close_dialog(cx);
-                                    }
-                                }),
-                        ),
+                        .child(Button::new("profile-save").primary().label("Сохранить").on_click(
+                            {
+                                let name_in = name_in.clone();
+                                let bio_in = bio_in.clone();
+                                let status_select_in = status_select_in.clone();
+                                let commands = commands.clone();
+                                move |_, window, cx| {
+                                    let status = status_select_in
+                                        .read(cx)
+                                        .selected_value()
+                                        .copied()
+                                        .unwrap_or(UserStatus::Online)
+                                        .as_str()
+                                        .to_string();
+                                    let _ = commands.try_send(AppCommand::UpdateProfile {
+                                        display_name: name_in.read(cx).value().to_string(),
+                                        bio: bio_in.read(cx).value().to_string(),
+                                        status,
+                                        avatar_path: None,
+                                    });
+                                    window.close_dialog(cx);
+                                }
+                            },
+                        )),
                 )
         });
     }
@@ -907,13 +911,11 @@ impl GlyphApp {
             let title = title.clone();
             let entity = entity.clone();
             dialog
-                .child(
-                    DialogHeader::new()
-                        .child(DialogTitle::new().child("Создать группу"))
-                        .child(DialogDescription::new().child(
-                            "Создайте защищенный групповой чат со сквозным шифрованием MLS (RFC 9420)."
-                        )),
-                )
+                .child(DialogHeader::new().child(DialogTitle::new().child("Создать группу")).child(
+                    DialogDescription::new().child(
+                        "Создайте защищенный групповой чат со сквозным шифрованием MLS (RFC 9420).",
+                    ),
+                ))
                 .child(
                     v_flex()
                         .gap_3()
@@ -940,7 +942,8 @@ impl GlyphApp {
                                             let id = c.endpoint_id;
                                             let name = c.display_name.clone();
                                             let entity = entity.clone();
-                                            let checked = entity.read(cx).group_selected.contains(&id);
+                                            let checked =
+                                                entity.read(cx).group_selected.contains(&id);
                                             h_flex()
                                                 .gap_2()
                                                 .items_center()
@@ -976,27 +979,25 @@ impl GlyphApp {
                                 .label("Отмена")
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                        .child(
-                            Button::new("group-ok")
-                                .primary()
-                                .label("Создать группу")
-                                .on_click(move |_, window, cx| {
-                                    let name = title.read(cx).value().to_string();
-                                    entity.update(cx, |this, cx| {
-                                        let title = if name.trim().is_empty() {
-                                            "Группа".into()
-                                        } else {
-                                            name.clone()
-                                        };
-                                        let members: Vec<_> = this.group_selected.iter().copied().collect();
-                                        let _ = this
-                                            .commands
-                                            .try_send(AppCommand::CreateGroup { title, members });
-                                        cx.notify();
-                                    });
-                                    window.close_dialog(cx);
-                                }),
-                        )
+                        .child(Button::new("group-ok").primary().label("Создать группу").on_click(
+                            move |_, window, cx| {
+                                let name = title.read(cx).value().to_string();
+                                entity.update(cx, |this, cx| {
+                                    let title = if name.trim().is_empty() {
+                                        "Группа".into()
+                                    } else {
+                                        name.clone()
+                                    };
+                                    let members: Vec<_> =
+                                        this.group_selected.iter().copied().collect();
+                                    let _ = this
+                                        .commands
+                                        .try_send(AppCommand::CreateGroup { title, members });
+                                    cx.notify();
+                                });
+                                window.close_dialog(cx);
+                            },
+                        ))
                 })
         });
     }
@@ -1005,7 +1006,11 @@ impl GlyphApp {
         let commands = self.commands.clone();
         window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
             sheet.title("Настройки").size(px(780.)).child(
-                div().id("settings-root").size_full().flex_1().child(crate::prefs::settings_ui(commands.clone())),
+                div()
+                    .id("settings-root")
+                    .size_full()
+                    .flex_1()
+                    .child(crate::prefs::settings_ui(commands.clone())),
             )
         });
     }
@@ -1019,7 +1024,10 @@ impl GlyphApp {
                     rfd::FileDialog::new()
                         .add_filter(
                             "media",
-                            &["png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mp3", "wav", "pdf"],
+                            &[
+                                "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mp3", "wav",
+                                "pdf",
+                            ],
                         )
                         .pick_file()
                 })
@@ -1033,13 +1041,10 @@ impl GlyphApp {
 
     fn resolve_peer_info(&self, peer: EndpointId) -> (String, String, Option<PathBuf>) {
         let contact = self.contacts.iter().find(|c| c.endpoint_id == peer);
-        let name = contact
-            .map(|c| c.display_name.clone())
-            .unwrap_or_else(|| peer.fmt_short());
+        let name = contact.map(|c| c.display_name.clone()).unwrap_or_else(|| peer.fmt_short());
         let short = peer.fmt_short();
-        let avatar = contact.and_then(|c| {
-            c.avatar_hash.and_then(|hash| self.media.get(&hash.0).cloned())
-        });
+        let avatar =
+            contact.and_then(|c| c.avatar_hash.and_then(|hash| self.media.get(&hash.0).cloned()));
         (name, short, avatar)
     }
 
@@ -1151,9 +1156,7 @@ impl GlyphApp {
 
         if chats.is_empty() {
             menu = menu.child(
-                SidebarMenuItem::new("Нет чатов")
-                    .icon(IconName::MessagesSquare)
-                    .disable(true),
+                SidebarMenuItem::new("Нет чатов").icon(IconName::MessagesSquare).disable(true),
             );
         } else {
             for chat in chats {
@@ -1161,9 +1164,13 @@ impl GlyphApp {
                 let selected = Some(id) == active;
                 let is_direct = chat.kind == ChatKind::Direct;
                 let (presence_dot_color, is_present) = if is_direct {
-                    let presence = chat.members.iter().find_map(|m| {
-                        self.contacts.iter().find(|c| &c.endpoint_id == m).map(|c| c.presence)
-                    }).unwrap_or(PresenceStatus::Offline);
+                    let presence = chat
+                        .members
+                        .iter()
+                        .find_map(|m| {
+                            self.contacts.iter().find(|c| &c.endpoint_id == m).map(|c| c.presence)
+                        })
+                        .unwrap_or(PresenceStatus::Offline);
                     let color = match presence {
                         PresenceStatus::Online => cx.theme().chart_bullish,
                         PresenceStatus::Busy => cx.theme().danger,
@@ -1190,10 +1197,7 @@ impl GlyphApp {
                                 .items_center()
                                 .when(is_present, |el| {
                                     el.child(
-                                        div()
-                                            .size(px(6.))
-                                            .rounded_full()
-                                            .bg(presence_dot_color),
+                                        div().size(px(6.)).rounded_full().bg(presence_dot_color),
                                     )
                                 })
                                 .when(unread > 0, |el| {
@@ -1260,6 +1264,25 @@ impl GlyphApp {
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.open_new_group(window, cx)
                                                 })),
+                                        )
+                                        .when(
+                                            matches!(
+                                                crate::updater::UpdaterState::global(cx).status,
+                                                crate::updater::UpdateStatus::Available { .. }
+                                                    | crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                            ),
+                                            |el| {
+                                                el.child(
+                                                    Button::new("btn-update-available")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(IconName::RotateCw)
+                                                        .tooltip("Доступно обновление Glyph!")
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            this.open_settings(window, cx);
+                                                        })),
+                                                )
+                                            },
                                         )
                                         .child(
                                             Button::new("settings")
@@ -1376,13 +1399,11 @@ impl GlyphApp {
                         .header(
                             EmptyHeader::new()
                                 .media(
-                                    EmptyMedia::new()
-                                        .with_variant(EmptyMediaVariant::Icon)
-                                        .child(
-                                            Icon::new(IconName::MessageSquare)
-                                                .small()
-                                                .text_color(cx.theme().muted_foreground),
-                                        ),
+                                    EmptyMedia::new().with_variant(EmptyMediaVariant::Icon).child(
+                                        Icon::new(IconName::MessageSquare)
+                                            .small()
+                                            .text_color(cx.theme().muted_foreground),
+                                    ),
                                 )
                                 .title(EmptyTitle::new().child("Чат не выбран"))
                                 .description(EmptyDescription::new().child(
@@ -1438,26 +1459,14 @@ impl GlyphApp {
             h_flex()
                 .gap_1()
                 .items_center()
-                .child(
-                    div()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(if is_peer_online {
-                            cx.theme().chart_bullish
-                        } else {
-                            cx.theme().muted_foreground
-                        }),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(if is_peer_online {
-                            "В сети · MLS"
-                        } else {
-                            "Не в сети · MLS"
-                        }),
-                )
+                .child(div().size(px(6.)).rounded_full().bg(if is_peer_online {
+                    cx.theme().chart_bullish
+                } else {
+                    cx.theme().muted_foreground
+                }))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                    if is_peer_online { "В сети · MLS" } else { "Не в сети · MLS" },
+                ))
                 .into_any_element()
         } else {
             div()
@@ -1488,12 +1497,11 @@ impl GlyphApp {
                             .gap_3()
                             .items_center()
                             .when(is_direct, |this_el| {
-                                this_el
-                                    .cursor_pointer()
-                                    .hover(|s| s.opacity(0.8))
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                this_el.cursor_pointer().hover(|s| s.opacity(0.8)).on_click(
+                                    cx.listener(|this, _, window, cx| {
                                         this.open_peer_profile(window, cx);
-                                    }))
+                                    }),
+                                )
                             })
                             .child(Avatar::new().name(title.clone()).small())
                             .child(
@@ -1527,7 +1535,11 @@ impl GlyphApp {
                                         } else {
                                             "Показать окно звонка"
                                         })
-                                        .on_click(cx.listener(|this, _, _, cx| this.start_call(false, cx))),
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.start_call(false, cx)
+                                            }),
+                                        ),
                                 )
                                 .child(
                                     Button::new("video")
@@ -1539,225 +1551,205 @@ impl GlyphApp {
                                         } else {
                                             "Показать окно звонка"
                                         })
-                                        .on_click(cx.listener(|this, _, _, cx| this.start_call(true, cx))),
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.start_call(true, cx)),
+                                        ),
                                 ),
                         )
                     }),
             )
-            .child(
-                div()
-                    .id("messages")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .p_4()
-                    .child(
-                        if messages.is_empty() {
-                            v_flex()
-                                .size_full()
-                                .items_center()
-                                .justify_center()
-                                .py_12()
-                                .child(
-                                    Empty::new().header(
-                                        EmptyHeader::new()
-                                            .media(
-                                                EmptyMedia::new()
-                                                    .with_variant(EmptyMediaVariant::Icon)
-                                                    .child(
-                                                        Icon::new(IconName::MessagesSquare)
-                                                            .small()
-                                                            .text_color(
-                                                                cx.theme().muted_foreground,
-                                                            ),
-                                                    ),
-                                            )
-                                            .title(EmptyTitle::new().child("Сообщений пока нет"))
-                                            .description(EmptyDescription::new().child(
-                                                "Отправьте первое сообщение или прикрепите файл.",
-                                            )),
-                                    ),
-                                )
-                                .into_any_element()
-                        } else {
-                            v_flex()
-                                .gap_3()
-                                .children(messages.into_iter().map(|msg| {
-                                    let mine = msg.outgoing;
-                                    let sender = if mine {
-                                        "вы".to_string()
-                                    } else {
-                                        self.contacts
-                                            .iter()
-                                            .find(|c| c.endpoint_id == msg.sender)
-                                            .map(|c| c.display_name.clone())
-                                            .unwrap_or_else(|| msg.sender.fmt_short())
-                                    };
-                                    let mut bubble = Bubble::new().with_variant(if mine {
-                                        BubbleVariant::Filled
-                                    } else {
-                                        BubbleVariant::Secondary
-                                    });
-                                    if !msg.body.is_empty() {
-                                        bubble =
-                                            bubble.child(div().text_sm().child(msg.body.clone()));
-                                    }
-                                    for att in &msg.attachments {
-                                        let path = self.media.get(&att.blob_hash.0).cloned().or_else(|| {
-                                            let dl_dir = downloads_glyph_dir();
-                                            let candidate = dl_dir.join(&att.name);
-                                            if candidate.exists() {
-                                                Some(candidate)
-                                            } else {
-                                                None
-                                            }
-                                        });
-                                        let is_image = att.mime.starts_with("image/")
-                                            || is_image_attachment(Some(&att.name), Some(&att.mime));
-                                        if is_image {
-                                            if let Some(path) = path {
-                                                bubble = bubble.child(
-                                                    img(path)
-                                                        .w(px(260.))
-                                                        .max_h(px(200.))
-                                                        .rounded_lg()
-                                                        .border_1()
-                                                        .border_color(cx.theme().border),
-                                                );
-                                            } else {
-                                                bubble = bubble.child(
-                                                    Attachment::new()
-                                                        .small()
-                                                        .media(
-                                                            AttachmentMedia::new().child(
-                                                                Icon::new(IconName::Image)
-                                                                    .small()
-                                                                    .text_color(cx.theme().primary),
-                                                            ),
-                                                        )
-                                                        .content(
-                                                            AttachmentContent::new()
-                                                                .title(AttachmentTitle::new(
-                                                                    att.name.clone(),
-                                                                ))
-                                                                .description(
-                                                                    AttachmentDescription::new(
-                                                                        format_size(att.size),
-                                                                    ),
-                                                                ),
-                                                        ),
-                                                );
-                                            }
-                                        } else {
-                                            bubble = bubble.child(
-                                                Attachment::new()
+            .child(div().id("messages").flex_1().overflow_y_scroll().p_4().child(
+                if messages.is_empty() {
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .py_12()
+                        .child(
+                            Empty::new().header(
+                                EmptyHeader::new()
+                                    .media(
+                                        EmptyMedia::new()
+                                            .with_variant(EmptyMediaVariant::Icon)
+                                            .child(
+                                                Icon::new(IconName::MessagesSquare)
                                                     .small()
-                                                    .media(
-                                                        AttachmentMedia::new().child(
-                                                            Icon::new(IconName::FileText)
-                                                                .small()
-                                                                .text_color(cx.theme().primary),
-                                                        ),
-                                                    )
-                                                    .content(
-                                                        AttachmentContent::new()
-                                                            .title(AttachmentTitle::new(
-                                                                att.name.clone(),
-                                                            ))
-                                                            .description(
-                                                                AttachmentDescription::new(
-                                                                    format_size(att.size),
-                                                                ),
-                                                            ),
+                                                    .text_color(cx.theme().muted_foreground),
+                                            ),
+                                    )
+                                    .title(EmptyTitle::new().child("Сообщений пока нет"))
+                                    .description(
+                                        EmptyDescription::new().child(
+                                            "Отправьте первое сообщение или прикрепите файл.",
+                                        ),
+                                    ),
+                            ),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .gap_3()
+                        .children(messages.into_iter().map(|msg| {
+                            let mine = msg.outgoing;
+                            let sender = if mine {
+                                "вы".to_string()
+                            } else {
+                                self.contacts
+                                    .iter()
+                                    .find(|c| c.endpoint_id == msg.sender)
+                                    .map(|c| c.display_name.clone())
+                                    .unwrap_or_else(|| msg.sender.fmt_short())
+                            };
+                            let mut bubble = Bubble::new().with_variant(if mine {
+                                BubbleVariant::Filled
+                            } else {
+                                BubbleVariant::Secondary
+                            });
+                            if !msg.body.is_empty() {
+                                bubble = bubble.child(div().text_sm().child(msg.body.clone()));
+                            }
+                            for att in &msg.attachments {
+                                let path =
+                                    self.media.get(&att.blob_hash.0).cloned().or_else(|| {
+                                        let dl_dir = downloads_glyph_dir();
+                                        let candidate = dl_dir.join(&att.name);
+                                        if candidate.exists() { Some(candidate) } else { None }
+                                    });
+                                let is_image = att.mime.starts_with("image/")
+                                    || is_image_attachment(Some(&att.name), Some(&att.mime));
+                                if is_image {
+                                    if let Some(path) = path {
+                                        bubble = bubble.child(
+                                            img(path)
+                                                .w(px(260.))
+                                                .max_h(px(200.))
+                                                .rounded_lg()
+                                                .border_1()
+                                                .border_color(cx.theme().border),
+                                        );
+                                    } else {
+                                        bubble = bubble.child(
+                                            Attachment::new()
+                                                .small()
+                                                .media(
+                                                    AttachmentMedia::new().child(
+                                                        Icon::new(IconName::Image)
+                                                            .small()
+                                                            .text_color(cx.theme().primary),
                                                     ),
-                                            );
-                                        }
-                                    }
-                                    let mut msg_el = Message::new()
-                                        .alignment(if mine {
-                                            MessageAlignment::End
-                                        } else {
-                                            MessageAlignment::Start
-                                        })
-                                        .avatar(Avatar::new().name(sender.clone()).small())
-                                        .header(MessageHeader::new().child(sender))
-                                        .content(MessageContent::new().bubble(bubble));
-
-                                    if mine {
-                                        let chat_id = msg.chat_id;
-                                        let message_id = msg.id;
-                                        let footer_el = match msg.status {
-                                            MessageStatus::Pending => h_flex()
-                                                .gap_1()
-                                                .items_center()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(Icon::new(IconName::Clock).small())
-                                                .child(div().text_xs().child("Отправка…"))
-                                                .into_any_element(),
-                                            MessageStatus::Sent => h_flex()
-                                                .gap_1()
-                                                .items_center()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(Icon::new(IconName::Check).small())
-                                                .child(div().text_xs().child("Отправлено"))
-                                                .into_any_element(),
-                                            MessageStatus::Delivered => h_flex()
-                                                .gap_1()
-                                                .items_center()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(Icon::new(IconName::CheckCheck).small())
-                                                .child(div().text_xs().child("Доставлено"))
-                                                .into_any_element(),
-                                            MessageStatus::Read => h_flex()
-                                                .gap_1()
-                                                .items_center()
-                                                .text_color(cx.theme().primary)
-                                                .child(Icon::new(IconName::CheckCheck).small())
-                                                .child(div().text_xs().child("Прочитано"))
-                                                .into_any_element(),
-                                            MessageStatus::Failed => h_flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(
-                                                    h_flex()
-                                                        .gap_1()
-                                                        .items_center()
-                                                        .text_color(cx.theme().danger)
-                                                        .child(
-                                                            Icon::new(IconName::CircleAlert).small(),
-                                                        )
-                                                        .child(div().text_xs().child("Не доставлено")),
                                                 )
-                                                .child(
-                                                    Button::new(SharedString::from(format!(
-                                                        "retry-{}",
-                                                        message_id
-                                                    )))
-                                                    .danger()
-                                                    .xsmall()
-                                                    .icon(IconName::RefreshCw)
-                                                    .label("Отправить снова")
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, _| {
-                                                            let _ = this.commands.try_send(
-                                                                AppCommand::RetryMessage {
-                                                                    chat_id,
-                                                                    message_id,
-                                                                },
-                                                            );
-                                                        },
+                                                .content(
+                                                    AttachmentContent::new()
+                                                        .title(AttachmentTitle::new(
+                                                            att.name.clone(),
+                                                        ))
+                                                        .description(AttachmentDescription::new(
+                                                            format_size(att.size),
+                                                        )),
+                                                ),
+                                        );
+                                    }
+                                } else {
+                                    bubble = bubble.child(
+                                        Attachment::new()
+                                            .small()
+                                            .media(
+                                                AttachmentMedia::new().child(
+                                                    Icon::new(IconName::FileText)
+                                                        .small()
+                                                        .text_color(cx.theme().primary),
+                                                ),
+                                            )
+                                            .content(
+                                                AttachmentContent::new()
+                                                    .title(AttachmentTitle::new(att.name.clone()))
+                                                    .description(AttachmentDescription::new(
+                                                        format_size(att.size),
                                                     )),
-                                                )
-                                                .into_any_element(),
-                                        };
-                                        msg_el =
-                                            msg_el.footer(MessageFooter::new().child(footer_el));
-                                    }
-                                    msg_el
-                                }))
-                                .into_any_element()
-                        },
-                    ),
-            )
+                                            ),
+                                    );
+                                }
+                            }
+                            let mut msg_el = Message::new()
+                                .alignment(if mine {
+                                    MessageAlignment::End
+                                } else {
+                                    MessageAlignment::Start
+                                })
+                                .avatar(Avatar::new().name(sender.clone()).small())
+                                .header(MessageHeader::new().child(sender))
+                                .content(MessageContent::new().bubble(bubble));
+
+                            if mine {
+                                let chat_id = msg.chat_id;
+                                let message_id = msg.id;
+                                let footer_el = match msg.status {
+                                    MessageStatus::Pending => h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(Icon::new(IconName::Clock).small())
+                                        .child(div().text_xs().child("Отправка…"))
+                                        .into_any_element(),
+                                    MessageStatus::Sent => h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(Icon::new(IconName::Check).small())
+                                        .child(div().text_xs().child("Отправлено"))
+                                        .into_any_element(),
+                                    MessageStatus::Delivered => h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(Icon::new(IconName::CheckCheck).small())
+                                        .child(div().text_xs().child("Доставлено"))
+                                        .into_any_element(),
+                                    MessageStatus::Read => h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_color(cx.theme().primary)
+                                        .child(Icon::new(IconName::CheckCheck).small())
+                                        .child(div().text_xs().child("Прочитано"))
+                                        .into_any_element(),
+                                    MessageStatus::Failed => h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            h_flex()
+                                                .gap_1()
+                                                .items_center()
+                                                .text_color(cx.theme().danger)
+                                                .child(Icon::new(IconName::CircleAlert).small())
+                                                .child(div().text_xs().child("Не доставлено")),
+                                        )
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "retry-{}",
+                                                message_id
+                                            )))
+                                            .danger()
+                                            .xsmall()
+                                            .icon(IconName::RefreshCw)
+                                            .label("Отправить снова")
+                                            .on_click(cx.listener(move |this, _, _, _| {
+                                                let _ = this.commands.try_send(
+                                                    AppCommand::RetryMessage {
+                                                        chat_id,
+                                                        message_id,
+                                                    },
+                                                );
+                                            })),
+                                        )
+                                        .into_any_element(),
+                                };
+                                msg_el = msg_el.footer(MessageFooter::new().child(footer_el));
+                            }
+                            msg_el
+                        }))
+                        .into_any_element()
+                },
+            ))
             .child(
                 h_flex()
                     .p_3()
@@ -1789,13 +1781,17 @@ impl GlyphApp {
         if self.call.is_idle() {
             return div().into_any_element();
         }
-        let peer_name = self.call.peer().map(|peer| {
-            self.contacts
-                .iter()
-                .find(|c| c.endpoint_id == peer)
-                .map(|c| c.display_name.clone())
-                .unwrap_or_else(|| peer.fmt_short())
-        }).unwrap_or_default();
+        let peer_name = self
+            .call
+            .peer()
+            .map(|peer| {
+                self.contacts
+                    .iter()
+                    .find(|c| c.endpoint_id == peer)
+                    .map(|c| c.display_name.clone())
+                    .unwrap_or_else(|| peer.fmt_short())
+            })
+            .unwrap_or_default();
 
         let is_video = self.call.is_video();
         let is_active = matches!(self.call, CallPhase::Active { .. });
@@ -1874,16 +1870,24 @@ impl Render for GlyphApp {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_action(cx.listener(|this, _: &NewContact, window, cx| this.open_add_contact(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewContact, window, cx| this.open_add_contact(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CopyTicket, window, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.ticket.clone()));
                 window.push_notification("Пригласительный билет скопирован", cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenProfile, window, cx| this.open_profile(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenProfile, window, cx| this.open_profile(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &AttachFile, _, cx| this.pick_media(cx)))
             .on_action(cx.listener(|this, _: &StartCall, _, cx| this.start_call(false, cx)))
-            .on_action(cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
+            )
             .child(
                 TitleBar::new()
                     .on_close_window(|_, window, _| {
@@ -1903,12 +1907,7 @@ impl Render for GlyphApp {
                                     .text_color(cx.theme().primary)
                                     .child("GLYPH"),
                             )
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .rounded_full()
-                                    .bg(self.user_status.color(cx)),
-                            )
+                            .child(div().size(px(6.)).rounded_full().bg(self.user_status.color(cx)))
                             .child(
                                 div()
                                     .text_xs()
@@ -1916,16 +1915,80 @@ impl Render for GlyphApp {
                                     .child(self.user_status.as_str()),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("·"),
+                                div().text_xs().text_color(cx.theme().muted_foreground).child("·"),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(self.status.clone()),
+                            )
+                            .when(
+                                matches!(
+                                    crate::updater::UpdaterState::global(cx).status,
+                                    crate::updater::UpdateStatus::Available { .. }
+                                        | crate::updater::UpdateStatus::ReadyToRestart { .. }
+                                ),
+                                |el| {
+                                    let status =
+                                        crate::updater::UpdaterState::global(cx).status.clone();
+                                    let (label, is_restart) = match status {
+                                        crate::updater::UpdateStatus::Available {
+                                            target_version,
+                                            ..
+                                        } => (format!("Доступно {target_version}"), false),
+                                        crate::updater::UpdateStatus::ReadyToRestart { .. } => {
+                                            ("Перезапустить для обновления".to_string(), true)
+                                        }
+                                        _ => ("".to_string(), false),
+                                    };
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("·"),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("update-status-chip")
+                                            .gap_1()
+                                            .items_center()
+                                            .px_1_5()
+                                            .py_0p5()
+                                            .rounded(cx.theme().radius)
+                                            .bg(if is_restart {
+                                                cx.theme().chart_bullish.opacity(0.15)
+                                            } else {
+                                                cx.theme().primary.opacity(0.15)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                if is_restart {
+                                                    let _ = crate::updater::restart_application();
+                                                } else {
+                                                    this.open_settings(window, cx);
+                                                }
+                                            }))
+                                            .child(div().size(px(6.)).rounded_full().bg(
+                                                if is_restart {
+                                                    cx.theme().chart_bullish
+                                                } else {
+                                                    cx.theme().primary
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_medium()
+                                                    .text_color(if is_restart {
+                                                        cx.theme().chart_bullish
+                                                    } else {
+                                                        cx.theme().primary
+                                                    })
+                                                    .child(label),
+                                            ),
+                                    )
+                                },
                             ),
                     ),
             )

@@ -15,11 +15,13 @@ use gpui_kit::component::{
     ActiveTheme, Sizable, StyledExt, Theme, ThemeMode, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
-    App, AppContext, ClipboardItem, Context, Global, Render, SharedString, Window, div,
+    AnyElement, App, AppContext, ClipboardItem, Context, Global, Render, SharedString, Window, div,
     prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
+
+use crate::updater::{self, UpdateStatus, UpdaterState};
 
 const MIN_FONT: f32 = 12.0;
 const MAX_FONT: f32 = 22.0;
@@ -60,11 +62,20 @@ pub struct Preferences {
     pub font_size: f32,
     pub radius: f32,
     pub shadow: bool,
+    pub check_updates_on_startup: bool,
+    pub include_prereleases: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { appearance: AppearanceMode::System, font_size: 16.0, radius: 8.0, shadow: true }
+        Self {
+            appearance: AppearanceMode::System,
+            font_size: 16.0,
+            radius: 8.0,
+            shadow: true,
+            check_updates_on_startup: true,
+            include_prereleases: true,
+        }
     }
 }
 
@@ -163,9 +174,7 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                         });
                                     },
                                 )
-                                .default_value(SharedString::from(
-                                    AppearanceMode::System.as_key(),
-                                )),
+                                .default_value(SharedString::from(AppearanceMode::System.as_key())),
                             )
                             .description("Follow the desktop appearance, or lock light/dark.")
                             .keywords(["theme", "dark", "light", "system"]),
@@ -174,7 +183,11 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                             SettingItem::new(
                                 "Font size",
                                 SettingField::number_input(
-                                    NumberFieldOptions { min: MIN_FONT as f64, max: MAX_FONT as f64, step: 1.0 },
+                                    NumberFieldOptions {
+                                        min: MIN_FONT as f64,
+                                        max: MAX_FONT as f64,
+                                        step: 1.0,
+                                    },
                                     |cx| Preferences::global(cx).font_size as f64,
                                     |value, cx| {
                                         Preferences::update(cx, |prefs| {
@@ -235,19 +248,21 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                 .icon(IconName::Folder)
                 .description("Local files and a backup of appearance settings.")
                 .group(
-                    SettingGroup::new()
-                        .title("Storage")
-                        .item(
-                            SettingItem::new(
-                                "Data folder",
-                                SettingField::render(|_, _, cx| {
-                                    let path = glyph_core::data_dir().display().to_string();
-                                    h_flex().gap_2().items_center().child(
+                    SettingGroup::new().title("Storage").item(
+                        SettingItem::new(
+                            "Data folder",
+                            SettingField::render(|_, _, cx| {
+                                let path = glyph_core::data_dir().display().to_string();
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
                                         div()
                                             .text_sm()
                                             .text_color(cx.theme().muted_foreground)
                                             .child(path.clone()),
-                                    ).child(
+                                    )
+                                    .child(
                                         Button::new("copy-data-dir")
                                             .ghost()
                                             .xsmall()
@@ -260,13 +275,11 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                                 window.push_notification("path copied", cx);
                                             }),
                                     )
-                                }),
-                            )
-                            .description(
-                                "Identity, chats, media, and settings.json are stored here.",
-                            )
-                            .keywords(["folder", "path", "directory"]),
-                        ),
+                            }),
+                        )
+                        .description("Identity, chats, media, and settings.json are stored here.")
+                        .keywords(["folder", "path", "directory"]),
+                    ),
                 )
                 .group(
                     SettingGroup::new()
@@ -290,7 +303,13 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                             .description(
                                 "Сохраните профиль, историю чатов или настройки оформления в JSON.",
                             )
-                            .keywords(["backup", "export", "json", "save", "бекап"]),
+                            .keywords([
+                                "backup",
+                                "export",
+                                "json",
+                                "save",
+                                "бекап",
+                            ]),
                         )
                         .item(
                             SettingItem::new(
@@ -299,19 +318,369 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                     let commands = commands.clone();
                                     move |_, _, _| {
                                         let commands = commands.clone();
-                                        Button::new("restore-settings")
-                                            .label("Restore…")
-                                            .on_click(move |_, window, cx| {
+                                        Button::new("restore-settings").label("Restore…").on_click(
+                                            move |_, window, cx| {
                                                 do_restore(window, cx, commands.clone());
-                                            })
+                                            },
+                                        )
                                     }
                                 }),
                             )
-                            .description("Восстановите профиль, чаты или настройки из резервной копии.")
-                            .keywords(["restore", "import", "json", "восстановление"]),
+                            .description(
+                                "Восстановите профиль, чаты или настройки из резервной копии.",
+                            )
+                            .keywords([
+                                "restore",
+                                "import",
+                                "json",
+                                "восстановление",
+                            ]),
                         ),
                 ),
         )
+        .page(
+            SettingPage::new("Updates")
+                .icon(IconName::RotateCw)
+                .description("Проверка и установка обновлений Glyph из GitHub.")
+                .group(
+                    SettingGroup::new()
+                        .title("Версия и обновления")
+                        .item(
+                            SettingItem::new(
+                                "Текущая версия",
+                                SettingField::render(|_, _, _cx| {
+                                    let cur_ver = updater::current_version();
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div().text_sm().font_medium().child(cur_ver.display()),
+                                        )
+                                        .child(
+                                            Button::new("btn-open-repo")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Github)
+                                                .tooltip("Репозиторий релизов на GitHub")
+                                                .on_click(|_, _, _| {
+                                                    let _ = open::that(updater::REPO_URL);
+                                                }),
+                                        )
+                                }),
+                            )
+                            .description("Официальный репозиторий: glyph-messenger/glyph-release")
+                            .keywords([
+                                "version",
+                                "версия",
+                                "релиз",
+                                "github",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Обновление",
+                                SettingField::render(|_, _, cx| render_updater_field(cx)),
+                            )
+                            .description(
+                                "Проверка наличия новых сборок и автоматическая установка.",
+                            )
+                            .keywords([
+                                "update",
+                                "обновление",
+                                "проверка",
+                            ]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Параметры проверки")
+                        .item(
+                            SettingItem::new(
+                                "Автопроверка при запуске",
+                                SettingField::switch(
+                                    |cx| Preferences::global(cx).check_updates_on_startup,
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.check_updates_on_startup = value;
+                                        });
+                                    },
+                                )
+                                .default_value(true),
+                            )
+                            .description(
+                                "Автоматически проверять наличие обновлений при старте Glyph.",
+                            )
+                            .keywords([
+                                "auto",
+                                "startup",
+                                "автопроверка",
+                                "запуск",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Предварительные версии",
+                                SettingField::switch(
+                                    |cx| Preferences::global(cx).include_prereleases,
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.include_prereleases = value;
+                                        });
+                                    },
+                                )
+                                .default_value(true),
+                            )
+                            .description(
+                                "Учитывать сборки предварительного тестирования (pre-release).",
+                            )
+                            .keywords([
+                                "prerelease",
+                                "pre",
+                                "бета",
+                                "тест",
+                            ]),
+                        ),
+                ),
+        )
+}
+
+fn render_updater_field(cx: &App) -> AnyElement {
+    let state = UpdaterState::global(cx).clone();
+    let theme = cx.theme();
+
+    match state.status {
+        UpdateStatus::Idle => h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                Button::new("btn-check-updates")
+                    .primary()
+                    .icon(IconName::RotateCw)
+                    .label("Проверить сейчас")
+                    .on_click(|_, window, cx| {
+                        updater::trigger_check(window, cx);
+                    }),
+            )
+            .into_any_element(),
+        UpdateStatus::Checking => h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Проверка обновлений на GitHub..."),
+            )
+            .into_any_element(),
+        UpdateStatus::UpToDate { ref latest_version, checked_at, .. } => {
+            let checked_str = if checked_at > 0 { "только что" } else { "" };
+            v_flex()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().size(px(8.)).rounded_full().bg(theme.chart_bullish))
+                        .child(
+                            div().text_sm().font_medium().text_color(theme.chart_bullish).child(
+                                format!("У вас установлена последняя версия ({latest_version})"),
+                            ),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("Проверено: {checked_str}")),
+                        )
+                        .child(
+                            Button::new("btn-recheck-updates")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::RotateCw)
+                                .tooltip("Проверить снова")
+                                .on_click(|_, window, cx| {
+                                    updater::trigger_check(window, cx);
+                                }),
+                        ),
+                )
+                .into_any_element()
+        }
+        UpdateStatus::Available { ref current_version, ref target_version, ref release } => {
+            let release_clone = release.clone();
+            let release_url = release.html_url.clone();
+            let notes = release.body.as_deref().unwrap_or("Нет описания изменений.");
+
+            v_flex()
+                .gap_3()
+                .w_full()
+                .p_3()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.primary.opacity(0.3))
+                .bg(theme.primary.opacity(0.05))
+                .child(
+                    h_flex().justify_between().items_center().child(
+                        v_flex()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(theme.primary)
+                                    .child(format!("Доступно обновление: {target_version}")),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("Текущая версия: {current_version}")),
+                            ),
+                    ),
+                )
+                .child(
+                    div()
+                        .id("update-release-notes")
+                        .text_xs()
+                        .text_color(theme.foreground)
+                        .max_h(px(150.))
+                        .overflow_y_scroll()
+                        .p_2()
+                        .rounded(theme.radius)
+                        .bg(theme.muted.opacity(0.3))
+                        .child(notes.to_string()),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("btn-install-update")
+                                .primary()
+                                .label("Обновить сейчас")
+                                .on_click(move |_, window, cx| {
+                                    updater::trigger_install(window, cx, release_clone.clone());
+                                }),
+                        )
+                        .child(
+                            Button::new("btn-open-github")
+                                .outline()
+                                .label("Открыть на GitHub")
+                                .icon(IconName::ExternalLink)
+                                .on_click(move |_, _, _| {
+                                    let _ = open::that(&release_url);
+                                }),
+                        ),
+                )
+                .into_any_element()
+        }
+        UpdateStatus::Downloading { ref target_version, downloaded, total, percent } => {
+            let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+            let total_str = if let Some(tot) = total {
+                let tot_mb = tot as f64 / (1024.0 * 1024.0);
+                format!("{dl_mb:.1} МБ / {tot_mb:.1} МБ ({percent:.0}%)")
+            } else {
+                format!("{dl_mb:.1} МБ")
+            };
+
+            v_flex()
+                .gap_2()
+                .w_full()
+                .p_3()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .child(div().text_sm().font_medium().child(format!("Загрузка {target_version}…")))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(total_str))
+                .into_any_element()
+        }
+        UpdateStatus::Extracting { ref target_version } => v_flex()
+            .gap_2()
+            .w_full()
+            .p_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .child(div().text_sm().font_medium().child(format!("Установка {target_version}…")))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("Распаковка и подготовка новой версии..."),
+            )
+            .into_any_element(),
+        UpdateStatus::ReadyToRestart { ref target_version } => v_flex()
+            .gap_3()
+            .w_full()
+            .p_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.chart_bullish.opacity(0.3))
+            .bg(theme.chart_bullish.opacity(0.08))
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(theme.chart_bullish)
+                    .child(format!("Обновление {target_version} успешно установлено!")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.foreground)
+                    .child("Для применения обновления необходимо перезапустить мессенджер."),
+            )
+            .child(Button::new("btn-restart-app").primary().label("Перезапустить сейчас").on_click(
+                |_, _, _| {
+                    let _ = updater::restart_application();
+                },
+            ))
+            .into_any_element(),
+        UpdateStatus::Error { ref message } => {
+            let msg = message.clone();
+            v_flex()
+                .gap_2()
+                .w_full()
+                .p_3()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.danger.opacity(0.3))
+                .bg(theme.danger.opacity(0.08))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(theme.danger)
+                        .child("Ошибка обновления"),
+                )
+                .child(div().text_xs().text_color(theme.muted_foreground).child(msg))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("btn-retry-check").primary().label("Повторить").on_click(
+                                |_, window, cx| {
+                                    updater::trigger_check(window, cx);
+                                },
+                            ),
+                        )
+                        .child(
+                            Button::new("btn-open-repo")
+                                .outline()
+                                .label("Скачать с GitHub")
+                                .icon(IconName::ExternalLink)
+                                .on_click(|_, _, _| {
+                                    let _ = open::that(updater::REPO_URL);
+                                }),
+                        ),
+                )
+                .into_any_element()
+        }
+    }
 }
 
 pub struct BackupPickerState {
@@ -339,25 +708,30 @@ impl Render for BackupPickerState {
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(if profile { cx.theme().primary } else { cx.theme().border })
-                    .bg(if profile { cx.theme().primary.opacity(0.08) } else { cx.theme().background })
+                    .bg(if profile {
+                        cx.theme().primary.opacity(0.08)
+                    } else {
+                        cx.theme().background
+                    })
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.include_profile = !this.include_profile;
                         cx.notify();
                     }))
                     .child(
-                        v_flex()
-                            .child(div().text_sm().font_medium().child("Профиль"))
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Имя пользователя, статус и информация о себе")),
+                        v_flex().child(div().text_sm().font_medium().child("Профиль")).child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Имя пользователя, статус и информация о себе"),
+                        ),
                     )
-                    .child(
-                        Checkbox::new("chk-profile")
-                            .checked(profile)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.include_profile = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Checkbox::new("chk-profile").checked(profile).on_click(cx.listener(
+                        |this, checked: &bool, _, cx| {
+                            this.include_profile = *checked;
+                            cx.notify();
+                        },
+                    ))),
             )
             .child(
                 h_flex()
@@ -369,25 +743,30 @@ impl Render for BackupPickerState {
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(if chats { cx.theme().primary } else { cx.theme().border })
-                    .bg(if chats { cx.theme().primary.opacity(0.08) } else { cx.theme().background })
+                    .bg(if chats {
+                        cx.theme().primary.opacity(0.08)
+                    } else {
+                        cx.theme().background
+                    })
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.include_chats = !this.include_chats;
                         cx.notify();
                     }))
                     .child(
-                        v_flex()
-                            .child(div().text_sm().font_medium().child("Чаты"))
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Диалоги, группы, сообщения и контакты")),
+                        v_flex().child(div().text_sm().font_medium().child("Чаты")).child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Диалоги, группы, сообщения и контакты"),
+                        ),
                     )
-                    .child(
-                        Checkbox::new("chk-chats")
-                            .checked(chats)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.include_chats = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Checkbox::new("chk-chats").checked(chats).on_click(cx.listener(
+                        |this, checked: &bool, _, cx| {
+                            this.include_chats = *checked;
+                            cx.notify();
+                        },
+                    ))),
             )
             .child(
                 h_flex()
@@ -399,25 +778,30 @@ impl Render for BackupPickerState {
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(if settings { cx.theme().primary } else { cx.theme().border })
-                    .bg(if settings { cx.theme().primary.opacity(0.08) } else { cx.theme().background })
+                    .bg(if settings {
+                        cx.theme().primary.opacity(0.08)
+                    } else {
+                        cx.theme().background
+                    })
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.include_settings = !this.include_settings;
                         cx.notify();
                     }))
                     .child(
-                        v_flex()
-                            .child(div().text_sm().font_medium().child("Настройки"))
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Оформление, тема, размер шрифта и тени")),
+                        v_flex().child(div().text_sm().font_medium().child("Настройки")).child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Оформление, тема, размер шрифта и тени"),
+                        ),
                     )
-                    .child(
-                        Checkbox::new("chk-settings")
-                            .checked(settings)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.include_settings = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Checkbox::new("chk-settings").checked(settings).on_click(cx.listener(
+                        |this, checked: &bool, _, cx| {
+                            this.include_settings = *checked;
+                            cx.notify();
+                        },
+                    ))),
             )
     }
 }
@@ -433,9 +817,10 @@ fn open_backup_dialog(window: &mut Window, cx: &mut App, commands: mpsc::Sender<
         let commands = commands.clone();
         dialog
             .child(
-                DialogHeader::new()
-                    .child(DialogTitle::new().child("Резервное копирование"))
-                    .child(DialogDescription::new().child("Выберите данные для включения в резервную копию:")),
+                DialogHeader::new().child(DialogTitle::new().child("Резервное копирование")).child(
+                    DialogDescription::new()
+                        .child("Выберите данные для включения в резервную копию:"),
+                ),
             )
             .child(picker.clone())
             .footer(
@@ -446,22 +831,22 @@ fn open_backup_dialog(window: &mut Window, cx: &mut App, commands: mpsc::Sender<
                             .label("Отмена")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(
-                        Button::new("backup-ok")
-                            .primary()
-                            .label("Экспорт…")
-                            .on_click(move |_, window, cx| {
-                                let profile = picker.read(cx).include_profile;
-                                let chats = picker.read(cx).include_chats;
-                                let settings = picker.read(cx).include_settings;
-                                if !profile && !chats && !settings {
-                                    window.push_notification("Выберите хотя бы один пункт для бекапа", cx);
-                                    return;
-                                }
-                                window.close_dialog(cx);
-                                do_backup(window, cx, commands.clone(), profile, chats, settings);
-                            }),
-                    ),
+                    .child(Button::new("backup-ok").primary().label("Экспорт…").on_click(
+                        move |_, window, cx| {
+                            let profile = picker.read(cx).include_profile;
+                            let chats = picker.read(cx).include_chats;
+                            let settings = picker.read(cx).include_settings;
+                            if !profile && !chats && !settings {
+                                window.push_notification(
+                                    "Выберите хотя бы один пункт для бекапа",
+                                    cx,
+                                );
+                                return;
+                            }
+                            window.close_dialog(cx);
+                            do_backup(window, cx, commands.clone(), profile, chats, settings);
+                        },
+                    )),
             )
     });
 }
@@ -474,11 +859,7 @@ fn do_backup(
     include_chats: bool,
     include_settings: bool,
 ) {
-    let settings = if include_settings {
-        Some(Preferences::global(cx).clone())
-    } else {
-        None
-    };
+    let settings = if include_settings { Some(Preferences::global(cx).clone()) } else { None };
     window
         .spawn(cx, async move |cx| {
             let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
@@ -529,10 +910,7 @@ fn do_backup(
             let result = std::fs::write(&path, json_bytes);
             let _ = cx.update(|window, cx| match result {
                 Ok(()) => {
-                    window.push_notification(
-                        format!("Бекап сохранен в {}", path.display()),
-                        cx,
-                    );
+                    window.push_notification(format!("Бекап сохранен в {}", path.display()), cx);
                 }
                 Err(err) => {
                     window.push_notification(format!("Ошибка записи файла: {err}"), cx);
@@ -542,11 +920,7 @@ fn do_backup(
         .detach();
 }
 
-fn do_restore(
-    window: &mut Window,
-    cx: &mut App,
-    commands: mpsc::Sender<AppCommand>,
-) {
+fn do_restore(window: &mut Window, cx: &mut App, commands: mpsc::Sender<AppCommand>) {
     window
         .spawn(cx, async move |cx| {
             let path = cx
@@ -565,16 +939,17 @@ fn do_restore(
                 }
             };
 
-            let (store_data, settings_opt) = if let Ok(backup) = serde_json::from_str::<BackupFile>(&raw) {
-                (parse_store_backup(&backup), backup.settings)
-            } else if let Ok(legacy_prefs) = serde_json::from_str::<Preferences>(&raw) {
-                (StoreBackupData::default(), Some(legacy_prefs))
-            } else {
-                let _ = cx.update(|window, cx| {
-                    window.push_notification("Неверный формат файла резервной копии", cx);
-                });
-                return;
-            };
+            let (store_data, settings_opt) =
+                if let Ok(backup) = serde_json::from_str::<BackupFile>(&raw) {
+                    (parse_store_backup(&backup), backup.settings)
+                } else if let Ok(legacy_prefs) = serde_json::from_str::<Preferences>(&raw) {
+                    (StoreBackupData::default(), Some(legacy_prefs))
+                } else {
+                    let _ = cx.update(|window, cx| {
+                        window.push_notification("Неверный формат файла резервной копии", cx);
+                    });
+                    return;
+                };
 
             let settings_restored = if let Some(prefs) = settings_opt {
                 let _ = cx.update(|window, cx| {
@@ -595,10 +970,7 @@ fn do_restore(
             let report_opt = if has_store_data {
                 let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
                 let _ = commands
-                    .send(AppCommand::ImportStoreBackup {
-                        data: store_data,
-                        reply: reply_tx,
-                    })
+                    .send(AppCommand::ImportStoreBackup { data: store_data, reply: reply_tx })
                     .await;
                 reply_rx.await.ok().and_then(|res| res.ok())
             } else {
@@ -630,10 +1002,7 @@ fn do_restore(
                         cx,
                     );
                 } else {
-                    window.push_notification(
-                        format!("Восстановлено: {}", parts.join(", ")),
-                        cx,
-                    );
+                    window.push_notification(format!("Восстановлено: {}", parts.join(", ")), cx);
                 }
             });
         })
@@ -792,17 +1161,10 @@ fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
         list.iter()
             .filter_map(|c| {
                 let id = c.id.parse::<ChatId>().ok()?;
-                let kind = if c.kind == "group" {
-                    ChatKind::Group
-                } else {
-                    ChatKind::Direct
-                };
+                let kind = if c.kind == "group" { ChatKind::Group } else { ChatKind::Direct };
                 let peer = c.peer.as_deref().and_then(|p| p.parse::<EndpointId>().ok());
-                let members = c
-                    .members
-                    .iter()
-                    .filter_map(|m| m.parse::<EndpointId>().ok())
-                    .collect();
+                let members =
+                    c.members.iter().filter_map(|m| m.parse::<EndpointId>().ok()).collect();
                 Some(ChatRecord {
                     id,
                     kind,
@@ -847,8 +1209,7 @@ fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
         list.iter()
             .filter_map(|c| {
                 let endpoint_id = c.endpoint_id.parse::<EndpointId>().ok()?;
-                let avatar_hash =
-                    c.avatar_hash.as_deref().and_then(|s| s.parse::<BlobHash>().ok());
+                let avatar_hash = c.avatar_hash.as_deref().and_then(|s| s.parse::<BlobHash>().ok());
                 Some(ContactRecord {
                     endpoint_id,
                     display_name: c.display_name.clone(),
@@ -864,12 +1225,7 @@ fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
             })
             .collect()
     });
-    StoreBackupData {
-        profile,
-        chats,
-        messages,
-        contacts,
-    }
+    StoreBackupData { profile, chats, messages, contacts }
 }
 
 #[cfg(test)]
@@ -883,6 +1239,8 @@ mod tests {
             font_size: 18.0,
             radius: 6.0,
             shadow: false,
+            check_updates_on_startup: true,
+            include_prereleases: false,
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();
@@ -904,7 +1262,9 @@ mod tests {
                 id: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".into(),
                 kind: "direct".into(),
                 title: "Alice".into(),
-                peer: Some("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".into()),
+                peer: Some(
+                    "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".into(),
+                ),
                 members: vec![],
                 created_ms: 100,
                 last_message_ms: 200,

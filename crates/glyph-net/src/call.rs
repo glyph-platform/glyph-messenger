@@ -90,14 +90,14 @@ impl CallProtocol {
         send: SendStream,
         recv: RecvStream,
     ) -> Result<()> {
+        let stop = Arc::new(AtomicBool::new(false));
         {
             let mut slot = self.inner.session.lock().await;
             if let Some(existing) = slot.take() {
                 existing.stop.store(true, Ordering::Relaxed);
             }
-            *slot = Some(LiveCall { peer, stop: Arc::new(AtomicBool::new(false)) });
+            *slot = Some(LiveCall { peer, stop: stop.clone() });
         }
-        let stop = self.inner.session.lock().await.as_ref().map(|s| s.stop.clone()).unwrap();
         let muted = self.inner.muted.clone();
         muted.store(false, Ordering::Relaxed);
         let events = self.inner.events.clone();

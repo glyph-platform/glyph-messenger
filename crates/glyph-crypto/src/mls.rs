@@ -5,7 +5,7 @@
 //! Gossip still sees ciphertext. Welcome/commit handshake bytes travel in
 //! `Payload::Mls`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::error::{CryptoError, Result};
@@ -21,7 +21,8 @@ pub struct MlsEngine {
     signer: SignatureKeyPair,
     credential: CredentialWithKey,
     groups: HashMap<ChatId, MlsGroup>,
-    signer_path: PathBuf,
+    dir: PathBuf,
+    known_groups: HashSet<ChatId>,
 }
 
 pub struct MlsAdd {
@@ -39,13 +40,41 @@ impl MlsEngine {
     pub fn open(dir: &Path, identity: EndpointId) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
         let provider = OpenMlsRustCrypto::default();
+
+        let storage_path = dir.join("storage.bin");
+        if storage_path.exists() {
+            let bytes = std::fs::read(&storage_path)?;
+            let loaded = deserialize_storage(&bytes)?;
+            *provider.storage().values.write().unwrap() = loaded;
+        }
+
         let signer_path = dir.join("mls_signer.bin");
         let signer = load_or_create_signer(&signer_path, &provider)?;
         let credential = CredentialWithKey {
             credential: BasicCredential::new(identity.0.to_vec()).into(),
             signature_key: signer.public().into(),
         };
-        Ok(Self { provider, signer, credential, groups: HashMap::new(), signer_path })
+
+        let groups_path = dir.join("groups.bin");
+        let known_groups = if groups_path.exists() {
+            let bytes = std::fs::read(&groups_path)?;
+            deserialize_groups(&bytes)?
+        } else {
+            HashSet::new()
+        };
+
+        let mut groups = HashMap::new();
+        for chat_id in &known_groups {
+            let id = GroupId::from_slice(&chat_id.0);
+            if let Ok(Some(group)) = MlsGroup::load(provider.storage(), &id) {
+                groups.insert(*chat_id, group);
+            }
+        }
+
+        let engine =
+            Self { provider, signer, credential, groups, dir: dir.to_path_buf(), known_groups };
+        engine.flush_storage()?;
+        Ok(engine)
     }
 
     pub fn key_package(&self) -> Result<Vec<u8>> {
@@ -56,7 +85,9 @@ impl MlsEngine {
     }
 
     pub fn has_group(&self, chat_id: ChatId) -> bool {
-        self.groups.contains_key(&chat_id) || self.load_group(chat_id).is_some()
+        self.groups.contains_key(&chat_id)
+            || self.known_groups.contains(&chat_id)
+            || self.load_group(chat_id).is_some()
     }
 
     pub fn create_group(&mut self, chat_id: ChatId) -> Result<()> {
@@ -73,7 +104,8 @@ impl MlsEngine {
         )
         .map_err(|e| CryptoError::Mls(e.to_string()))?;
         self.groups.insert(chat_id, group);
-        let _ = &self.signer_path;
+        self.known_groups.insert(chat_id);
+        self.flush_storage()?;
         Ok(())
     }
 
@@ -90,6 +122,8 @@ impl MlsEngine {
             .map_err(|e| CryptoError::Mls(e.to_string()))?;
         group.merge_pending_commit(&self.provider).map_err(|e| CryptoError::Mls(e.to_string()))?;
         let tree = group.export_ratchet_tree();
+        self.known_groups.insert(chat_id);
+        self.flush_storage()?;
         Ok(MlsAdd {
             commit: commit.tls_serialize_detached().map_err(|e| CryptoError::Mls(e.to_string()))?,
             welcome: welcome
@@ -134,6 +168,8 @@ impl MlsEngine {
         let group =
             staged.into_group(&self.provider).map_err(|e| CryptoError::Mls(e.to_string()))?;
         self.groups.insert(chat_id, group);
+        self.known_groups.insert(chat_id);
+        self.flush_storage()?;
         Ok(())
     }
 
@@ -144,7 +180,9 @@ impl MlsEngine {
         let msg = group
             .create_message(&self.provider, &self.signer, plaintext)
             .map_err(|e| CryptoError::Mls(e.to_string()))?;
-        msg.tls_serialize_detached().map_err(|e| CryptoError::Mls(e.to_string()))
+        let bytes = msg.tls_serialize_detached().map_err(|e| CryptoError::Mls(e.to_string()))?;
+        self.flush_storage()?;
+        Ok(bytes)
     }
 
     pub fn decrypt(&mut self, chat_id: ChatId, wire: &[u8]) -> Result<MlsPlaintext> {
@@ -160,7 +198,7 @@ impl MlsEngine {
         let processed = group
             .process_message(&self.provider, protocol)
             .map_err(|e| CryptoError::Mls(e.to_string()))?;
-        match processed.into_content() {
+        let res = match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
                 Ok(MlsPlaintext::Application(app.into_bytes()))
             }
@@ -177,7 +215,9 @@ impl MlsEngine {
                 Ok(MlsPlaintext::Handshake)
             }
             _ => Ok(MlsPlaintext::Handshake),
-        }
+        };
+        self.flush_storage()?;
+        res
     }
 
     pub fn export_tree(&mut self, chat_id: ChatId) -> Result<Vec<u8>> {
@@ -194,6 +234,7 @@ impl MlsEngine {
             return Ok(());
         }
         if let Some(group) = self.load_group(chat_id) {
+            self.known_groups.insert(chat_id);
             self.groups.insert(chat_id, group);
             return Ok(());
         }
@@ -203,6 +244,15 @@ impl MlsEngine {
     fn load_group(&self, chat_id: ChatId) -> Option<MlsGroup> {
         let id = GroupId::from_slice(&chat_id.0);
         MlsGroup::load(self.provider.storage(), &id).ok().flatten()
+    }
+
+    fn flush_storage(&self) -> Result<()> {
+        let values = self.provider.storage().values.read().unwrap();
+        let data = serialize_storage(&values);
+        atomic_write_secure(&self.dir.join("storage.bin"), &data)?;
+        let groups_data = serialize_groups(&self.known_groups);
+        atomic_write_secure(&self.dir.join("groups.bin"), &groups_data)?;
+        Ok(())
     }
 }
 
@@ -225,15 +275,88 @@ fn load_or_create_signer(path: &Path, provider: &OpenMlsRustCrypto) -> Result<Si
         .map_err(|e| CryptoError::Mls(e.to_string()))?;
     signer.store(provider.storage()).map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
     let out = signer.tls_serialize_detached().map_err(|e| CryptoError::Mls(e.to_string()))?;
-    std::fs::write(path, &out)?;
+    atomic_write_secure(path, &out)?;
+    Ok(signer)
+}
+
+fn atomic_write_secure(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(path)?.permissions();
-        perms.set_mode(0o600);
-        std::fs::set_permissions(path, perms)?;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
     }
-    Ok(signer)
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn serialize_storage(values: &HashMap<Vec<u8>, Vec<u8>>) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(values.len() as u64).to_be_bytes());
+    for (k, v) in values {
+        out.extend_from_slice(&(k.len() as u64).to_be_bytes());
+        out.extend_from_slice(&(v.len() as u64).to_be_bytes());
+        out.extend_from_slice(k);
+        out.extend_from_slice(v);
+    }
+    out
+}
+
+fn deserialize_storage(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
+    let mut cursor = 0;
+    if bytes.len() < 8 {
+        return Ok(HashMap::new());
+    }
+    let count = u64::from_be_bytes(bytes[cursor..cursor + 8].try_into().unwrap()) as usize;
+    cursor += 8;
+    let mut map = HashMap::with_capacity(count);
+    for _ in 0..count {
+        if cursor + 16 > bytes.len() {
+            return Err(CryptoError::Mls("truncated mls storage".into()));
+        }
+        let k_len = u64::from_be_bytes(bytes[cursor..cursor + 8].try_into().unwrap()) as usize;
+        cursor += 8;
+        let v_len = u64::from_be_bytes(bytes[cursor..cursor + 8].try_into().unwrap()) as usize;
+        cursor += 8;
+        if cursor + k_len + v_len > bytes.len() {
+            return Err(CryptoError::Mls("truncated mls storage record".into()));
+        }
+        let k = bytes[cursor..cursor + k_len].to_vec();
+        cursor += k_len;
+        let v = bytes[cursor..cursor + v_len].to_vec();
+        cursor += v_len;
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+fn serialize_groups(groups: &HashSet<ChatId>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + groups.len() * 32);
+    out.extend_from_slice(&(groups.len() as u64).to_be_bytes());
+    for g in groups {
+        out.extend_from_slice(&g.0);
+    }
+    out
+}
+
+fn deserialize_groups(bytes: &[u8]) -> Result<HashSet<ChatId>> {
+    let mut set = HashSet::new();
+    if bytes.len() < 8 {
+        return Ok(set);
+    }
+    let count = u64::from_be_bytes(bytes[..8].try_into().unwrap()) as usize;
+    let mut cursor = 8;
+    for _ in 0..count {
+        if cursor + 32 > bytes.len() {
+            break;
+        }
+        let mut id = [0u8; 32];
+        id.copy_from_slice(&bytes[cursor..cursor + 32]);
+        cursor += 32;
+        set.insert(ChatId(id));
+    }
+    Ok(set)
 }
 
 #[cfg(test)]
@@ -257,6 +380,57 @@ mod tests {
             MlsPlaintext::Application(pt) => assert_eq!(pt, b"secret glyph"),
             MlsPlaintext::Handshake => panic!("expected application plaintext"),
         }
+        let _ = std::fs::remove_dir_all(dir_a);
+        let _ = std::fs::remove_dir_all(dir_b);
+    }
+
+    #[test]
+    fn persistence_across_restarts() {
+        let dir_a = std::env::temp_dir().join(format!("glyph-mls-persist-a-{}", unique()));
+        let dir_b = std::env::temp_dir().join(format!("glyph-mls-persist-b-{}", unique()));
+        let id_a = EndpointId([10u8; 32]);
+        let id_b = EndpointId([20u8; 32]);
+        let chat = ChatId::direct(id_a, id_b);
+
+        // 1. Initial setup and first message
+        {
+            let mut alice = MlsEngine::open(&dir_a, id_a).unwrap();
+            let mut bob = MlsEngine::open(&dir_b, id_b).unwrap();
+            alice.create_group(chat).unwrap();
+            let kp = bob.key_package().unwrap();
+            let added = alice.add_member(chat, &kp).unwrap();
+            bob.join_welcome(chat, &added.welcome, &added.ratchet_tree).unwrap();
+
+            let ct1 = alice.encrypt(chat, b"message 1 from alice").unwrap();
+            match bob.decrypt(chat, &ct1).unwrap() {
+                MlsPlaintext::Application(pt) => assert_eq!(pt, b"message 1 from alice"),
+                _ => panic!("expected application plaintext"),
+            }
+        } // Both Alice and Bob are dropped here (simulating application exit)
+
+        // 2. Reopen both from disk and verify they can still encrypt & decrypt
+        {
+            let mut alice_reopened = MlsEngine::open(&dir_a, id_a).unwrap();
+            let mut bob_reopened = MlsEngine::open(&dir_b, id_b).unwrap();
+
+            assert!(alice_reopened.has_group(chat));
+            assert!(bob_reopened.has_group(chat));
+
+            // Bob sends message to Alice
+            let ct2 = bob_reopened.encrypt(chat, b"message 2 from bob").unwrap();
+            match alice_reopened.decrypt(chat, &ct2).unwrap() {
+                MlsPlaintext::Application(pt) => assert_eq!(pt, b"message 2 from bob"),
+                _ => panic!("expected application plaintext"),
+            }
+
+            // Alice replies back to Bob
+            let ct3 = alice_reopened.encrypt(chat, b"message 3 from alice").unwrap();
+            match bob_reopened.decrypt(chat, &ct3).unwrap() {
+                MlsPlaintext::Application(pt) => assert_eq!(pt, b"message 3 from alice"),
+                _ => panic!("expected application plaintext"),
+            }
+        }
+
         let _ = std::fs::remove_dir_all(dir_a);
         let _ = std::fs::remove_dir_all(dir_b);
     }

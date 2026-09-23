@@ -166,12 +166,8 @@ mod tests {
         assert_eq!(idle.chat_id(), None);
         assert_eq!(idle.call_id(), None);
 
-        let audio_outgoing = CallPhase::Outgoing {
-            call_id,
-            chat_id,
-            peer,
-            media: CallMedia::Audio,
-        };
+        let audio_outgoing =
+            CallPhase::Outgoing { call_id, chat_id, peer, media: CallMedia::Audio };
         assert!(!audio_outgoing.is_idle());
         assert!(!audio_outgoing.is_video());
         assert_eq!(audio_outgoing.media(), Some(CallMedia::Audio));
@@ -179,13 +175,8 @@ mod tests {
         assert_eq!(audio_outgoing.chat_id(), Some(chat_id));
         assert_eq!(audio_outgoing.call_id(), Some(call_id));
 
-        let video_active = CallPhase::Active {
-            call_id,
-            chat_id,
-            peer,
-            media: CallMedia::AudioVideo,
-            muted: true,
-        };
+        let video_active =
+            CallPhase::Active { call_id, chat_id, peer, media: CallMedia::AudioVideo, muted: true };
         assert!(!video_active.is_idle());
         assert!(video_active.is_video());
         assert_eq!(video_active.media(), Some(CallMedia::AudioVideo));

@@ -238,7 +238,8 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 Payload::CallAccept { call_id } => {
                     if let CallPhase::Outgoing { call_id: id, chat_id, peer, media } = state.call {
                         if id == call_id {
-                            state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+                            state.call =
+                                CallPhase::Active { call_id, chat_id, peer, media, muted: false };
                             let _ = state.node.dial_call(peer).await;
                             let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
                         }
@@ -332,34 +333,30 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
                 let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
             }
         }
-        AppCommand::AddContact(ticket) => {
-            match add_contact(state, ticket).await {
-                Ok(chat_id) => {
-                    state.active_chat = Some(chat_id);
-                    let _ = state.store.mark_chat_read(chat_id);
-                    emit_snapshot(state).await;
-                    emit_messages(state, chat_id).await;
-                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
-                }
-                Err(err) => {
-                    let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
-                }
+        AppCommand::AddContact(ticket) => match add_contact(state, ticket).await {
+            Ok(chat_id) => {
+                state.active_chat = Some(chat_id);
+                let _ = state.store.mark_chat_read(chat_id);
+                emit_snapshot(state).await;
+                emit_messages(state, chat_id).await;
+                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
             }
-        }
-        AppCommand::StartDirectChat { peer } => {
-            match start_direct_chat(state, peer).await {
-                Ok(chat_id) => {
-                    state.active_chat = Some(chat_id);
-                    let _ = state.store.mark_chat_read(chat_id);
-                    emit_snapshot(state).await;
-                    emit_messages(state, chat_id).await;
-                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
-                }
-                Err(err) => {
-                    let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
-                }
+            Err(err) => {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
             }
-        }
+        },
+        AppCommand::StartDirectChat { peer } => match start_direct_chat(state, peer).await {
+            Ok(chat_id) => {
+                state.active_chat = Some(chat_id);
+                let _ = state.store.mark_chat_read(chat_id);
+                emit_snapshot(state).await;
+                emit_messages(state, chat_id).await;
+                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
+            }
+            Err(err) => {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        },
         AppCommand::SendText { chat_id, body } => {
             if let Err(err) = send_text(state, chat_id, body).await {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
@@ -470,11 +467,8 @@ async fn add_contact(state: &mut RunState, ticket: InviteTicket) -> Result<ChatI
 }
 
 async fn start_direct_chat(state: &mut RunState, peer: EndpointId) -> Result<ChatId> {
-    let name = state
-        .store
-        .get_contact(peer)?
-        .map(|c| c.display_name)
-        .unwrap_or_else(|| peer.fmt_short());
+    let name =
+        state.store.get_contact(peer)?.map(|c| c.display_name).unwrap_or_else(|| peer.fmt_short());
     let chat = ChatRecord::direct(state.identity.endpoint_id(), peer, name);
     state.store.upsert_chat(&chat)?;
     Ok(chat.id)
@@ -605,10 +599,7 @@ async fn handle_incoming_chat(
     for att in &attachments {
         fetch_media(state, att.blob_hash, sender, Some(&att.name), Some(&att.mime)).await;
     }
-    let _ = state
-        .app_tx
-        .send(AppEvent::IncomingMessage { chat_id, message: msg })
-        .await;
+    let _ = state.app_tx.send(AppEvent::IncomingMessage { chat_id, message: msg }).await;
     emit_chats(state).await;
 
     // Send delivery receipt back
@@ -773,12 +764,27 @@ async fn emit_messages(state: &RunState, chat_id: ChatId) {
 }
 
 async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
+    if !state.mls.has_group(chat.id) {
+        if let Some(peer) = chat.peer {
+            let _ = maybe_bootstrap_dm_mls(state, peer).await;
+        }
+    }
     let to_send = if state.mls.has_group(chat.id) {
         let inner = glyph_protocol::encode_payload(&payload).map_err(CoreError::from)?;
         let wire = state.mls.encrypt(chat.id, &inner)?;
         Payload::Mls { chat_id: chat.id, wire, ratchet_tree: Vec::new() }
     } else {
-        payload
+        match &payload {
+            Payload::Chat { .. } => {
+                return Err(CoreError::MlsNotReady(chat.id));
+            }
+            _ => {
+                if chat.kind == ChatKind::Group {
+                    return Err(CoreError::MlsNotReady(chat.id));
+                }
+                payload
+            }
+        }
     };
     send_payload(state, chat, to_send).await?;
     Ok(())
@@ -904,7 +910,11 @@ async fn ingest_mls(
     Ok(())
 }
 
-async fn create_group(state: &mut RunState, title: String, members: Vec<EndpointId>) -> Result<ChatId> {
+async fn create_group(
+    state: &mut RunState,
+    title: String,
+    members: Vec<EndpointId>,
+) -> Result<ChatId> {
     let chat_id = ChatId::random();
     let mut all = vec![state.identity.endpoint_id()];
     all.extend(members.iter().copied());
@@ -969,11 +979,7 @@ pub(crate) fn do_export_store_backup(
     include_profile: bool,
     include_chats: bool,
 ) -> Result<StoreBackupData> {
-    let profile = if include_profile {
-        Some(store.profile()?)
-    } else {
-        None
-    };
+    let profile = if include_profile { Some(store.profile()?) } else { None };
     let (chats, messages, contacts) = if include_chats {
         let chats = store.chats()?;
         let messages = store.all_messages()?;
@@ -985,10 +991,7 @@ pub(crate) fn do_export_store_backup(
     Ok(StoreBackupData { profile, chats, messages, contacts })
 }
 
-pub(crate) fn do_import_store_data(
-    store: &Store,
-    data: StoreBackupData,
-) -> Result<ImportReport> {
+pub(crate) fn do_import_store_data(store: &Store, data: StoreBackupData) -> Result<ImportReport> {
     let mut report = ImportReport::default();
     if let Some(profile) = data.profile {
         store.set_profile(&profile)?;
@@ -1023,10 +1026,7 @@ fn export_store_backup(
     do_export_store_backup(&state.store, include_profile, include_chats)
 }
 
-async fn import_store_backup(
-    state: &mut RunState,
-    data: StoreBackupData,
-) -> Result<ImportReport> {
+async fn import_store_backup(state: &mut RunState, data: StoreBackupData) -> Result<ImportReport> {
     let new_profile = data.profile.clone();
     let report = do_import_store_data(&state.store, data)?;
     if let Some(profile) = new_profile {
@@ -1107,10 +1107,9 @@ async fn update_profile(
     state.store.set_profile(&state.profile)?;
     for contact in state.store.contacts().unwrap_or_default() {
         let _ = send_own_profile(state, Some(contact.endpoint_id)).await;
-        if let Ok((_, packed)) = state.identity.sign_envelope(Payload::Presence {
-            status: presence,
-            chat_id: None,
-        }) {
+        if let Ok((_, packed)) =
+            state.identity.sign_envelope(Payload::Presence { status: presence, chat_id: None })
+        {
             let _ = state.node.send_direct(contact.endpoint_id, packed).await;
         }
     }
@@ -1266,9 +1265,9 @@ pub fn image_dest_path(hash: [u8; 32], name: Option<&str>, mime: Option<&str>) -
         let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("png");
         let disambiguated = dir.join(format!("{stem}_{hex_short}.{ext}"));
         if !disambiguated.exists() {
-            return candidate;
+            return disambiguated;
         }
-        disambiguated
+        dir.join(format!("{stem}_{hex}.{ext}"))
     } else {
         let ext = match mime.unwrap_or("") {
             "image/jpeg" => "jpg",
@@ -1466,6 +1465,15 @@ mod tests {
         let dest = image_dest_path(hash, Some("test_pic.jpg"), Some("image/jpeg"));
         assert!(dest.starts_with(&dir));
         assert_eq!(dest.file_name().unwrap(), "test_pic.jpg");
+
+        // Simulate that test_pic.jpg already exists
+        let _ = std::fs::write(&dest, b"existing photo");
+        let dest_collision = image_dest_path(hash, Some("test_pic.jpg"), Some("image/jpeg"));
+        assert_ne!(dest_collision, dest);
+        assert!(dest_collision.to_string_lossy().contains("test_pic_2a2a2a2a.jpg"));
+
+        // Clean up test files
+        let _ = std::fs::remove_file(dest);
     }
 
     #[tokio::test]
@@ -1475,12 +1483,14 @@ mod tests {
         let me = EndpointId([10u8; 32]);
         let peer = EndpointId([20u8; 32]);
 
-        store.set_profile(&Profile {
-            display_name: "Original".into(),
-            bio: "Original bio".into(),
-            status: "Online".into(),
-            avatar_hash: None,
-        }).unwrap();
+        store
+            .set_profile(&Profile {
+                display_name: "Original".into(),
+                bio: "Original bio".into(),
+                status: "Online".into(),
+                avatar_hash: None,
+            })
+            .unwrap();
         let contact = ContactRecord::new(peer, "Bob".into());
         store.upsert_contact(&contact).unwrap();
         let chat = ChatRecord::direct(me, peer, "Bob".into());
@@ -1509,7 +1519,8 @@ mod tests {
         assert!(profile_only.messages.is_none());
         assert!(profile_only.contacts.is_none());
 
-        let restore_dir = std::env::temp_dir().join(format!("glyph-restore-test-{}", unix_now_ms()));
+        let restore_dir =
+            std::env::temp_dir().join(format!("glyph-restore-test-{}", unix_now_ms()));
         let restore_store = Store::open(&restore_dir).unwrap();
 
         let report = do_import_store_data(&restore_store, backup).unwrap();
