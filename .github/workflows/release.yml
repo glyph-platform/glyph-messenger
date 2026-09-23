@@ -33,7 +33,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto libasound2-dev libdbus-1-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev libvulkan-dev pkg-config clang
+          sudo apt-get install -y capnproto clang libasound2-dev libdbus-1-dev libfontconfig1-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
 
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
