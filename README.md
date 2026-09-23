@@ -59,6 +59,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Linux: Wayland or X11, a system UI font (DejaVu / Noto / Liberation)
 - GPU driver with Vulkan/OpenGL suitable for GPUI
 
+## Releases & Automated Builds
+
+Pre-built binaries for Linux (`x86_64`) and Windows (`x86_64`) are automatically published to [glyph-messenger/glyph-release](https://github.com/glyph-messenger/glyph-release/releases):
+- **Pre-releases**: automatically published on every push to the `main` branch.
+- **Stable releases**: automatically published on pushes to `release` branches or version tags.
+
 ## Protocol versioning
 
 The Cap'n Proto schema lives in `crates/glyph-protocol/schemas/glyph.capnp`.
