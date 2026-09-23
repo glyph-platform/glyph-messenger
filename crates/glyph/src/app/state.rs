@@ -1,0 +1,385 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use glyph_core::{
+    AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId,
+    MessageRecord, PresenceStatus, Profile,
+};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, Window, prelude::*};
+use tokio::sync::mpsc;
+use tray_item::TrayItem;
+
+use crate::app::status::UserStatus;
+use crate::call_window::{CallViewModel, open_call_window};
+
+pub struct GlyphApp {
+    pub(crate) commands: mpsc::Sender<AppCommand>,
+    pub(crate) ticket: String,
+    pub(crate) display_name: String,
+    pub(crate) endpoint_short: String,
+    pub(crate) endpoint_id: Option<EndpointId>,
+    pub(crate) chats: Vec<ChatRecord>,
+    pub(crate) contacts: Vec<ContactRecord>,
+    pub(crate) messages: Vec<MessageRecord>,
+    pub(crate) active: Option<ChatId>,
+    pub(crate) search: Entity<InputState>,
+    pub(crate) composer: Entity<TextareaState>,
+    pub(crate) ticket_input: Entity<InputState>,
+    pub(crate) profile_name: Entity<InputState>,
+    pub(crate) profile_bio: Entity<InputState>,
+    pub(crate) group_title: Entity<InputState>,
+    pub(crate) group_selected: HashSet<EndpointId>,
+    pub(crate) status: SharedString,
+    pub(crate) user_status: UserStatus,
+    pub(crate) typing: Option<String>,
+    pub(crate) online: HashSet<EndpointId>,
+    pub(crate) profile: Profile,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) media: HashMap<[u8; 32], PathBuf>,
+    pub(crate) call: CallPhase,
+    pub(crate) call_model: Entity<CallViewModel>,
+    pub(crate) call_window: Option<AnyWindowHandle>,
+    pub(crate) _tray: Option<TrayItem>,
+    pub(crate) _subscriptions: Vec<Subscription>,
+}
+
+impl GlyphApp {
+    pub fn new(
+        commands: mpsc::Sender<AppCommand>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Поиск чатов…"));
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)")
+        });
+        let ticket_input = cx.new(|cx| InputState::new(window, cx).placeholder("glyph1:…"));
+        let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Ваше имя"));
+        let profile_bio = cx.new(|cx| InputState::new(window, cx).placeholder("О себе"));
+        let group_title = cx.new(|cx| InputState::new(window, cx).placeholder("Название группы"));
+
+        let mut subscriptions = Vec::new();
+        subscriptions.push(cx.subscribe_in(&search, window, |this, state, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = state.read(cx).value();
+                this.status = if query.is_empty() {
+                    "online · p2p".into()
+                } else {
+                    format!("фильтр · {query}").into()
+                };
+                cx.notify();
+            }
+        }));
+        subscriptions.push(cx.subscribe_in(
+            &composer,
+            window,
+            |this, _state, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
+                    this.send(window, cx);
+                }
+            },
+        ));
+
+        let call_model = cx.new(|_| CallViewModel {
+            phase: CallPhase::Idle,
+            peer_name: String::new(),
+            peer_short: String::new(),
+            peer_avatar: None,
+            elapsed_seconds: 0,
+            local_camera_enabled: true,
+            ended_message: None,
+            commands: commands.clone(),
+        });
+
+        Self {
+            commands,
+            ticket: String::new(),
+            display_name: "anon".into(),
+            endpoint_short: String::new(),
+            endpoint_id: None,
+            chats: Vec::new(),
+            contacts: Vec::new(),
+            messages: Vec::new(),
+            active: None,
+            search,
+            composer,
+            ticket_input,
+            profile_name,
+            profile_bio,
+            group_title,
+            group_selected: HashSet::new(),
+            status: "connecting…".into(),
+            user_status: UserStatus::Online,
+            typing: None,
+            online: HashSet::new(),
+            profile: Profile::default(),
+            data_dir: PathBuf::new(),
+            media: HashMap::new(),
+            call: CallPhase::Idle,
+            call_model,
+            call_window: None,
+            _tray: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn subscribe_events(
+        &mut self,
+        events: async_channel::Receiver<AppEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let ok = this.update(cx, |this, cx| this.apply(event, cx)).is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn apply(&mut self, event: AppEvent, cx: &mut Context<Self>) {
+        match event {
+            AppEvent::Ready { ticket, profile, endpoint_id, data_dir } => {
+                self.ticket = ticket.to_string();
+                self.display_name = profile.display_name.clone();
+                self.user_status = UserStatus::from_str(&profile.status);
+                self.profile = profile;
+                self.endpoint_short = endpoint_id.fmt_short();
+                self.endpoint_id = Some(endpoint_id);
+                self.data_dir = data_dir;
+                self.status = "online · p2p".into();
+            }
+            AppEvent::Chats(chats) => {
+                self.chats = chats;
+                if self.active.is_none() {
+                    if let Some(first) = self.chats.first() {
+                        self.active = Some(first.id);
+                        let _ = self.commands.try_send(AppCommand::OpenChat(first.id));
+                    }
+                }
+            }
+            AppEvent::Contacts(contacts) => {
+                self.contacts = contacts;
+                self.online = self
+                    .contacts
+                    .iter()
+                    .filter(|c| {
+                        c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy
+                    })
+                    .map(|c| c.endpoint_id)
+                    .collect();
+            }
+            AppEvent::Messages { chat_id, messages } => {
+                if self.active == Some(chat_id) {
+                    self.messages = messages;
+                }
+            }
+            AppEvent::IncomingMessage { chat_id, message } => {
+                if self.active == Some(chat_id) {
+                    self.messages.push(message);
+                }
+            }
+            AppEvent::MessageDeliveryFailed { .. } => {
+                self.status = "Сообщение не доставлено · Нажмите «Отправить снова»".into();
+            }
+            AppEvent::PeerOnline { display_name, .. } => {
+                self.status = format!("{display_name} в сети").into();
+            }
+            AppEvent::PeerOffline { .. } => {}
+            AppEvent::Typing { is_typing, .. } => {
+                self.typing = if is_typing { Some("печатает…".into()) } else { None };
+            }
+            AppEvent::Error(msg) => {
+                self.status = msg.into();
+            }
+            AppEvent::Profile(profile) => {
+                self.display_name = profile.display_name.clone();
+                self.user_status = UserStatus::from_str(&profile.status);
+                self.profile = profile;
+            }
+            AppEvent::MediaReady { hash, path } => {
+                self.media.insert(hash, path.clone());
+                if let Some(peer) = self.call.peer() {
+                    let (_, _, avatar) = self.resolve_peer_info(peer);
+                    self.call_model.update(cx, |m, cx| {
+                        m.peer_avatar = avatar;
+                        cx.notify();
+                    });
+                }
+            }
+            AppEvent::Call(phase) => {
+                self.handle_call_phase(phase, cx);
+            }
+            AppEvent::ChatOpened(chat_id) => {
+                self.active = Some(chat_id);
+                self.messages.clear();
+                let _ = self.commands.try_send(AppCommand::OpenChat(chat_id));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn search_query(&self, cx: &App) -> String {
+        self.search.read(cx).value().to_string()
+    }
+
+    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let body = self.composer.read(cx).value().to_string();
+        let body = body.trim().to_string();
+        if body.is_empty() {
+            return;
+        }
+        let Some(chat_id) = self.active else { return };
+        let _ = self.commands.try_send(AppCommand::SendText { chat_id, body });
+        self.composer.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn select_chat(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        self.active = Some(id);
+        self.messages.clear();
+        let _ = self.commands.try_send(AppCommand::OpenChat(id));
+        cx.notify();
+    }
+
+    pub fn pick_media(&mut self, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.active else { return };
+        let commands = self.commands.clone();
+        cx.spawn(async move |_, cx| {
+            let path = cx
+                .background_spawn(async {
+                    rfd::FileDialog::new()
+                        .add_filter(
+                            "media",
+                            &[
+                                "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mp3", "wav",
+                                "pdf",
+                            ],
+                        )
+                        .pick_file()
+                })
+                .await;
+            if let Some(path) = path {
+                let _ = commands.try_send(AppCommand::SendMedia { chat_id, path });
+            }
+        })
+        .detach();
+    }
+
+    pub fn resolve_peer_info(&self, peer: EndpointId) -> (String, String, Option<PathBuf>) {
+        let contact = self.contacts.iter().find(|c| c.endpoint_id == peer);
+        let name = contact.map(|c| c.display_name.clone()).unwrap_or_else(|| peer.fmt_short());
+        let short = peer.fmt_short();
+        let avatar =
+            contact.and_then(|c| c.avatar_hash.and_then(|hash| self.media.get(&hash.0).cloned()));
+        (name, short, avatar)
+    }
+
+    pub fn focus_call_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.call_window {
+            let ok = handle
+                .update(cx, |_, window, _| {
+                    window.activate_window();
+                })
+                .is_ok();
+            if ok {
+                return;
+            }
+        }
+        if !self.call.is_idle() {
+            let model = self.call_model.clone();
+            if let Ok(handle) = open_call_window(cx, model) {
+                self.call_window = Some(handle.into());
+            }
+        }
+    }
+
+    pub fn handle_call_phase(&mut self, phase: CallPhase, cx: &mut Context<Self>) {
+        let was_active = matches!(self.call, CallPhase::Active { .. });
+        self.call = phase.clone();
+
+        if let Some(peer) = phase.peer() {
+            let (peer_name, peer_short, peer_avatar) = self.resolve_peer_info(peer);
+            self.call_model.update(cx, |m, cx| {
+                m.phase = phase.clone();
+                m.peer_name = peer_name;
+                m.peer_short = peer_short;
+                m.peer_avatar = peer_avatar;
+                m.ended_message = None;
+                if !was_active && matches!(phase, CallPhase::Active { .. }) {
+                    m.elapsed_seconds = 0;
+                }
+                cx.notify();
+            });
+
+            let mut is_open = false;
+            if let Some(handle) = self.call_window {
+                if handle
+                    .update(cx, |_, window, _| {
+                        window.activate_window();
+                    })
+                    .is_ok()
+                {
+                    is_open = true;
+                }
+            }
+
+            if !is_open {
+                let model = self.call_model.clone();
+                if let Ok(handle) = open_call_window(cx, model) {
+                    self.call_window = Some(handle.into());
+                }
+            }
+        } else {
+            self.call_model.update(cx, |m, cx| {
+                m.ended_message = Some("Звонок завершён".into());
+                m.phase = CallPhase::Idle;
+                m.elapsed_seconds = 0;
+                cx.notify();
+            });
+
+            if let Some(handle) = self.call_window.take() {
+                cx.spawn(async move |_this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1000)).await;
+                    let _ = cx.update(|cx| {
+                        let _ = handle.update(cx, |_, window, _| {
+                            window.remove_window();
+                        });
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    pub fn start_call(&mut self, video: bool, cx: &mut Context<Self>) {
+        if !self.call.is_idle() {
+            self.focus_call_window(cx);
+            return;
+        }
+        let Some(chat_id) = self.active else { return };
+        let _ = self.commands.try_send(AppCommand::StartCall { chat_id, video });
+        cx.notify();
+    }
+
+    pub fn filtered_chats(&self, cx: &App) -> Vec<ChatRecord> {
+        let q = self.search_query(cx).to_lowercase();
+        self.chats
+            .iter()
+            .filter(|c| q.is_empty() || c.title.to_lowercase().contains(&q))
+            .cloned()
+            .collect()
+    }
+
+    pub fn active_chat(&self) -> Option<&ChatRecord> {
+        let id = self.active?;
+        self.chats.iter().find(|c| c.id == id)
+    }
+}

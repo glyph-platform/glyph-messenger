@@ -1,0 +1,19 @@
+use gpui_kit::component::{Placement, WindowExt};
+use gpui_kit::{Context, ParentElement, Styled, Window, div, prelude::*, px};
+
+use crate::app::state::GlyphApp;
+
+impl GlyphApp {
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let commands = self.commands.clone();
+        window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
+            sheet.title("Настройки").size(px(780.)).child(
+                div()
+                    .id("settings-root")
+                    .size_full()
+                    .flex_1()
+                    .child(crate::prefs::settings_ui(commands.clone())),
+            )
+        });
+    }
+}

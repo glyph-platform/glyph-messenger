@@ -1,0 +1,111 @@
+use gpui_kit::component::{ActiveTheme, StyledExt, TitleBar, h_flex};
+use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+
+use crate::app::state::GlyphApp;
+
+impl GlyphApp {
+    pub fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        TitleBar::new()
+            .on_close_window(|_, window, _| {
+                window.minimize_window();
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .h_full()
+                    .items_center()
+                    .px_2()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().primary)
+                            .child("GLYPH"),
+                    )
+                    .child(div().size(px(6.)).rounded_full().bg(self.user_status.color(cx)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.user_status.as_str()),
+                    )
+                    .child(
+                        div().text_xs().text_color(cx.theme().muted_foreground).child("·"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.status.clone()),
+                    )
+                    .when(
+                        matches!(
+                            crate::updater::UpdaterState::global(cx).status,
+                            crate::updater::UpdateStatus::Available { .. }
+                                | crate::updater::UpdateStatus::ReadyToRestart { .. }
+                        ),
+                        |el| {
+                            let status =
+                                crate::updater::UpdaterState::global(cx).status.clone();
+                            let (label, is_restart) = match status {
+                                crate::updater::UpdateStatus::Available {
+                                    target_version,
+                                    ..
+                                } => (format!("Доступно {target_version}"), false),
+                                crate::updater::UpdateStatus::ReadyToRestart { .. } => {
+                                    ("Перезапустить для обновления".to_string(), true)
+                                }
+                                _ => ("".to_string(), false),
+                            };
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("·"),
+                            )
+                            .child(
+                                h_flex()
+                                    .id("update-status-chip")
+                                    .gap_1()
+                                    .items_center()
+                                    .px_1_5()
+                                    .py_0p5()
+                                    .rounded(cx.theme().radius)
+                                    .bg(if is_restart {
+                                        cx.theme().chart_bullish.opacity(0.15)
+                                    } else {
+                                        cx.theme().primary.opacity(0.15)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if is_restart {
+                                            let _ = crate::updater::restart_application();
+                                        } else {
+                                            this.open_settings(window, cx);
+                                        }
+                                    }))
+                                    .child(div().size(px(6.)).rounded_full().bg(
+                                        if is_restart {
+                                            cx.theme().chart_bullish
+                                        } else {
+                                            cx.theme().primary
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(if is_restart {
+                                                cx.theme().chart_bullish
+                                            } else {
+                                                cx.theme().primary
+                                            })
+                                            .child(label),
+                                    ),
+                            )
+                        },
+                    ),
+            )
+    }
+}

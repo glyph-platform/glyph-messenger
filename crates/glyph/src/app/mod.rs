@@ -1,0 +1,130 @@
+pub mod actions;
+pub mod components;
+pub mod dialogs;
+pub mod state;
+pub mod status;
+
+pub use actions::*;
+pub use state::*;
+#[allow(unused_imports)]
+pub use status::*;
+
+use glyph_core::Session;
+use gpui_kit::component::{ActiveTheme, Root, TitleBar, WindowExt, h_flex, v_flex};
+use gpui_kit::{
+    AnyWindowHandle, App, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Window, WindowBounds, WindowOptions, prelude::*, px,
+};
+use tray_item::{IconSource, TrayItem};
+
+pub fn start(cx: &mut App, session: Session) {
+    register_keybindings(cx);
+
+    let (tray_tx, tray_rx) = async_channel::unbounded::<TrayAction>();
+    let mut tray = TrayItem::new("Glyph", IconSource::Resource("applications-internet")).ok();
+    if let Some(t) = tray.as_mut() {
+        let _ = t.add_label("Glyph");
+        let tx_show = tray_tx.clone();
+        let _ = t.add_menu_item("Show Glyph", move || {
+            let _ = tx_show.try_send(TrayAction::Show);
+        });
+        let tx_quit = tray_tx.clone();
+        let _ = t.add_menu_item("Quit", move || {
+            let _ = tx_quit.try_send(TrayAction::Quit);
+        });
+    }
+
+    let bounds = Bounds::centered(None, gpui_kit::size(px(1100.), px(720.)), cx);
+    let events = session.events.clone();
+    let commands = session.commands();
+    let window_handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..TitleBar::window_options()
+            },
+            |window, cx| {
+                window.on_window_should_close(cx, |window, _| {
+                    window.minimize_window();
+                    false
+                });
+                let view = cx.new(|cx| {
+                    crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
+                    let mut app = GlyphApp::new(commands, window, cx);
+                    app.subscribe_events(events, cx);
+                    app._tray = tray;
+                    if crate::prefs::Preferences::global(cx).check_updates_on_startup {
+                        crate::updater::trigger_check(window, cx);
+                    }
+                    window.activate_window();
+                    app
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+        )
+        .unwrap();
+
+    let any_window: AnyWindowHandle = window_handle.into();
+    cx.spawn(async move |cx| {
+        while let Ok(action) = tray_rx.recv().await {
+            match action {
+                TrayAction::Show => {
+                    let _ = cx.update(|cx| {
+                        let _ = any_window.update(cx, |_view, window, _| {
+                            window.activate_window();
+                        });
+                        cx.activate(true);
+                    });
+                }
+                TrayAction::Quit => {
+                    let _ = cx.update(|cx| {
+                        cx.quit();
+                    });
+                }
+            }
+        }
+    })
+    .detach();
+
+    cx.activate(true);
+}
+
+impl Render for GlyphApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .on_action(
+                cx.listener(|this, _: &NewContact, window, cx| this.open_add_contact(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &CopyTicket, window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(this.ticket.clone()));
+                window.push_notification("Пригласительный билет скопирован", cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &OpenProfile, window, cx| this.open_profile(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &AttachFile, _, cx| this.pick_media(cx)))
+            .on_action(cx.listener(|this, _: &StartCall, _, cx| this.start_call(false, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
+            )
+            .child(self.render_title_bar(cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .size_full()
+                    .child(self.render_sidebar(cx))
+                    .child(self.render_conversation(window, cx)),
+            )
+            .child(self.render_call_indicator(cx))
+            .children(Root::render_sheet_layer(window, cx))
+            .children(Root::render_dialog_layer(window, cx))
+            .children(Root::render_notification_layer(window, cx))
+    }
+}
+

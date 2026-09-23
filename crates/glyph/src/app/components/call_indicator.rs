@@ -1,0 +1,85 @@
+use glyph_core::{AppCommand, CallPhase};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
+use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, px};
+
+use crate::app::state::GlyphApp;
+
+impl GlyphApp {
+    pub fn render_call_indicator(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.call.is_idle() {
+            return div().into_any_element();
+        }
+        let peer_name = self
+            .call
+            .peer()
+            .map(|peer| {
+                self.contacts
+                    .iter()
+                    .find(|c| c.endpoint_id == peer)
+                    .map(|c| c.display_name.clone())
+                    .unwrap_or_else(|| peer.fmt_short())
+            })
+            .unwrap_or_default();
+
+        let is_video = self.call.is_video();
+        let is_active = matches!(self.call, CallPhase::Active { .. });
+        let is_incoming = matches!(self.call, CallPhase::Incoming { .. });
+
+        let status_desc = if is_incoming {
+            format!("Входящий звонок от {peer_name}")
+        } else if is_active {
+            format!("Разговор с {peer_name}")
+        } else {
+            format!("Вызов {peer_name}…")
+        };
+
+        div()
+            .absolute()
+            .top(px(12.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    .items_center()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .text_color(cx.theme().popover_foreground)
+                    .shadow_lg()
+                    .child(
+                        Icon::new(if is_video { IconName::Video } else { IconName::Phone })
+                            .small()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(div().text_sm().font_medium().child(status_desc))
+                    .child(
+                        Button::new("focus_call_btn")
+                            .primary()
+                            .small()
+                            .label("Окно звонка")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.focus_call_window(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("hangup_quick_btn")
+                            .danger()
+                            .small()
+                            .icon(IconName::PhoneOff)
+                            .label("Завершить")
+                            .on_click(cx.listener(|this, _, _, _| {
+                                let _ = this.commands.try_send(AppCommand::HangupCall);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}
