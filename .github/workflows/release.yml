@@ -74,6 +74,12 @@ jobs:
           choco install capnproto -y
           echo "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
 
+      - name: Install pkg-config
+        run: choco install pkgconfiglite -y
+
+      - name: Install dav1d via vcpkg
+        run: vcpkg install dav1d:x64-windows
+
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
 
@@ -83,6 +89,7 @@ jobs:
           GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
           GLYPH_BUILD_TAG: ${{ github.ref_name }}
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+          PKG_CONFIG_PATH: "${{ env.VCPKG_INSTALLATION_ROOT }}\\installed\\x64-windows\\lib\\pkgconfig"
         run: cargo build --release -p glyph
 
       - name: Package Windows archive
