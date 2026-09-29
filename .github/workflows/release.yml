@@ -24,19 +24,15 @@ jobs:
     name: Build Linux (x86_64)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: wild-linker/action@latest
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y capnproto clang libasound2-dev libdav1d-dev libdbus-1-dev libfontconfig1-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
 
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
         env:
@@ -63,11 +59,8 @@ jobs:
     name: Build Windows (x86_64)
     runs-on: windows-latest
     steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Install Cap'n Proto
         run: |
@@ -83,8 +76,7 @@ jobs:
           echo "PKG_CONFIG_PATH=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static\lib\pkgconfig" >> $env:GITHUB_ENV
           echo "PKG_CONFIG_ALL_STATIC=1" >> $env:GITHUB_ENV
 
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
         env:
