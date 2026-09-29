@@ -12,7 +12,7 @@ use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_kit::component::{
-    ActiveTheme, Sizable, StyledExt, Theme, ThemeMode, WindowExt, h_flex, v_flex,
+    ActiveTheme, Side, Sizable, StyledExt, Theme, ThemeMode, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
     AnyElement, App, AppContext, ClipboardItem, Context, Global, Render, SharedString, Window, div,
@@ -64,6 +64,8 @@ pub struct Preferences {
     pub shadow: bool,
     pub check_updates_on_startup: bool,
     pub include_prereleases: bool,
+    pub sidebar_width: f32,
+    pub sidebar_side: Side,
 }
 
 impl Default for Preferences {
@@ -75,6 +77,8 @@ impl Default for Preferences {
             shadow: true,
             check_updates_on_startup: true,
             include_prereleases: true,
+            sidebar_width: 280.0,
+            sidebar_side: Side::Left,
         }
     }
 }
@@ -264,6 +268,48 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 "глубина",
                                 "shadow",
                                 "depth",
+                            ]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Макет")
+                        .item(
+                            SettingItem::new(
+                                "Положение боковой панели",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("left".into(), "Слева".into()),
+                                        ("right".into(), "Справа".into()),
+                                    ],
+                                    |cx| {
+                                        if Preferences::global(cx).sidebar_side.is_right() {
+                                            "right".into()
+                                        } else {
+                                            "left".into()
+                                        }
+                                    },
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.sidebar_side = if value == "right" {
+                                                Side::Right
+                                            } else {
+                                                Side::Left
+                                            };
+                                        });
+                                    },
+                                )
+                                .default_value(SharedString::from("left")),
+                            )
+                            .description("Расположение списка чатов (слева или справа от диалога).")
+                            .keywords([
+                                "сайдбар",
+                                "панель",
+                                "сторона",
+                                "слева",
+                                "справа",
+                                "sidebar",
+                                "layout",
                             ]),
                         ),
                 ),
@@ -1277,6 +1323,8 @@ mod tests {
             shadow: false,
             check_updates_on_startup: true,
             include_prereleases: false,
+            sidebar_width: 310.0,
+            sidebar_side: Side::Right,
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();

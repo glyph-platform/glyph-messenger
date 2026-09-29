@@ -7,10 +7,56 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{ClipboardItem, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::{
+    App, ClipboardItem, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    div, prelude::*, px,
+};
 
 use crate::app::state::GlyphApp;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DragSidebar;
+
+pub struct DragSidebarPreview {
+    text: SharedString,
+}
+
+impl DragSidebarPreview {
+    pub fn new(_cx: &mut App) -> Self {
+        Self {
+            text: "Панель чатов (перетащите в противоположный блок)".into(),
+        }
+    }
+}
+
+impl Render for DragSidebarPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .px_3()
+            .py_1_5()
+            .gap_2()
+            .items_center()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .shadow_md()
+            .child(
+                Icon::new(IconName::Columns2)
+                    .small()
+                    .text_color(cx.theme().primary),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(cx.theme().foreground)
+                    .child(self.text.clone()),
+            )
+    }
+}
 
 impl GlyphApp {
     pub fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -78,9 +124,10 @@ impl GlyphApp {
         }
 
         Sidebar::new("chats")
-            .side(Side::Left)
+            .side(self.sidebar_side)
             .collapsible(false)
-            .w(px(280.))
+            .w_full()
+            .border_0()
             .header(
                 SidebarHeader::new().child(
                     v_flex()
@@ -92,11 +139,34 @@ impl GlyphApp {
                                 .items_center()
                                 .justify_between()
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("ЧАТЫ"),
+                                    h_flex()
+                                        .gap_1_5()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .id("sidebar-drag-handle")
+                                                .cursor_grab()
+                                                .active(|s| s.cursor_grabbing())
+                                                .tooltip(|window, cx| {
+                                                    Tooltip::new("Перетащите на другую сторону для перемещения")
+                                                        .build(window, cx)
+                                                })
+                                                .on_drag(DragSidebar, |_, _, _, cx| {
+                                                    cx.new(|cx| DragSidebarPreview::new(cx))
+                                                })
+                                                .child(
+                                                    Icon::new(IconName::GripVertical)
+                                                        .xsmall()
+                                                        .text_color(cx.theme().muted_foreground),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("ЧАТЫ"),
+                                        ),
                                 )
                                 .child(
                                     h_flex()
@@ -140,6 +210,24 @@ impl GlyphApp {
                                                         })),
                                                 )
                                             },
+                                        )
+                                        .child(
+                                            Button::new("toggle-sidebar-side")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(if self.sidebar_side.is_left() {
+                                                    IconName::PanelRight
+                                                } else {
+                                                    IconName::PanelLeft
+                                                })
+                                                .tooltip(if self.sidebar_side.is_left() {
+                                                    "Переместить панель вправо"
+                                                } else {
+                                                    "Переместить панель влево"
+                                                })
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_sidebar_side(window, cx);
+                                                })),
                                         )
                                         .child(
                                             Button::new("settings")

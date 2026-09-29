@@ -9,13 +9,20 @@ pub use state::*;
 #[allow(unused_imports)]
 pub use status::*;
 
+use std::rc::Rc;
+
 use glyph_core::Session;
-use gpui_kit::component::{ActiveTheme, Root, TitleBar, WindowExt, h_flex, v_flex};
+use gpui_kit::base::ResizeHandleRenderer;
+use gpui_kit::component::{
+    ActiveTheme, Root, TitleBar, WindowExt, h_resizable, resizable_panel, v_flex,
+};
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window, WindowBounds, WindowOptions, prelude::*, px,
+    ParentElement, Render, Styled, Window, WindowBounds, WindowOptions, div, prelude::*, px,
 };
 use tray_item::{IconSource, TrayItem};
+
+use crate::app::components::DragSidebar;
 
 pub fn start(cx: &mut App, session: Session) {
     register_keybindings(cx);
@@ -90,6 +97,112 @@ pub fn start(cx: &mut App, session: Session) {
     cx.activate(true);
 }
 
+impl GlyphApp {
+    fn render_main_layout(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_left = self.sidebar_side.is_left();
+        let resizable_id = if is_left {
+            "main-block-layout-left"
+        } else {
+            "main-block-layout-right"
+        };
+
+        let sidebar_block = div()
+            .id("sidebar-block")
+            .size_full()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().tokens.sidebar)
+            .overflow_hidden()
+            .when(crate::prefs::Preferences::global(cx).shadow, |this| {
+                this.shadow_sm()
+            })
+            .child(self.render_sidebar(cx));
+
+        let conversation_block = div()
+            .id("conversation-block")
+            .size_full()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .overflow_hidden()
+            .when(crate::prefs::Preferences::global(cx).shadow, |this| {
+                this.shadow_sm()
+            })
+            .on_drop(cx.listener(|this, _: &DragSidebar, window, cx| {
+                this.toggle_sidebar_side(window, cx);
+            }))
+            .child(self.render_conversation(window, cx));
+
+        let handle_appearance: ResizeHandleRenderer = Rc::new(|cx_handle, _, cx| {
+            let active = cx_handle.is_active();
+            Some(
+                div()
+                    .id("block-splitter-handle")
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_col_resize()
+                    .child(
+                        div()
+                            .w(px(3.))
+                            .h(px(32.))
+                            .rounded_full()
+                            .bg(if active {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().border
+                            })
+                            .hover(|s| s.bg(cx.theme().muted_foreground)),
+                    )
+                    .into_any_element(),
+            )
+        });
+
+        let view = cx.entity().clone();
+        let mut group = h_resizable(resizable_id)
+            .with_handle_appearance(handle_appearance)
+            .on_resize(move |state, _window, cx| {
+                let sizes = state.read(cx).sizes().clone();
+                let sidebar_ix = if is_left { 0 } else { 1 };
+                if let Some(&w) = sizes.get(sidebar_ix) {
+                    view.update(cx, |this, cx| {
+                        this.set_sidebar_width(w, cx);
+                    });
+                }
+            });
+
+        if is_left {
+            group = group
+                .child(
+                    resizable_panel()
+                        .size(self.sidebar_width)
+                        .size_range(px(220.)..px(600.))
+                        .child(sidebar_block),
+                )
+                .child(resizable_panel().child(conversation_block));
+        } else {
+            group = group
+                .child(resizable_panel().child(conversation_block))
+                .child(
+                    resizable_panel()
+                        .size(self.sidebar_width)
+                        .size_range(px(220.)..px(600.))
+                        .child(sidebar_block),
+                );
+        }
+
+        div()
+            .flex_1()
+            .size_full()
+            .px_2()
+            .pb_2()
+            .child(group)
+    }
+}
+
 impl Render for GlyphApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
@@ -115,13 +228,7 @@ impl Render for GlyphApp {
                 cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
             )
             .child(self.render_title_bar(cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .size_full()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_conversation(window, cx)),
-            )
+            .child(self.render_main_layout(window, cx))
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))
             .children(Root::render_dialog_layer(window, cx))

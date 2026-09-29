@@ -6,10 +6,11 @@ use glyph_core::{
     AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId, MessageRecord,
     PresenceStatus, Profile,
 };
+use gpui_kit::component::Side;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Entity, ScrollHandle, SharedString, Subscription, Window,
-    prelude::*,
+    AnyWindowHandle, App, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Window,
+    prelude::*, px,
 };
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
@@ -41,6 +42,8 @@ pub struct GlyphApp {
     pub(crate) profile: Profile,
     pub(crate) data_dir: PathBuf,
     pub(crate) media: HashMap<[u8; 32], PathBuf>,
+    pub(crate) sidebar_width: Pixels,
+    pub(crate) sidebar_side: Side,
     pub(crate) call: CallPhase,
     pub(crate) call_model: Entity<CallViewModel>,
     pub(crate) call_window: Option<AnyWindowHandle>,
@@ -92,6 +95,10 @@ impl GlyphApp {
             remote_video: None,
         });
 
+        let prefs = crate::prefs::Preferences::global(cx);
+        let sidebar_width = px(prefs.sidebar_width);
+        let sidebar_side = prefs.sidebar_side;
+
         Self {
             commands,
             ticket: String::new(),
@@ -116,6 +123,8 @@ impl GlyphApp {
             profile: Profile::default(),
             data_dir: PathBuf::new(),
             media: HashMap::new(),
+            sidebar_width,
+            sidebar_side,
             call: CallPhase::Idle,
             call_model,
             call_window: None,
@@ -230,7 +239,6 @@ impl GlyphApp {
             AppEvent::ChatOpened(chat_id) => {
                 self.active = Some(chat_id);
                 self.messages.clear();
-                let _ = self.commands.try_send(AppCommand::OpenChat(chat_id));
             }
         }
         cx.notify();
@@ -397,5 +405,35 @@ impl GlyphApp {
     pub fn active_chat(&self) -> Option<&ChatRecord> {
         let id = self.active?;
         self.chats.iter().find(|c| c.id == id)
+    }
+
+    pub fn toggle_sidebar_side(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let new_side = if self.sidebar_side.is_left() {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        self.set_sidebar_side(new_side, cx);
+    }
+
+    pub fn set_sidebar_side(&mut self, side: Side, cx: &mut Context<Self>) {
+        if self.sidebar_side != side {
+            self.sidebar_side = side;
+            crate::prefs::Preferences::update(cx, |prefs| {
+                prefs.sidebar_side = side;
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn set_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        let clamped = width.clamp(px(220.), px(600.));
+        if (self.sidebar_width.as_f32() - clamped.as_f32()).abs() > 0.5 {
+            self.sidebar_width = clamped;
+            crate::prefs::Preferences::update(cx, |prefs| {
+                prefs.sidebar_width = clamped.as_f32();
+            });
+            cx.notify();
+        }
     }
 }

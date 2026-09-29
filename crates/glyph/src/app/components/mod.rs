@@ -5,3 +5,5 @@ pub mod conversation;
 pub mod message_item;
 pub mod sidebar;
 pub mod title_bar;
+
+pub use sidebar::DragSidebar;
