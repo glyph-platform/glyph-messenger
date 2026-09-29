@@ -52,5 +52,9 @@ pub enum NetCommand {
     MuteCall {
         muted: bool,
     },
+    SetAudioDevices {
+        input: Option<String>,
+        output: Option<String>,
+    },
     Shutdown,
 }

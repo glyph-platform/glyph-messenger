@@ -19,6 +19,7 @@ n0-future.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+parking_lot.workspace = true
 audiopus = "0.3.0-rc.0"
 dav1d = "0.11"
 rav1e = { version = "0.8", default-features = false }

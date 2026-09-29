@@ -447,6 +447,9 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
                 let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
         }
+        AppCommand::SetAudioDevices { input, output } => {
+            let _ = state.node.set_audio_devices(input, output).await;
+        }
         AppCommand::ExportStoreBackup { include_profile, include_chats, reply } => {
             let result = export_store_backup(state, include_profile, include_chats);
             let _ = reply.send(result);

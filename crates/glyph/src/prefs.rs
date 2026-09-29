@@ -1,4 +1,7 @@
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use glyph_core::{
     AppCommand, BlobHash, ChatId, ChatKind, ChatRecord, ContactRecord, EndpointId, MessageId,
@@ -66,6 +69,8 @@ pub struct Preferences {
     pub include_prereleases: bool,
     pub sidebar_width: f32,
     pub sidebar_side: Side,
+    pub audio_input_device: String,
+    pub audio_output_device: String,
 }
 
 impl Default for Preferences {
@@ -79,6 +84,8 @@ impl Default for Preferences {
             include_prereleases: true,
             sidebar_width: 280.0,
             sidebar_side: Side::Left,
+            audio_input_device: "default".to_string(),
+            audio_output_device: "default".to_string(),
         }
     }
 }
@@ -147,7 +154,374 @@ impl Preferences {
     }
 }
 
+#[derive(Clone)]
+pub struct AudioTestState {
+    pub is_testing_output: bool,
+    pub is_testing_mic: bool,
+    pub mic_level: f32,
+    pub mic_loopback: bool,
+    pub stop_output: Option<Arc<AtomicBool>>,
+    pub stop_mic: Option<Arc<AtomicBool>>,
+    pub loopback_flag: Option<Arc<AtomicBool>>,
+}
+
+impl Default for AudioTestState {
+    fn default() -> Self {
+        Self {
+            is_testing_output: false,
+            is_testing_mic: false,
+            mic_level: 0.0,
+            mic_loopback: true,
+            stop_output: None,
+            stop_mic: None,
+            loopback_flag: None,
+        }
+    }
+}
+
+impl Global for AudioTestState {}
+
+impl AudioTestState {
+    pub fn global(cx: &App) -> &Self {
+        cx.global()
+    }
+
+    pub fn global_mut(cx: &mut App) -> &mut Self {
+        cx.global_mut()
+    }
+}
+
+pub fn set_mic_loopback(enabled: bool, cx: &mut App) {
+    let state = AudioTestState::global_mut(cx);
+    state.mic_loopback = enabled;
+    if let Some(flag) = state.loopback_flag.as_ref() {
+        flag.store(enabled, Ordering::Relaxed);
+    }
+    cx.refresh_windows();
+}
+
+pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
+    let state = AudioTestState::global_mut(cx);
+    if state.is_testing_output {
+        if let Some(stop) = state.stop_output.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        state.is_testing_output = false;
+        cx.refresh_windows();
+        return;
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    state.is_testing_output = true;
+    state.stop_output = Some(stop.clone());
+    cx.refresh_windows();
+
+    let output_dev = Preferences::global(cx).audio_output_device.clone();
+    let dev_name = if output_dev == "default" { None } else { Some(output_dev) };
+
+    let stop_thread = stop.clone();
+    window
+        .spawn(cx, async move |cx| {
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+            std::thread::Builder::new()
+                .name("glyph-test-tone".into())
+                .spawn(move || {
+                    let res = glyph_net::media::play_test_sound(dev_name.as_deref(), stop_thread);
+                    let _ = done_tx.send(res);
+                })
+                .ok();
+
+            let res = done_rx.await;
+            let _ = cx.update(|window, cx| {
+                let state = AudioTestState::global_mut(cx);
+                state.is_testing_output = false;
+                state.stop_output = None;
+                if let Ok(Err(err)) = res {
+                    window.push_notification(format!("Ошибка динамиков: {err}"), cx);
+                }
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+}
+
+pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
+    let state = AudioTestState::global_mut(cx);
+    if state.is_testing_mic {
+        if let Some(stop) = state.stop_mic.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        state.is_testing_mic = false;
+        state.mic_level = 0.0;
+        state.loopback_flag = None;
+        cx.refresh_windows();
+        return;
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let loopback_flag = Arc::new(AtomicBool::new(state.mic_loopback));
+    state.is_testing_mic = true;
+    state.mic_level = 0.0;
+    state.stop_mic = Some(stop.clone());
+    state.loopback_flag = Some(loopback_flag.clone());
+    cx.refresh_windows();
+
+    let input_dev = Preferences::global(cx).audio_input_device.clone();
+    let output_dev = Preferences::global(cx).audio_output_device.clone();
+    let in_name = if input_dev == "default" { None } else { Some(input_dev) };
+    let out_name = if output_dev == "default" { None } else { Some(output_dev) };
+
+    let (level_tx, level_rx) = async_channel::bounded::<f32>(16);
+    let stop_thread = stop.clone();
+
+    window
+        .spawn(cx, async move |cx| {
+            let mut cx_listener = cx.clone();
+            let _rx_task = cx.spawn(async move |_| {
+                let mut last_update = std::time::Instant::now();
+                while let Ok(level) = level_rx.recv().await {
+                    if last_update.elapsed() >= Duration::from_millis(35) {
+                        last_update = std::time::Instant::now();
+                        let _ = cx_listener.update(|_window, cx| {
+                            if AudioTestState::global(cx).is_testing_mic {
+                                AudioTestState::global_mut(cx).mic_level = level;
+                                cx.refresh_windows();
+                            }
+                        });
+                    }
+                }
+            });
+
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+            std::thread::Builder::new()
+                .name("glyph-test-mic".into())
+                .spawn(move || {
+                    let res = glyph_net::media::start_mic_test(
+                        in_name.as_deref(),
+                        out_name.as_deref(),
+                        loopback_flag,
+                        stop_thread,
+                        move |lvl| {
+                            let _ = level_tx.try_send(lvl);
+                        },
+                    );
+                    let _ = done_tx.send(res);
+                })
+                .ok();
+
+            let res = done_rx.await;
+            let _ = cx.update(|window, cx| {
+                let state = AudioTestState::global_mut(cx);
+                state.is_testing_mic = false;
+                state.mic_level = 0.0;
+                state.stop_mic = None;
+                state.loopback_flag = None;
+                if let Ok(Err(err)) = res {
+                    window.push_notification(format!("Ошибка микрофона: {err}"), cx);
+                }
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+}
+
+pub fn stop_all_audio_tests(cx: &mut App) {
+    let state = AudioTestState::global_mut(cx);
+    if let Some(stop) = state.stop_output.take() {
+        stop.store(true, Ordering::Relaxed);
+    }
+    if let Some(stop) = state.stop_mic.take() {
+        stop.store(true, Ordering::Relaxed);
+    }
+    state.is_testing_output = false;
+    state.is_testing_mic = false;
+    state.mic_level = 0.0;
+    state.loopback_flag = None;
+}
+
+fn render_output_test_field(cx: &App) -> AnyElement {
+    let state = AudioTestState::global(cx);
+    let is_playing = state.is_testing_output;
+    let theme = cx.theme();
+
+    h_flex()
+        .gap_3()
+        .items_center()
+        .child(
+            if is_playing {
+                Button::new("btn-stop-audio-test")
+                    .danger()
+                    .icon(IconName::VolumeX)
+                    .label("Остановить")
+                    .on_click(|_, window, cx| {
+                        trigger_output_test(window, cx);
+                    })
+            } else {
+                Button::new("btn-play-audio-test")
+                    .outline()
+                    .icon(IconName::Volume2)
+                    .label("Проверить звук")
+                    .on_click(|_, window, cx| {
+                        trigger_output_test(window, cx);
+                    })
+            },
+        )
+        .when(is_playing, |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.primary)
+                    .child("Воспроизведение…"),
+            )
+        })
+        .into_any_element()
+}
+
+fn render_mic_test_field(cx: &App) -> AnyElement {
+    let state = AudioTestState::global(cx);
+    let is_testing = state.is_testing_mic;
+    let loopback = state.mic_loopback;
+    let level = state.mic_level.clamp(0.0, 1.0);
+    let theme = cx.theme();
+
+    v_flex()
+        .gap_3()
+        .w_full()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .child(
+                    if is_testing {
+                        Button::new("btn-stop-mic-test")
+                            .danger()
+                            .icon(IconName::MicOff)
+                            .label("Остановить")
+                            .on_click(|_, window, cx| {
+                                trigger_mic_test(window, cx);
+                            })
+                    } else {
+                        Button::new("btn-start-mic-test")
+                            .primary()
+                            .icon(IconName::Mic)
+                            .label("Проверить микрофон")
+                            .on_click(|_, window, cx| {
+                                trigger_mic_test(window, cx);
+                            })
+                    },
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Checkbox::new("chk-mic-loopback")
+                                .checked(loopback)
+                                .on_click(|checked, _, cx| {
+                                    set_mic_loopback(*checked, cx);
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Слышать себя"),
+                        ),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .w_full()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if is_testing {
+                                    theme.foreground
+                                } else {
+                                    theme.muted_foreground
+                                })
+                                .child(if is_testing {
+                                    "Говорите в микрофон:"
+                                } else {
+                                    "Уровень сигнала:"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(if level > 0.85 {
+                                    theme.danger
+                                } else if level > 0.05 {
+                                    theme.chart_bullish
+                                } else {
+                                    theme.muted_foreground
+                                })
+                                .child(format!("{:.0}%", level * 100.0)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(theme.muted.opacity(0.4))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .w(gpui_kit::relative(level))
+                                .bg(if level > 0.85 {
+                                    theme.danger
+                                } else if level > 0.60 {
+                                    theme.chart_bullish
+                                } else {
+                                    theme.primary
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
 pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
+    let mut input_options =
+        vec![(SharedString::from("default"), SharedString::from("По умолчанию (системное)"))];
+    for dev in glyph_net::media::list_input_devices() {
+        input_options.push((dev.clone().into(), dev.into()));
+    }
+
+    let mut output_options =
+        vec![(SharedString::from("default"), SharedString::from("По умолчанию (системное)"))];
+    for dev in glyph_net::media::list_output_devices() {
+        output_options.push((dev.clone().into(), dev.into()));
+    }
+
+    let saved_prefs = Preferences::load();
+    if saved_prefs.audio_input_device != "default"
+        && !input_options.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_input_device)
+    {
+        input_options.push((
+            saved_prefs.audio_input_device.clone().into(),
+            format!("{} (не подключено)", saved_prefs.audio_input_device).into(),
+        ));
+    }
+    if saved_prefs.audio_output_device != "default"
+        && !output_options.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_output_device)
+    {
+        output_options.push((
+            saved_prefs.audio_output_device.clone().into(),
+            format!("{} (не подключено)", saved_prefs.audio_output_device).into(),
+        ));
+    }
+
     Settings::new("glyph-settings")
         .sidebar_width(px(200.))
         .page(
@@ -310,6 +684,138 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 "справа",
                                 "sidebar",
                                 "layout",
+                            ]),
+                        ),
+                ),
+        )
+        .page(
+            SettingPage::new("Голос и звук")
+                .icon(IconName::Volume2)
+                .description("Настройка микрофона, динамиков и проверка качества звука.")
+                .group(
+                    SettingGroup::new()
+                        .title("Устройства")
+                        .item(
+                            SettingItem::new(
+                                "Микрофон",
+                                SettingField::scrollable_dropdown(
+                                    input_options,
+                                    |cx| Preferences::global(cx).audio_input_device.clone().into(),
+                                    {
+                                        let commands = commands.clone();
+                                        move |value, cx| {
+                                            let val_str = value.to_string();
+                                            Preferences::update(cx, |prefs| {
+                                                prefs.audio_input_device = val_str.clone();
+                                            });
+                                            let out_dev =
+                                                Preferences::global(cx).audio_output_device.clone();
+                                            let _ = commands.try_send(AppCommand::SetAudioDevices {
+                                                input: if val_str == "default" {
+                                                    None
+                                                } else {
+                                                    Some(val_str)
+                                                },
+                                                output: if out_dev == "default" {
+                                                    None
+                                                } else {
+                                                    Some(out_dev)
+                                                },
+                                            });
+                                        }
+                                    },
+                                )
+                                .default_value(SharedString::from("default")),
+                            )
+                            .description("Устройство ввода для голосовых и видеозвонков.")
+                            .keywords([
+                                "микрофон",
+                                "звук",
+                                "ввод",
+                                "запись",
+                                "аудио",
+                                "mic",
+                                "microphone",
+                                "input",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Динамики",
+                                SettingField::scrollable_dropdown(
+                                    output_options,
+                                    |cx| Preferences::global(cx).audio_output_device.clone().into(),
+                                    {
+                                        let commands = commands.clone();
+                                        move |value, cx| {
+                                            let val_str = value.to_string();
+                                            Preferences::update(cx, |prefs| {
+                                                prefs.audio_output_device = val_str.clone();
+                                            });
+                                            let in_dev =
+                                                Preferences::global(cx).audio_input_device.clone();
+                                            let _ = commands.try_send(AppCommand::SetAudioDevices {
+                                                input: if in_dev == "default" {
+                                                    None
+                                                } else {
+                                                    Some(in_dev)
+                                                },
+                                                output: if val_str == "default" {
+                                                    None
+                                                } else {
+                                                    Some(val_str)
+                                                },
+                                            });
+                                        }
+                                    },
+                                )
+                                .default_value(SharedString::from("default")),
+                            )
+                            .description("Устройство вывода звука звонков и уведомлений.")
+                            .keywords([
+                                "динамики",
+                                "наушники",
+                                "звук",
+                                "вывод",
+                                "воспроизведение",
+                                "аудио",
+                                "speaker",
+                                "headphones",
+                                "output",
+                            ]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Проверка звука")
+                        .item(
+                            SettingItem::new(
+                                "Динамики",
+                                SettingField::render(|_, _, cx| render_output_test_field(cx)),
+                            )
+                            .description(
+                                "Воспроизвести приятный тестовый сигнал через выбранное устройство.",
+                            )
+                            .keywords(["тест", "динамики", "звук", "проверка", "test", "sound"]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Микрофон",
+                                SettingField::render(|_, _, cx| render_mic_test_field(cx)),
+                            )
+                            .description(
+                                "Проверьте чувствительность микрофона и услышьте собственный голос в реальном времени.",
+                            )
+                            .keywords([
+                                "тест",
+                                "микрофон",
+                                "уровень",
+                                "громкость",
+                                "чувствительность",
+                                "голос",
+                                "mic",
+                                "test",
+                                "level",
                             ]),
                         ),
                 ),
@@ -1325,10 +1831,29 @@ mod tests {
             include_prereleases: false,
             sidebar_width: 310.0,
             sidebar_side: Side::Right,
+            audio_input_device: "custom-mic".into(),
+            audio_output_device: "custom-speaker".into(),
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();
         assert_eq!(prefs, parsed);
+    }
+
+    #[test]
+    fn settings_json_defaults_when_missing_audio_devices() {
+        let legacy_json = r#"{
+            "appearance": "system",
+            "font_size": 16.0,
+            "radius": 8.0,
+            "shadow": true,
+            "check_updates_on_startup": true,
+            "include_prereleases": true,
+            "sidebar_width": 280.0,
+            "sidebar_side": "left"
+        }"#;
+        let parsed: Preferences = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.audio_input_device, "default");
+        assert_eq!(parsed.audio_output_device, "default");
     }
 
     #[test]

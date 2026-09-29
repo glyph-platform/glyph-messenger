@@ -99,6 +99,21 @@ impl GlyphApp {
         let sidebar_width = px(prefs.sidebar_width);
         let sidebar_side = prefs.sidebar_side;
 
+        let in_dev = if prefs.audio_input_device == "default" {
+            None
+        } else {
+            Some(prefs.audio_input_device.clone())
+        };
+        let out_dev = if prefs.audio_output_device == "default" {
+            None
+        } else {
+            Some(prefs.audio_output_device.clone())
+        };
+        let _ = commands.try_send(AppCommand::SetAudioDevices {
+            input: in_dev,
+            output: out_dev,
+        });
+
         Self {
             commands,
             ticket: String::new(),

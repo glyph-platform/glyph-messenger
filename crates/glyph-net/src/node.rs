@@ -163,6 +163,13 @@ impl Node {
         self.cmd_tx.send(NetCommand::MuteCall { muted }).await.map_err(|_| NetError::Closed)
     }
 
+    pub async fn set_audio_devices(&self, input: Option<String>, output: Option<String>) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::SetAudioDevices { input, output })
+            .await
+            .map_err(|_| NetError::Closed)
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         self.cmd_tx.send(NetCommand::Shutdown).await.map_err(|_| NetError::Closed)
     }
@@ -295,6 +302,9 @@ async fn command_loop(
             }
             NetCommand::MuteCall { muted } => {
                 calls.set_muted(muted).await;
+            }
+            NetCommand::SetAudioDevices { input, output } => {
+                calls.set_audio_devices(input, output);
             }
             NetCommand::Shutdown => {
                 let _ = router.shutdown().await;

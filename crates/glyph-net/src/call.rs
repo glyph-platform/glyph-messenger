@@ -40,6 +40,7 @@ struct CallInner {
     events: async_channel::Sender<NetEvent>,
     session: Mutex<Option<LiveCall>>,
     muted: Arc<AtomicBool>,
+    audio_devices: Arc<parking_lot::RwLock<(Option<String>, Option<String>)>>,
 }
 
 struct LiveCall {
@@ -61,8 +62,13 @@ impl CallProtocol {
                 events,
                 session: Mutex::new(None),
                 muted: Arc::new(AtomicBool::new(false)),
+                audio_devices: Arc::new(parking_lot::RwLock::new((None, None))),
             }),
         }
+    }
+
+    pub fn set_audio_devices(&self, input: Option<String>, output: Option<String>) {
+        *self.inner.audio_devices.write() = (input, output);
     }
 
     pub async fn set_muted(&self, muted: bool) {
@@ -108,11 +114,12 @@ impl CallProtocol {
         muted.store(false, Ordering::Relaxed);
         let events = self.inner.events.clone();
         let session = self.inner.clone();
+        let (in_dev, out_dev) = self.inner.audio_devices.read().clone();
 
         tokio::spawn(async move {
             let _ = events.send(NetEvent::CallConnected { peer }).await;
             if let Err(err) =
-                pump_media(peer, send, recv, stop.clone(), muted, events.clone()).await
+                pump_media(peer, send, recv, stop.clone(), muted, events.clone(), in_dev, out_dev).await
             {
                 debug!(%peer, %err, "call media ended");
             }
@@ -140,6 +147,7 @@ impl ProtocolHandler for CallProtocol {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn pump_media(
     peer: EndpointId,
     mut send: SendStream,
@@ -147,8 +155,10 @@ async fn pump_media(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     events: async_channel::Sender<NetEvent>,
+    in_device: Option<String>,
+    out_device: Option<String>,
 ) -> Result<()> {
-    let (capture_rx, playback_tx, _audio) = spawn_audio(stop.clone(), muted);
+    let (capture_rx, playback_tx, _audio) = spawn_audio(stop.clone(), muted, in_device, out_device);
     let mut audio_enc = AudioEncoder::new().ok();
     let mut audio_dec = AudioDecoder::new().ok();
     let mut av1_dec = Av1Decoder::new().ok();
@@ -311,6 +321,8 @@ impl Drop for AudioGuard {
 fn spawn_audio(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
+    in_device: Option<String>,
+    out_device: Option<String>,
 ) -> (std::sync::mpsc::Receiver<Vec<i16>>, std::sync::mpsc::SyncSender<Vec<i16>>, AudioGuard) {
     let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
     let (play_tx, play_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
@@ -319,7 +331,7 @@ fn spawn_audio(
     std::thread::Builder::new()
         .name("glyph-audio".into())
         .spawn(move || {
-            if let Err(err) = run_cpal(stop_thread.clone(), muted, cap_tx, play_rx) {
+            if let Err(err) = run_cpal(stop_thread.clone(), muted, in_device, out_device, cap_tx, play_rx) {
                 warn!(%err, "audio devices unavailable, call is silent");
                 while !stop_thread.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(50));
@@ -334,16 +346,19 @@ fn spawn_audio(
 fn run_cpal(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
+    in_device: Option<String>,
+    out_device: Option<String>,
     cap_tx: std::sync::mpsc::SyncSender<Vec<i16>>,
     play_rx: std::sync::mpsc::Receiver<Vec<i16>>,
 ) -> Result<()> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    use crate::media::{find_input_device, find_output_device};
 
     let host = cpal::default_host();
-    let input =
-        host.default_input_device().ok_or_else(|| NetError::Other("no input device".into()))?;
-    let output =
-        host.default_output_device().ok_or_else(|| NetError::Other("no output device".into()))?;
+    let input = find_input_device(&host, in_device.as_deref())
+        .ok_or_else(|| NetError::Other("no input device".into()))?;
+    let output = find_output_device(&host, out_device.as_deref())
+        .ok_or_else(|| NetError::Other("no output device".into()))?;
 
     let in_cfg = input.default_input_config().map_err(|e| NetError::Other(e.to_string()))?;
     let out_cfg = output.default_output_config().map_err(|e| NetError::Other(e.to_string()))?;
@@ -356,14 +371,12 @@ fn run_cpal(
     let mut in_acc: Vec<i16> = Vec::new();
     let stop_in = stop.clone();
     let muted_in = muted.clone();
-    let stream_in = input
-        .build_input_stream(
-            &in_cfg.into(),
+    let in_stream_cfg: cpal::StreamConfig = in_cfg.clone().into();
+    let stream_in = match in_cfg.sample_format() {
+        cpal::SampleFormat::F32 => input.build_input_stream(
+            &in_stream_cfg,
             move |data: &[f32], _| {
-                if stop_in.load(Ordering::Relaxed) {
-                    return;
-                }
-                if muted_in.load(Ordering::Relaxed) {
+                if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
                     return;
                 }
                 let mono = downsample_mono(data, in_ch, in_rate, SAMPLE_RATE);
@@ -375,8 +388,27 @@ fn run_cpal(
             },
             |err| warn!(%err, "input stream"),
             None,
-        )
-        .map_err(|e| NetError::Other(e.to_string()))?;
+        ),
+        cpal::SampleFormat::I16 => input.build_input_stream(
+            &in_stream_cfg,
+            move |data: &[i16], _| {
+                if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
+                    return;
+                }
+                let f32_data: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
+                let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                in_acc.extend_from_slice(&mono);
+                while in_acc.len() >= FRAME_SAMPLES {
+                    let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                    let _ = cap_tx.try_send(frame);
+                }
+            },
+            |err| warn!(%err, "input stream"),
+            None,
+        ),
+        fmt => return Err(NetError::Other(format!("unsupported input format {fmt:?}"))),
+    }
+    .map_err(|e| NetError::Other(e.to_string()))?;
 
     let mut leftover: Vec<i16> = Vec::new();
     let play_rx = std::sync::Mutex::new(play_rx);

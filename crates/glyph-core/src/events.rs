@@ -136,6 +136,10 @@ pub enum AppCommand {
     MuteCall {
         muted: bool,
     },
+    SetAudioDevices {
+        input: Option<String>,
+        output: Option<String>,
+    },
     ExportStoreBackup {
         include_profile: bool,
         include_chats: bool,

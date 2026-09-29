@@ -7,13 +7,19 @@ impl GlyphApp {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.commands.clone();
         window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
-            sheet.title("Настройки").size(px(480.)).child(
-                div()
-                    .id("settings-root")
-                    .size_full()
-                    .flex_1()
-                    .child(crate::prefs::settings_ui(commands.clone())),
-            )
+            sheet
+                .title("Настройки")
+                .size(px(540.))
+                .on_close(|_, _, cx| {
+                    crate::prefs::stop_all_audio_tests(cx);
+                })
+                .child(
+                    div()
+                        .id("settings-root")
+                        .size_full()
+                        .flex_1()
+                        .child(crate::prefs::settings_ui(commands.clone())),
+                )
         });
     }
 }

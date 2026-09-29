@@ -80,6 +80,7 @@ fn main() {
         gpui_kit::init(cx);
         prefs::Preferences::init(cx);
         cx.set_global(updater::UpdaterState::default());
+        cx.set_global(prefs::AudioTestState::default());
         let session = match handle.block_on(glyph_core::Session::start(None)) {
             Ok(session) => session,
             Err(err) => {
