@@ -492,16 +492,20 @@ fn render_mic_test_field(cx: &App) -> AnyElement {
 }
 
 pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
-    let mut input_options =
-        vec![(SharedString::from("default"), SharedString::from("По умолчанию (системное)"))];
+    let mut input_options: Vec<(SharedString, SharedString)> = Vec::new();
     for dev in glyph_net::media::list_input_devices() {
-        input_options.push((dev.clone().into(), dev.into()));
+        input_options.push((dev.id.into(), dev.name.into()));
+    }
+    if input_options.is_empty() {
+        input_options.push(("default".into(), "По умолчанию (системное)".into()));
     }
 
-    let mut output_options =
-        vec![(SharedString::from("default"), SharedString::from("По умолчанию (системное)"))];
+    let mut output_options: Vec<(SharedString, SharedString)> = Vec::new();
     for dev in glyph_net::media::list_output_devices() {
-        output_options.push((dev.clone().into(), dev.into()));
+        output_options.push((dev.id.into(), dev.name.into()));
+    }
+    if output_options.is_empty() {
+        output_options.push(("default".into(), "По умолчанию (системное)".into()));
     }
 
     let saved_prefs = Preferences::load();

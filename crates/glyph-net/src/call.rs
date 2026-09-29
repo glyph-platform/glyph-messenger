@@ -343,6 +343,361 @@ fn spawn_audio(
     (cap_rx, play_tx, AudioGuard { stop })
 }
 
+fn try_build_input_stream(
+    device: &cpal::Device,
+    cfg: &cpal::SupportedStreamConfig,
+    format: cpal::SampleFormat,
+    stop: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    cap_tx: std::sync::mpsc::SyncSender<Vec<i16>>,
+) -> std::result::Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+
+    let in_ch = cfg.channels();
+    let in_rate = cfg.sample_rate().0;
+    let stream_cfg: cpal::StreamConfig = cfg.clone().into();
+
+    match format {
+        cpal::SampleFormat::F32 => {
+            let mut in_acc: Vec<i16> = Vec::new();
+            device.build_input_stream(
+                &stream_cfg,
+                move |data: &[f32], _| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mono = downsample_mono(data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                },
+                |err| warn!(%err, "input stream error"),
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let mut in_acc: Vec<i16> = Vec::new();
+            device.build_input_stream(
+                &stream_cfg,
+                move |data: &[i16], _| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                },
+                |err| warn!(%err, "input stream error"),
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let mut in_acc: Vec<i16> = Vec::new();
+            device.build_input_stream(
+                &stream_cfg,
+                move |data: &[u16], _| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> =
+                        data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0).collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                },
+                |err| warn!(%err, "input stream error"),
+                None,
+            )
+        }
+        _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
+    }
+}
+
+fn setup_input_stream(
+    device: &cpal::Device,
+    stop: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    cap_tx: std::sync::mpsc::SyncSender<Vec<i16>>,
+) -> Option<cpal::Stream> {
+    use cpal::traits::DeviceTrait;
+
+    let mut candidate_cfgs: Vec<cpal::SupportedStreamConfig> = Vec::new();
+    if let Ok(cfg) = device.default_input_config() {
+        candidate_cfgs.push(cfg);
+    }
+    if let Ok(configs) = device.supported_input_configs() {
+        for range in configs {
+            let rate = if range.min_sample_rate().0 <= 48000 && range.max_sample_rate().0 >= 48000 {
+                cpal::SampleRate(48000)
+            } else if range.min_sample_rate().0 <= 16000 && range.max_sample_rate().0 >= 16000 {
+                cpal::SampleRate(16000)
+            } else {
+                range.max_sample_rate()
+            };
+            let cand = range.with_sample_rate(rate);
+            if !candidate_cfgs.iter().any(|c| {
+                c.sample_rate() == cand.sample_rate()
+                    && c.channels() == cand.channels()
+                    && c.sample_format() == cand.sample_format()
+            }) {
+                candidate_cfgs.push(cand);
+            }
+        }
+    }
+
+    if candidate_cfgs.is_empty() {
+        warn!("no input configs found for device");
+        return None;
+    }
+
+    for cfg in &candidate_cfgs {
+        let formats = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => {
+                [cpal::SampleFormat::F32, cpal::SampleFormat::I16, cpal::SampleFormat::U16]
+            }
+            cpal::SampleFormat::I16 => {
+                [cpal::SampleFormat::I16, cpal::SampleFormat::F32, cpal::SampleFormat::U16]
+            }
+            _ => [cfg.sample_format(), cpal::SampleFormat::F32, cpal::SampleFormat::I16],
+        };
+
+        for &fmt in &formats {
+            match try_build_input_stream(
+                device,
+                cfg,
+                fmt,
+                stop.clone(),
+                muted.clone(),
+                cap_tx.clone(),
+            ) {
+                Ok(stream) => {
+                    debug!(
+                        rate = cfg.sample_rate().0,
+                        ch = cfg.channels(),
+                        ?fmt,
+                        "input audio stream built successfully"
+                    );
+                    return Some(stream);
+                }
+                Err(err) => {
+                    debug!(
+                        %err,
+                        rate = cfg.sample_rate().0,
+                        ch = cfg.channels(),
+                        ?fmt,
+                        "input stream candidate failed"
+                    );
+                }
+            }
+        }
+    }
+
+    warn!("failed to build input stream with any supported format/configuration");
+    None
+}
+
+fn try_build_output_stream(
+    device: &cpal::Device,
+    cfg: &cpal::SupportedStreamConfig,
+    format: cpal::SampleFormat,
+    play_rx: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<i16>>>>,
+) -> std::result::Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+
+    let out_ch = cfg.channels().max(1) as usize;
+    let out_rate = cfg.sample_rate().0;
+    let stream_cfg: cpal::StreamConfig = cfg.clone().into();
+
+    match format {
+        cpal::SampleFormat::F32 => {
+            let mut leftover: Vec<i16> = Vec::new();
+            let play_rx = play_rx.clone();
+            device.build_output_stream(
+                &stream_cfg,
+                move |data: &mut [f32], _| {
+                    let needed = data.len() / out_ch;
+                    let mut pcm16 = Vec::with_capacity(needed);
+                    pcm16.append(&mut leftover);
+                    if let Ok(rx) = play_rx.lock() {
+                        while pcm16.len() < needed {
+                            match rx.try_recv() {
+                                Ok(frame) => pcm16
+                                    .extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate)),
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    leftover =
+                        if pcm16.len() > needed { pcm16.split_off(needed) } else { Vec::new() };
+                    while pcm16.len() < needed {
+                        pcm16.push(0);
+                    }
+                    for (i, frame) in data.chunks_mut(out_ch).enumerate() {
+                        let s = pcm16[i] as f32 / 32768.0;
+                        for ch in frame.iter_mut() {
+                            *ch = s;
+                        }
+                    }
+                },
+                |err| warn!(%err, "output stream error"),
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let mut leftover: Vec<i16> = Vec::new();
+            let play_rx = play_rx.clone();
+            device.build_output_stream(
+                &stream_cfg,
+                move |data: &mut [i16], _| {
+                    let needed = data.len() / out_ch;
+                    let mut pcm16 = Vec::with_capacity(needed);
+                    pcm16.append(&mut leftover);
+                    if let Ok(rx) = play_rx.lock() {
+                        while pcm16.len() < needed {
+                            match rx.try_recv() {
+                                Ok(frame) => pcm16
+                                    .extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate)),
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    leftover =
+                        if pcm16.len() > needed { pcm16.split_off(needed) } else { Vec::new() };
+                    while pcm16.len() < needed {
+                        pcm16.push(0);
+                    }
+                    for (i, frame) in data.chunks_mut(out_ch).enumerate() {
+                        let s = pcm16[i];
+                        for ch in frame.iter_mut() {
+                            *ch = s;
+                        }
+                    }
+                },
+                |err| warn!(%err, "output stream error"),
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let mut leftover: Vec<i16> = Vec::new();
+            let play_rx = play_rx.clone();
+            device.build_output_stream(
+                &stream_cfg,
+                move |data: &mut [u16], _| {
+                    let needed = data.len() / out_ch;
+                    let mut pcm16 = Vec::with_capacity(needed);
+                    pcm16.append(&mut leftover);
+                    if let Ok(rx) = play_rx.lock() {
+                        while pcm16.len() < needed {
+                            match rx.try_recv() {
+                                Ok(frame) => pcm16
+                                    .extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate)),
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    leftover =
+                        if pcm16.len() > needed { pcm16.split_off(needed) } else { Vec::new() };
+                    while pcm16.len() < needed {
+                        pcm16.push(0);
+                    }
+                    for (i, frame) in data.chunks_mut(out_ch).enumerate() {
+                        let s = ((pcm16[i] as i32) + 32768) as u16;
+                        for ch in frame.iter_mut() {
+                            *ch = s;
+                        }
+                    }
+                },
+                |err| warn!(%err, "output stream error"),
+                None,
+            )
+        }
+        _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
+    }
+}
+
+fn setup_output_stream(
+    device: &cpal::Device,
+    play_rx: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<i16>>>>,
+) -> Option<cpal::Stream> {
+    use cpal::traits::DeviceTrait;
+
+    let mut candidate_cfgs: Vec<cpal::SupportedStreamConfig> = Vec::new();
+    if let Ok(cfg) = device.default_output_config() {
+        candidate_cfgs.push(cfg);
+    }
+    if let Ok(configs) = device.supported_output_configs() {
+        for range in configs {
+            let rate = if range.min_sample_rate().0 <= 48000 && range.max_sample_rate().0 >= 48000 {
+                cpal::SampleRate(48000)
+            } else if range.min_sample_rate().0 <= 44100 && range.max_sample_rate().0 >= 44100 {
+                cpal::SampleRate(44100)
+            } else {
+                range.max_sample_rate()
+            };
+            let cand = range.with_sample_rate(rate);
+            if !candidate_cfgs.iter().any(|c| {
+                c.sample_rate() == cand.sample_rate()
+                    && c.channels() == cand.channels()
+                    && c.sample_format() == cand.sample_format()
+            }) {
+                candidate_cfgs.push(cand);
+            }
+        }
+    }
+
+    if candidate_cfgs.is_empty() {
+        warn!("no output configs found for device");
+        return None;
+    }
+
+    for cfg in &candidate_cfgs {
+        let formats = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => {
+                [cpal::SampleFormat::F32, cpal::SampleFormat::I16, cpal::SampleFormat::U16]
+            }
+            cpal::SampleFormat::I16 => {
+                [cpal::SampleFormat::I16, cpal::SampleFormat::F32, cpal::SampleFormat::U16]
+            }
+            _ => [cfg.sample_format(), cpal::SampleFormat::F32, cpal::SampleFormat::I16],
+        };
+
+        for &fmt in &formats {
+            match try_build_output_stream(device, cfg, fmt, play_rx.clone()) {
+                Ok(stream) => {
+                    debug!(
+                        rate = cfg.sample_rate().0,
+                        ch = cfg.channels(),
+                        ?fmt,
+                        "output audio stream built successfully"
+                    );
+                    return Some(stream);
+                }
+                Err(err) => {
+                    debug!(
+                        %err,
+                        rate = cfg.sample_rate().0,
+                        ch = cfg.channels(),
+                        ?fmt,
+                        "output stream candidate failed"
+                    );
+                }
+            }
+        }
+    }
+
+    warn!("failed to build output stream with any supported format/configuration");
+    None
+}
+
 fn run_cpal(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -351,102 +706,58 @@ fn run_cpal(
     cap_tx: std::sync::mpsc::SyncSender<Vec<i16>>,
     play_rx: std::sync::mpsc::Receiver<Vec<i16>>,
 ) -> Result<()> {
-    use cpal::traits::{DeviceTrait, StreamTrait};
+    use cpal::traits::{HostTrait, StreamTrait};
     use crate::media::{find_input_device, find_output_device};
 
     let host = cpal::default_host();
-    let input = find_input_device(&host, in_device.as_deref())
-        .ok_or_else(|| NetError::Other("no input device".into()))?;
-    let output = find_output_device(&host, out_device.as_deref())
-        .ok_or_else(|| NetError::Other("no output device".into()))?;
+    let play_rx = Arc::new(std::sync::Mutex::new(play_rx));
 
-    let in_cfg = input.default_input_config().map_err(|e| NetError::Other(e.to_string()))?;
-    let out_cfg = output.default_output_config().map_err(|e| NetError::Other(e.to_string()))?;
-
-    let in_rate = in_cfg.sample_rate().0;
-    let in_ch = in_cfg.channels();
-    let out_rate = out_cfg.sample_rate().0;
-    let out_ch = out_cfg.channels();
-
-    let mut in_acc: Vec<i16> = Vec::new();
-    let stop_in = stop.clone();
-    let muted_in = muted.clone();
-    let in_stream_cfg: cpal::StreamConfig = in_cfg.clone().into();
-    let stream_in = match in_cfg.sample_format() {
-        cpal::SampleFormat::F32 => input.build_input_stream(
-            &in_stream_cfg,
-            move |data: &[f32], _| {
-                if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
-                    return;
-                }
-                let mono = downsample_mono(data, in_ch, in_rate, SAMPLE_RATE);
-                in_acc.extend_from_slice(&mono);
-                while in_acc.len() >= FRAME_SAMPLES {
-                    let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
-                    let _ = cap_tx.try_send(frame);
-                }
-            },
-            |err| warn!(%err, "input stream"),
-            None,
-        ),
-        cpal::SampleFormat::I16 => input.build_input_stream(
-            &in_stream_cfg,
-            move |data: &[i16], _| {
-                if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
-                    return;
-                }
-                let f32_data: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
-                in_acc.extend_from_slice(&mono);
-                while in_acc.len() >= FRAME_SAMPLES {
-                    let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
-                    let _ = cap_tx.try_send(frame);
-                }
-            },
-            |err| warn!(%err, "input stream"),
-            None,
-        ),
-        fmt => return Err(NetError::Other(format!("unsupported input format {fmt:?}"))),
+    // Try selected input device, fall back to default input device
+    let input = find_input_device(&host, in_device.as_deref());
+    let mut stream_in = input
+        .as_ref()
+        .and_then(|dev| setup_input_stream(dev, stop.clone(), muted.clone(), cap_tx.clone()));
+    if stream_in.is_none() && in_device.is_some() {
+        if let Some(default_dev) = host.default_input_device() {
+            debug!("custom input device failed, falling back to system default input device");
+            stream_in =
+                setup_input_stream(&default_dev, stop.clone(), muted.clone(), cap_tx.clone());
+        }
     }
-    .map_err(|e| NetError::Other(e.to_string()))?;
 
-    let mut leftover: Vec<i16> = Vec::new();
-    let play_rx = std::sync::Mutex::new(play_rx);
-    let stream_out = output
-        .build_output_stream(
-            &out_cfg.into(),
-            move |data: &mut [f32], _| {
-                let needed = data.len() / out_ch as usize;
-                let mut pcm16 = Vec::with_capacity(needed);
-                pcm16.append(&mut leftover);
-                if let Ok(rx) = play_rx.lock() {
-                    while pcm16.len() < needed {
-                        match rx.try_recv() {
-                            Ok(frame) => {
-                                pcm16.extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate))
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                }
-                leftover = if pcm16.len() > needed { pcm16.split_off(needed) } else { Vec::new() };
-                while pcm16.len() < needed {
-                    pcm16.push(0);
-                }
-                for (i, frame) in data.chunks_mut(out_ch as usize).enumerate() {
-                    let s = pcm16[i] as f32 / 32768.0;
-                    for ch in frame.iter_mut() {
-                        *ch = s;
-                    }
-                }
-            },
-            |err| warn!(%err, "output stream"),
-            None,
-        )
-        .map_err(|e| NetError::Other(e.to_string()))?;
+    // Try selected output device, fall back to default output device
+    let output = find_output_device(&host, out_device.as_deref());
+    let mut stream_out = output
+        .as_ref()
+        .and_then(|dev| setup_output_stream(dev, play_rx.clone()));
+    if stream_out.is_none() && out_device.is_some() {
+        if let Some(default_dev) = host.default_output_device() {
+            debug!("custom output device failed, falling back to system default output device");
+            stream_out = setup_output_stream(&default_dev, play_rx.clone());
+        }
+    }
 
-    stream_in.play().map_err(|e| NetError::Other(e.to_string()))?;
-    stream_out.play().map_err(|e| NetError::Other(e.to_string()))?;
+    if stream_in.is_none() && stream_out.is_none() {
+        return Err(NetError::Other(
+            "both audio input and output streams failed to initialize".into(),
+        ));
+    }
+
+    if let Some(ref stream) = stream_in {
+        if let Err(err) = stream.play() {
+            warn!(%err, "failed to start audio input stream");
+        }
+    } else {
+        warn!("audio input device unavailable, microphone is disabled for this call");
+    }
+
+    if let Some(ref stream) = stream_out {
+        if let Err(err) = stream.play() {
+            warn!(%err, "failed to start audio output stream");
+        }
+    } else {
+        warn!("audio output device unavailable, incoming audio is muted for this call");
+    }
 
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(40));

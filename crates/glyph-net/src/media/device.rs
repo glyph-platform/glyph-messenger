@@ -9,36 +9,279 @@ use tracing::{debug, warn};
 
 use crate::error::{NetError, Result};
 
-/// List all available audio input devices (microphones).
-pub fn list_input_devices() -> Vec<String> {
-    let host = cpal::default_host();
-    let mut names = Vec::new();
-    if let Ok(devices) = host.input_devices() {
-        for d in devices {
-            if let Ok(name) = d.name()
-                && !names.contains(&name)
-            {
-                names.push(name);
-            }
-        }
-    }
-    names
+/// Representation of an audio device with an internal identifier and user-facing friendly name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDeviceInfo {
+    pub id: String,
+    pub name: String,
 }
 
-/// List all available audio output devices (speakers / headphones).
-pub fn list_output_devices() -> Vec<String> {
-    let host = cpal::default_host();
-    let mut names = Vec::new();
-    if let Ok(devices) = host.output_devices() {
-        for d in devices {
-            if let Ok(name) = d.name()
-                && !names.contains(&name)
-            {
-                names.push(name);
+#[cfg(target_os = "linux")]
+fn get_pactl_default_description(is_input: bool) -> Option<String> {
+    let kind = if is_input { "source" } else { "sink" };
+    let def_out = std::process::Command::new("pactl")
+        .arg(format!("get-default-{}", kind))
+        .output()
+        .ok()?;
+    if !def_out.status.success() {
+        return None;
+    }
+    let target = String::from_utf8_lossy(&def_out.stdout).trim().to_string();
+    if target.is_empty() {
+        return None;
+    }
+
+    let list_out = std::process::Command::new("pactl")
+        .args(["list", &format!("{kind}s")])
+        .output()
+        .ok()?;
+    if !list_out.status.success() {
+        return Some(target);
+    }
+
+    let text = String::from_utf8_lossy(&list_out.stdout);
+    parse_pactl_desc(&text, &target).or(Some(target))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_pactl_desc(text: &str, target_name: &str) -> Option<String> {
+    let mut in_target_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed.strip_prefix("Name: ") {
+            in_target_block = name.trim() == target_name;
+        } else if in_target_block && trimmed.starts_with("Description: ") {
+            let desc = trimmed.trim_start_matches("Description: ").trim();
+            if desc != "(null)" && !desc.is_empty() {
+                return Some(desc.to_string());
             }
         }
     }
-    names
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn get_alsa_card_info() -> (
+    std::collections::HashMap<String, usize>,
+    std::collections::HashMap<usize, String>,
+) {
+    use std::collections::HashMap;
+    let mut card_ids = HashMap::new();
+    let mut card_names = HashMap::new();
+
+    if let Ok(content) = std::fs::read_to_string("/proc/asound/cards") {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with(|c: char| c.is_ascii_digit()) {
+                let num_str = trimmed.split_whitespace().next().unwrap_or("");
+                if let Ok(num) = num_str.parse::<usize>()
+                    && let Some(start_bracket) = trimmed.find('[')
+                    && let Some(end_bracket) = trimmed.find(']')
+                {
+                    let card_id =
+                        trimmed[start_bracket + 1..end_bracket].trim().to_string();
+                    card_ids.insert(card_id, num);
+                }
+            }
+        }
+    }
+
+    if let Ok(content) = std::fs::read_to_string("/proc/asound/pcm") {
+        for line in content.lines() {
+            let parts: Vec<&str> = line.split(':').collect();
+            if parts.len() >= 3 {
+                let id_part = parts[0].trim();
+                if let Some(dash) = id_part.find('-')
+                    && let Ok(card_num) = id_part[..dash].parse::<usize>()
+                {
+                    let name = parts[1].trim();
+                    if !name.is_empty()
+                        && (!card_names.contains_key(&card_num) || name.contains("Analog"))
+                    {
+                        card_names.insert(card_num, name.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    (card_ids, card_names)
+}
+
+#[cfg(target_os = "linux")]
+fn format_alsa_device_name(raw: &str, is_input: bool) -> Option<String> {
+    if raw.starts_with("hdmi:") {
+        if is_input || !raw.contains("DEV=0") {
+            return None;
+        }
+        return Some("HDMI / DisplayPort аудиовыход".to_string());
+    }
+
+    if raw.starts_with("sysdefault:CARD=") || raw.starts_with("front:CARD=") {
+        let (card_ids, card_names) = get_alsa_card_info();
+        let card_id = raw
+            .trim_start_matches("sysdefault:CARD=")
+            .trim_start_matches("front:CARD=")
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim();
+
+        let desc = card_ids
+            .get(card_id)
+            .and_then(|idx| card_names.get(idx))
+            .cloned()
+            .unwrap_or_else(|| card_id.to_string());
+
+        return if is_input {
+            Some(format!("Встроенный микрофон ({desc})"))
+        } else {
+            Some(format!("Встроенные динамики ({desc})"))
+        };
+    }
+
+    None
+}
+
+#[cfg(target_os = "linux")]
+pub fn silence_alsa_logging() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        type Handler = Option<unsafe extern "C" fn()>;
+        unsafe extern "C" {
+            fn snd_lib_error_set_handler(handler: Handler) -> std::os::raw::c_int;
+        }
+        let _ = snd_lib_error_set_handler(None);
+    });
+}
+
+/// List all available audio input devices (microphones) with user-friendly names.
+pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
+    #[cfg(target_os = "linux")]
+    silence_alsa_logging();
+
+    let host = cpal::default_host();
+    let mut results = Vec::new();
+
+    #[cfg(target_os = "linux")]
+    let def_label = if let Some(desc) = get_pactl_default_description(true) {
+        format!("По умолчанию ({desc})")
+    } else {
+        "По умолчанию (системное)".to_string()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let def_label = "По умолчанию (системное)".to_string();
+
+    results.push(AudioDeviceInfo {
+        id: "default".to_string(),
+        name: def_label,
+    });
+
+    if let Ok(devices) = host.input_devices() {
+        for d in devices {
+            if let Ok(raw_name) = d.name() {
+                if raw_name == "default" || raw_name == "pulse" || raw_name == "pipewire" {
+                    continue;
+                }
+                if raw_name.starts_with("surround")
+                    || raw_name.starts_with("iec958")
+                    || raw_name.starts_with("spdif")
+                    || raw_name.starts_with("dmix")
+                    || raw_name.starts_with("dsnoop")
+                    || raw_name.starts_with("hw:")
+                    || raw_name.starts_with("front:CARD=")
+                {
+                    continue;
+                }
+
+                if d.default_input_config().is_err() {
+                    continue;
+                }
+
+                #[cfg(target_os = "linux")]
+                let friendly_name =
+                    format_alsa_device_name(&raw_name, true).unwrap_or_else(|| raw_name.clone());
+                #[cfg(not(target_os = "linux"))]
+                let friendly_name = raw_name.clone();
+
+                if !results.iter().any(|r| r.id == raw_name) {
+                    results.push(AudioDeviceInfo {
+                        id: raw_name,
+                        name: friendly_name,
+                    });
+                }
+            }
+        }
+    }
+
+    results
+}
+
+/// List all available audio output devices (speakers / headphones) with user-friendly names.
+pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
+    #[cfg(target_os = "linux")]
+    silence_alsa_logging();
+
+    let host = cpal::default_host();
+    let mut results = Vec::new();
+
+    #[cfg(target_os = "linux")]
+    let def_label = if let Some(desc) = get_pactl_default_description(false) {
+        format!("По умолчанию ({desc})")
+    } else {
+        "По умолчанию (системное)".to_string()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let def_label = "По умолчанию (системное)".to_string();
+
+    results.push(AudioDeviceInfo {
+        id: "default".to_string(),
+        name: def_label,
+    });
+
+    if let Ok(devices) = host.output_devices() {
+        for d in devices {
+            if let Ok(raw_name) = d.name() {
+                if raw_name == "default" || raw_name == "pulse" || raw_name == "pipewire" {
+                    continue;
+                }
+                if raw_name.starts_with("surround")
+                    || raw_name.starts_with("iec958")
+                    || raw_name.starts_with("spdif")
+                    || raw_name.starts_with("dmix")
+                    || raw_name.starts_with("dsnoop")
+                    || raw_name.starts_with("hw:")
+                    || raw_name.starts_with("front:CARD=")
+                {
+                    continue;
+                }
+                if raw_name.starts_with("hdmi:") && !raw_name.contains("DEV=0") {
+                    continue;
+                }
+
+                if d.default_output_config().is_err() {
+                    continue;
+                }
+
+                #[cfg(target_os = "linux")]
+                let friendly_name = match format_alsa_device_name(&raw_name, false) {
+                    Some(name) => name,
+                    None => continue,
+                };
+                #[cfg(not(target_os = "linux"))]
+                let friendly_name = raw_name.clone();
+
+                if !results.iter().any(|r| r.id == raw_name) {
+                    results.push(AudioDeviceInfo {
+                        id: raw_name,
+                        name: friendly_name,
+                    });
+                }
+            }
+        }
+    }
+
+    results
 }
 
 /// Find an input device by name, or fall back to default input device.
@@ -87,7 +330,6 @@ pub fn generate_test_chime(sample_rate: u32) -> Vec<f32> {
     for i in 0..total_samples {
         let t = i as f32 / sample_rate as f32;
 
-        // Tone 1: 0.0s to 0.45s
         let tone1 = if t < 0.45 {
             let env = (t / 0.05).min(1.0) * (1.0 - t / 0.45).powf(1.5);
             (pi2 * f1 * t).sin() * env * 0.22
@@ -95,7 +337,6 @@ pub fn generate_test_chime(sample_rate: u32) -> Vec<f32> {
             0.0
         };
 
-        // Tone 2: 0.20s to 0.85s
         let tone2 = if (0.20..0.85).contains(&t) {
             let t_rel = t - 0.20;
             let env = (t_rel / 0.05).min(1.0) * (1.0 - t_rel / 0.65).powf(1.8);
@@ -117,8 +358,132 @@ pub fn calculate_rms_level(samples: &[f32]) -> f32 {
     }
     let sum_sq: f32 = samples.iter().map(|&s| s * s).sum();
     let rms = (sum_sq / samples.len() as f32).sqrt();
-    // Scale RMS so normal speaking voice is around 0.3 - 0.7
     (rms * 4.5).clamp(0.0, 1.0)
+}
+
+/// Single-pole IIR high-pass filter (80 Hz cutoff).
+/// Removes DC offset, laptop fan rumble, and 50/60 Hz electrical mains hum.
+#[derive(Clone, Debug)]
+pub struct VoiceHighPassFilter {
+    alpha: f32,
+    prev_in: f32,
+    prev_out: f32,
+}
+
+impl VoiceHighPassFilter {
+    pub fn new(cutoff_hz: f32, sample_rate: f32) -> Self {
+        let rc = 1.0 / (2.0 * std::f32::consts::PI * cutoff_hz.max(10.0));
+        let dt = 1.0 / sample_rate.max(8000.0);
+        let alpha = rc / (rc + dt);
+        Self {
+            alpha,
+            prev_in: 0.0,
+            prev_out: 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn process(&mut self, sample: f32) -> f32 {
+        let out = self.alpha * (self.prev_out + sample - self.prev_in);
+        self.prev_in = sample;
+        self.prev_out = out;
+        out
+    }
+}
+
+/// Stateful linear resampler preserving phase and sample history across buffer boundaries.
+#[derive(Clone, Debug)]
+pub struct AudioResampler {
+    in_rate: u32,
+    out_rate: u32,
+    phase: f64,
+    last_sample: f32,
+}
+
+impl AudioResampler {
+    pub fn new(in_rate: u32, out_rate: u32) -> Self {
+        Self {
+            in_rate,
+            out_rate,
+            phase: 0.0,
+            last_sample: 0.0,
+        }
+    }
+
+    pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        if self.in_rate == self.out_rate {
+            output.extend_from_slice(input);
+            if let Some(&last) = input.last() {
+                self.last_sample = last;
+            }
+            return;
+        }
+
+        let ratio = self.in_rate as f64 / self.out_rate as f64;
+        let mut i = 0;
+        while i < input.len() {
+            while self.phase < 1.0 {
+                let frac = self.phase as f32;
+                let sample = self.last_sample * (1.0 - frac) + input[i] * frac;
+                output.push(sample);
+                self.phase += ratio;
+            }
+            self.last_sample = input[i];
+            self.phase -= 1.0;
+            i += 1;
+        }
+    }
+}
+
+/// Pre-buffered jitter queue with graceful underflow recovery and bounded latency.
+pub struct LoopbackBuffer {
+    queue: VecDeque<f32>,
+    prebuffer_target: usize,
+    prebuffered: bool,
+    max_capacity: usize,
+    last_sample: f32,
+}
+
+impl LoopbackBuffer {
+    pub fn new(sample_rate: u32) -> Self {
+        // ~60ms initial buffer prevents any periodic underrun stutter
+        let prebuffer_target = (sample_rate as f32 * 0.06) as usize;
+        // ~120ms max latency cap keeps the echo crisp and near-instant
+        let max_capacity = (sample_rate as f32 * 0.12) as usize;
+        Self {
+            queue: VecDeque::with_capacity(max_capacity * 2),
+            prebuffer_target,
+            prebuffered: false,
+            max_capacity,
+            last_sample: 0.0,
+        }
+    }
+
+    pub fn push_samples(&mut self, samples: &[f32]) {
+        self.queue.extend(samples.iter().copied());
+        if !self.prebuffered && self.queue.len() >= self.prebuffer_target {
+            self.prebuffered = true;
+        }
+        if self.queue.len() > self.max_capacity {
+            let drop_count = self.queue.len() - self.max_capacity;
+            self.queue.drain(..drop_count);
+        }
+    }
+
+    pub fn read_frame(&mut self) -> f32 {
+        if !self.prebuffered {
+            return 0.0;
+        }
+        if let Some(s) = self.queue.pop_front() {
+            self.last_sample = s;
+            s
+        } else {
+            // Underflow: drop back to buffering state to avoid periodic square wave buzz
+            self.prebuffered = false;
+            self.last_sample *= 0.5;
+            self.last_sample
+        }
+    }
 }
 
 /// Play a test sound through the designated output device.
@@ -141,97 +506,104 @@ pub fn play_test_sound(output_device_name: Option<&str>, stop: Arc<AtomicBool>) 
     let stop_cb = stop.clone();
     let stream_config: cpal::StreamConfig = config.clone().into();
 
+    let build_f32 = |device: &cpal::Device| {
+        let pos = play_pos.clone();
+        let mono = mono_samples.clone();
+        let stop_cb = stop_cb.clone();
+        device.build_output_stream(
+            &stream_config,
+            move |data: &mut [f32], _| {
+                if stop_cb.load(Ordering::Relaxed) {
+                    data.fill(0.0);
+                    return;
+                }
+                let mut current = pos.load(Ordering::Relaxed);
+                for frame in data.chunks_mut(channels) {
+                    let val = if current < total_frames {
+                        let s = mono[current];
+                        current += 1;
+                        s
+                    } else {
+                        0.0
+                    };
+                    for ch in frame.iter_mut() {
+                        *ch = val;
+                    }
+                }
+                pos.store(current, Ordering::Relaxed);
+            },
+            |err| warn!(%err, "test sound output error"),
+            None,
+        )
+    };
+
+    let build_i16 = |device: &cpal::Device| {
+        let pos = play_pos.clone();
+        let mono = mono_samples.clone();
+        let stop_cb = stop_cb.clone();
+        device.build_output_stream(
+            &stream_config,
+            move |data: &mut [i16], _| {
+                if stop_cb.load(Ordering::Relaxed) {
+                    data.fill(0);
+                    return;
+                }
+                let mut current = pos.load(Ordering::Relaxed);
+                for frame in data.chunks_mut(channels) {
+                    let val = if current < total_frames {
+                        let s = mono[current];
+                        current += 1;
+                        (s * 32767.0) as i16
+                    } else {
+                        0
+                    };
+                    for ch in frame.iter_mut() {
+                        *ch = val;
+                    }
+                }
+                pos.store(current, Ordering::Relaxed);
+            },
+            |err| warn!(%err, "test sound output error"),
+            None,
+        )
+    };
+
+    let build_u16 = |device: &cpal::Device| {
+        let pos = play_pos.clone();
+        let mono = mono_samples.clone();
+        let stop_cb = stop_cb.clone();
+        device.build_output_stream(
+            &stream_config,
+            move |data: &mut [u16], _| {
+                if stop_cb.load(Ordering::Relaxed) {
+                    data.fill(32768);
+                    return;
+                }
+                let mut current = pos.load(Ordering::Relaxed);
+                for frame in data.chunks_mut(channels) {
+                    let val = if current < total_frames {
+                        let s = mono[current];
+                        current += 1;
+                        ((s * 32767.0) as i32 + 32768) as u16
+                    } else {
+                        32768
+                    };
+                    for ch in frame.iter_mut() {
+                        *ch = val;
+                    }
+                }
+                pos.store(current, Ordering::Relaxed);
+            },
+            |err| warn!(%err, "test sound output error"),
+            None,
+        )
+    };
+
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => {
-            let pos = play_pos.clone();
-            let mono = mono_samples.clone();
-            device.build_output_stream(
-                &stream_config,
-                move |data: &mut [f32], _| {
-                    if stop_cb.load(Ordering::Relaxed) {
-                        data.fill(0.0);
-                        return;
-                    }
-                    let mut current = pos.load(Ordering::Relaxed);
-                    for frame in data.chunks_mut(channels) {
-                        let val = if current < total_frames {
-                            let s = mono[current];
-                            current += 1;
-                            s
-                        } else {
-                            0.0
-                        };
-                        for ch in frame.iter_mut() {
-                            *ch = val;
-                        }
-                    }
-                    pos.store(current, Ordering::Relaxed);
-                },
-                |err| warn!(%err, "test sound output error"),
-                None,
-            )
-        }
-        cpal::SampleFormat::I16 => {
-            let pos = play_pos.clone();
-            let mono = mono_samples.clone();
-            device.build_output_stream(
-                &stream_config,
-                move |data: &mut [i16], _| {
-                    if stop_cb.load(Ordering::Relaxed) {
-                        data.fill(0);
-                        return;
-                    }
-                    let mut current = pos.load(Ordering::Relaxed);
-                    for frame in data.chunks_mut(channels) {
-                        let val = if current < total_frames {
-                            let s = mono[current];
-                            current += 1;
-                            (s * 32767.0) as i16
-                        } else {
-                            0
-                        };
-                        for ch in frame.iter_mut() {
-                            *ch = val;
-                        }
-                    }
-                    pos.store(current, Ordering::Relaxed);
-                },
-                |err| warn!(%err, "test sound output error"),
-                None,
-            )
-        }
-        cpal::SampleFormat::U16 => {
-            let pos = play_pos.clone();
-            let mono = mono_samples.clone();
-            device.build_output_stream(
-                &stream_config,
-                move |data: &mut [u16], _| {
-                    if stop_cb.load(Ordering::Relaxed) {
-                        data.fill(32768);
-                        return;
-                    }
-                    let mut current = pos.load(Ordering::Relaxed);
-                    for frame in data.chunks_mut(channels) {
-                        let val = if current < total_frames {
-                            let s = mono[current];
-                            current += 1;
-                            ((s * 32767.0) as i32 + 32768) as u16
-                        } else {
-                            32768
-                        };
-                        for ch in frame.iter_mut() {
-                            *ch = val;
-                        }
-                    }
-                    pos.store(current, Ordering::Relaxed);
-                },
-                |err| warn!(%err, "test sound output error"),
-                None,
-            )
-        }
-        fmt => {
-            return Err(NetError::Other(format!("unsupported output sample format: {fmt:?}")));
-        }
+        cpal::SampleFormat::F32 => build_f32(&device).or_else(|_| build_i16(&device)),
+        cpal::SampleFormat::I16 => build_i16(&device).or_else(|_| build_f32(&device)),
+        cpal::SampleFormat::U16 => build_u16(&device).or_else(|_| build_f32(&device)),
+        _ => build_f32(&device).or_else(|_| build_i16(&device)),
     }
     .map_err(|e| NetError::Other(format!("failed to build output stream: {e}")))?;
 
@@ -242,25 +614,9 @@ pub fn play_test_sound(output_device_name: Option<&str>, stop: Arc<AtomicBool>) 
     while !stop.load(Ordering::Relaxed) && play_pos.load(Ordering::Relaxed) < total_frames {
         std::thread::sleep(Duration::from_millis(30));
     }
-    // Allow slight tail to drain
     std::thread::sleep(Duration::from_millis(50));
     stop.store(true, Ordering::Relaxed);
     Ok(())
-}
-
-/// Simple linear resampler for loopback audio.
-fn resample_linear(input: &[f32], in_rate: u32, out_rate: u32) -> Vec<f32> {
-    if in_rate == out_rate || input.is_empty() {
-        return input.to_vec();
-    }
-    let ratio = out_rate as f32 / in_rate as f32;
-    let out_len = ((input.len() as f32) * ratio).round() as usize;
-    let mut out = Vec::with_capacity(out_len.max(1));
-    for i in 0..out_len {
-        let src = ((i as f32) / ratio) as usize;
-        out.push(*input.get(src.min(input.len() - 1)).unwrap_or(&0.0));
-    }
-    out
 }
 
 /// Start microphone test with live volume meter and optional audio loopback
@@ -287,13 +643,16 @@ where
     let in_rate = in_config.sample_rate().0;
     let in_channels = in_config.channels() as usize;
 
-    let loopback_buf = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(16384)));
+    let target_out_device = find_output_device(&host, output_device_name);
+    let mut out_rate = in_rate;
+
+    let loopback_buf = Arc::new(Mutex::new(LoopbackBuffer::new(in_rate)));
 
     // Loopback output stream
-    let _out_stream = if let Some(out_device) = find_output_device(&host, output_device_name) {
+    let _out_stream = if let Some(ref out_device) = target_out_device {
         match out_device.default_output_config() {
             Ok(out_config) => {
-                let out_rate = out_config.sample_rate().0;
+                out_rate = out_config.sample_rate().0;
                 let out_channels = out_config.channels() as usize;
                 let out_stream_cfg: cpal::StreamConfig = out_config.clone().into();
                 let buf_clone = loopback_buf.clone();
@@ -304,13 +663,17 @@ where
                     cpal::SampleFormat::F32 => out_device.build_output_stream(
                         &out_stream_cfg,
                         move |data: &mut [f32], _| {
-                            if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
+                            if stop_out.load(Ordering::Relaxed)
+                                || !loopback_out.load(Ordering::Relaxed)
+                            {
                                 data.fill(0.0);
                                 return;
                             }
-                            let mut q = buf_clone.lock();
+                            let mut buf = buf_clone.lock();
                             for frame in data.chunks_mut(out_channels) {
-                                let s = q.pop_front().unwrap_or(0.0);
+                                let raw = buf.read_frame();
+                                // Comfort gain and soft limiting to eliminate distortion/screeching
+                                let s = (raw * 0.85).tanh();
                                 for ch in frame.iter_mut() {
                                     *ch = s;
                                 }
@@ -324,14 +687,17 @@ where
                         out_device.build_output_stream(
                             &out_stream_cfg,
                             move |data: &mut [i16], _| {
-                                if stop_out.load(Ordering::Relaxed) || !loopback_out_i16.load(Ordering::Relaxed) {
+                                if stop_out.load(Ordering::Relaxed)
+                                    || !loopback_out_i16.load(Ordering::Relaxed)
+                                {
                                     data.fill(0);
                                     return;
                                 }
-                                let mut q = buf_clone.lock();
+                                let mut buf = buf_clone.lock();
                                 for frame in data.chunks_mut(out_channels) {
-                                    let s = q.pop_front().unwrap_or(0.0);
-                                    let i16_val = (s * 32767.0) as i16;
+                                    let raw = buf.read_frame();
+                                    let s = (raw * 0.85).tanh();
+                                    let i16_val = (s * 32767.0).clamp(-32768.0, 32767.0) as i16;
                                     for ch in frame.iter_mut() {
                                         *ch = i16_val;
                                     }
@@ -340,34 +706,36 @@ where
                             |err| debug!(%err, "loopback output error"),
                             None,
                         )
-                    },
+                    }
                     _ => {
-                            warn!("unsupported loopback output format: {:?}", out_config.sample_format());
-                            Err(cpal::BuildStreamError::StreamConfigNotSupported)
-                        }
-                    };
+                        warn!(
+                            "unsupported loopback output format: {:?}",
+                            out_config.sample_format()
+                        );
+                        Err(cpal::BuildStreamError::StreamConfigNotSupported)
+                    }
+                };
 
-                    match res {
-                        Ok(stream) => {
-                            let _ = stream.play();
-                            Some((stream, out_rate))
-                        }
-                        Err(e) => {
-                            warn!(%e, "could not start loopback output stream");
-                            None
-                        }
+                match res {
+                    Ok(stream) => {
+                        let _ = stream.play();
+                        Some(stream)
+                    }
+                    Err(e) => {
+                        warn!(%e, "could not start loopback output stream");
+                        None
                     }
                 }
-                Err(e) => {
-                    warn!(%e, "could not get output config for loopback");
-                    None
-                }
             }
-        } else {
-            None
-        };
+            Err(e) => {
+                warn!(%e, "could not get output config for loopback");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
-    let target_out_rate = _out_stream.as_ref().map(|(_, rate)| *rate).unwrap_or(in_rate);
     let buf_for_in = loopback_buf.clone();
     let stop_in = stop.clone();
     let on_level = Arc::new(on_level);
@@ -378,29 +746,35 @@ where
             let on_lvl = on_level.clone();
             let loopback_f32 = loopback.clone();
             let buf_f32 = buf_for_in.clone();
+            let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
+            let mut resampler = AudioResampler::new(in_rate, out_rate);
+            let mut resample_scratch = Vec::with_capacity(1024);
+
             in_device.build_input_stream(
                 &in_stream_cfg,
                 move |data: &[f32], _| {
                     if stop_in.load(Ordering::Relaxed) {
                         return;
                     }
-                    // Mix multi-channel input to mono
                     let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
                     for chunk in data.chunks(in_channels.max(1)) {
                         let sum: f32 = chunk.iter().sum();
                         mono.push(sum / in_channels.max(1) as f32);
                     }
+
+                    // High-pass filter at 80 Hz: removes 50/60 Hz mains hum, DC offset, fan rumble
+                    for s in mono.iter_mut() {
+                        *s = hpf.process(*s);
+                    }
+
                     let level = calculate_rms_level(&mono);
                     on_lvl(level);
 
                     if loopback_f32.load(Ordering::Relaxed) {
-                        let resampled = resample_linear(&mono, in_rate, target_out_rate);
-                        let mut q = buf_f32.lock();
-                        // Prevent excessive latency by dropping old backlog
-                        if q.len() > 16384 {
-                            q.drain(..8192);
-                        }
-                        q.extend(resampled);
+                        resample_scratch.clear();
+                        resampler.process(&mono, &mut resample_scratch);
+                        let mut buf = buf_f32.lock();
+                        buf.push_samples(&resample_scratch);
                     }
                 },
                 |err| warn!(%err, "mic test input error"),
@@ -411,6 +785,10 @@ where
             let on_lvl = on_level.clone();
             let loopback_i16 = loopback.clone();
             let buf_i16 = buf_for_in.clone();
+            let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
+            let mut resampler = AudioResampler::new(in_rate, out_rate);
+            let mut resample_scratch = Vec::with_capacity(1024);
+
             in_device.build_input_stream(
                 &in_stream_cfg,
                 move |data: &[i16], _| {
@@ -422,16 +800,19 @@ where
                         let sum: f32 = chunk.iter().map(|&s| s as f32 / 32768.0).sum();
                         mono.push(sum / in_channels.max(1) as f32);
                     }
+
+                    for s in mono.iter_mut() {
+                        *s = hpf.process(*s);
+                    }
+
                     let level = calculate_rms_level(&mono);
                     on_lvl(level);
 
                     if loopback_i16.load(Ordering::Relaxed) {
-                        let resampled = resample_linear(&mono, in_rate, target_out_rate);
-                        let mut q = buf_i16.lock();
-                        if q.len() > 16384 {
-                            q.drain(..8192);
-                        }
-                        q.extend(resampled);
+                        resample_scratch.clear();
+                        resampler.process(&mono, &mut resample_scratch);
+                        let mut buf = buf_i16.lock();
+                        buf.push_samples(&resample_scratch);
                     }
                 },
                 |err| warn!(%err, "mic test input error"),
@@ -439,7 +820,9 @@ where
             )
         }
         fmt => {
-            return Err(NetError::Other(format!("unsupported input sample format: {fmt:?}")));
+            return Err(NetError::Other(format!(
+                "unsupported input sample format: {fmt:?}"
+            )));
         }
     }
     .map_err(|e| NetError::Other(format!("failed to build input stream: {e}")))?;
@@ -482,11 +865,75 @@ mod tests {
     }
 
     #[test]
-    fn test_resample_linear() {
+    fn test_audio_resampler() {
+        let mut upsampler = AudioResampler::new(1000, 2000);
+        let mut up = Vec::new();
         let input = vec![0.0, 0.5, 1.0, 0.5, 0.0];
-        let upsampled = resample_linear(&input, 1000, 2000);
-        assert_eq!(upsampled.len(), 10);
-        let downsampled = resample_linear(&input, 2000, 1000);
-        assert_eq!(downsampled.len(), 3);
+        upsampler.process(&input, &mut up);
+        assert_eq!(up.len(), 10);
+
+        let mut downsampler = AudioResampler::new(2000, 1000);
+        let mut down = Vec::new();
+        downsampler.process(&up, &mut down);
+        assert_eq!(down.len(), 5);
+    }
+
+    #[test]
+    fn test_loopback_buffer() {
+        let mut buf = LoopbackBuffer::new(1000);
+        // Prebuffer target is ~60 samples (60ms of 1000Hz)
+        assert_eq!(buf.read_frame(), 0.0, "should yield 0 until prebuffered");
+
+        let chunk = vec![0.5f32; 100];
+        buf.push_samples(&chunk);
+
+        // Now prebuffered
+        let sample = buf.read_frame();
+        assert_eq!(sample, 0.5);
+    }
+
+    #[test]
+    fn test_high_pass_filter() {
+        let sample_rate = 48000.0;
+        let mut filter = VoiceHighPassFilter::new(80.0, sample_rate);
+
+        // Test DC rejection: constant 0.5 should decay to near 0.0
+        let mut dc_out = 0.0;
+        for _ in 0..1000 {
+            dc_out = filter.process(0.5);
+        }
+        assert!(dc_out.abs() < 0.01, "DC offset must be eliminated: got {dc_out}");
+
+        // Test 50 Hz hum attenuation vs 500 Hz voice
+        let mut f50 = VoiceHighPassFilter::new(80.0, sample_rate);
+        let mut f500 = VoiceHighPassFilter::new(80.0, sample_rate);
+        let mut amp_50 = 0.0f32;
+        let mut amp_500 = 0.0f32;
+        for i in 0..4800 {
+            let t = i as f32 / sample_rate;
+            let s50 = (2.0 * std::f32::consts::PI * 50.0 * t).sin();
+            let s500 = (2.0 * std::f32::consts::PI * 500.0 * t).sin();
+            let o50 = f50.process(s50);
+            let o500 = f500.process(s500);
+            if i > 2400 {
+                amp_50 = amp_50.max(o50.abs());
+                amp_500 = amp_500.max(o500.abs());
+            }
+        }
+        assert!(amp_50 < 0.6, "50 Hz hum must be attenuated: got {amp_50}");
+        assert!(amp_500 > 0.95, "500 Hz speech must pass through untouched: got {amp_500}");
+    }
+
+    #[test]
+    fn test_list_devices() {
+        let inputs = list_input_devices();
+        assert!(!inputs.is_empty(), "input list should contain at least default");
+        assert_eq!(inputs[0].id, "default");
+        assert!(!inputs[0].name.is_empty());
+
+        let outputs = list_output_devices();
+        assert!(!outputs.is_empty(), "output list should contain at least default");
+        assert_eq!(outputs[0].id, "default");
+        assert!(!outputs[0].name.is_empty());
     }
 }
