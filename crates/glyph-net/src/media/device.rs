@@ -659,8 +659,11 @@ where
                 let stop_out = stop.clone();
                 let loopback_out = loopback.clone();
 
-                let res = match out_config.sample_format() {
-                    cpal::SampleFormat::F32 => out_device.build_output_stream(
+                let build_lb_f32 = |dev: &cpal::Device| {
+                    let buf_clone = buf_clone.clone();
+                    let stop_out = stop_out.clone();
+                    let loopback_out = loopback_out.clone();
+                    dev.build_output_stream(
                         &out_stream_cfg,
                         move |data: &mut [f32], _| {
                             if stop_out.load(Ordering::Relaxed)
@@ -681,39 +684,45 @@ where
                         },
                         |err| debug!(%err, "loopback output error"),
                         None,
-                    ),
+                    )
+                };
+
+                let build_lb_i16 = |dev: &cpal::Device| {
+                    let buf_clone = buf_clone.clone();
+                    let stop_out = stop_out.clone();
+                    let loopback_out = loopback_out.clone();
+                    dev.build_output_stream(
+                        &out_stream_cfg,
+                        move |data: &mut [i16], _| {
+                            if stop_out.load(Ordering::Relaxed)
+                                || !loopback_out.load(Ordering::Relaxed)
+                            {
+                                data.fill(0);
+                                return;
+                            }
+                            let mut buf = buf_clone.lock();
+                            for frame in data.chunks_mut(out_channels) {
+                                let raw = buf.read_frame();
+                                let s = (raw * 0.85).tanh();
+                                let i16_val = (s * 32767.0).clamp(-32768.0, 32767.0) as i16;
+                                for ch in frame.iter_mut() {
+                                    *ch = i16_val;
+                                }
+                            }
+                        },
+                        |err| debug!(%err, "loopback output error"),
+                        None,
+                    )
+                };
+
+                let res = match out_config.sample_format() {
+                    cpal::SampleFormat::F32 => {
+                        build_lb_f32(out_device).or_else(|_| build_lb_i16(out_device))
+                    }
                     cpal::SampleFormat::I16 => {
-                        let loopback_out_i16 = loopback.clone();
-                        out_device.build_output_stream(
-                            &out_stream_cfg,
-                            move |data: &mut [i16], _| {
-                                if stop_out.load(Ordering::Relaxed)
-                                    || !loopback_out_i16.load(Ordering::Relaxed)
-                                {
-                                    data.fill(0);
-                                    return;
-                                }
-                                let mut buf = buf_clone.lock();
-                                for frame in data.chunks_mut(out_channels) {
-                                    let raw = buf.read_frame();
-                                    let s = (raw * 0.85).tanh();
-                                    let i16_val = (s * 32767.0).clamp(-32768.0, 32767.0) as i16;
-                                    for ch in frame.iter_mut() {
-                                        *ch = i16_val;
-                                    }
-                                }
-                            },
-                            |err| debug!(%err, "loopback output error"),
-                            None,
-                        )
+                        build_lb_i16(out_device).or_else(|_| build_lb_f32(out_device))
                     }
-                    _ => {
-                        warn!(
-                            "unsupported loopback output format: {:?}",
-                            out_config.sample_format()
-                        );
-                        Err(cpal::BuildStreamError::StreamConfigNotSupported)
-                    }
+                    _ => build_lb_f32(out_device).or_else(|_| build_lb_i16(out_device)),
                 };
 
                 match res {
@@ -741,89 +750,91 @@ where
     let on_level = Arc::new(on_level);
     let in_stream_cfg: cpal::StreamConfig = in_config.clone().into();
 
+    let build_in_f32 = |dev: &cpal::Device| {
+        let on_lvl = on_level.clone();
+        let loopback_f32 = loopback.clone();
+        let buf_f32 = buf_for_in.clone();
+        let stop_in = stop_in.clone();
+        let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
+        let mut resampler = AudioResampler::new(in_rate, out_rate);
+        let mut resample_scratch = Vec::with_capacity(1024);
+
+        dev.build_input_stream(
+            &in_stream_cfg,
+            move |data: &[f32], _| {
+                if stop_in.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                for chunk in data.chunks(in_channels.max(1)) {
+                    let sum: f32 = chunk.iter().sum();
+                    mono.push(sum / in_channels.max(1) as f32);
+                }
+
+                // High-pass filter at 80 Hz: removes 50/60 Hz mains hum, DC offset, fan rumble
+                for s in mono.iter_mut() {
+                    *s = hpf.process(*s);
+                }
+
+                let level = calculate_rms_level(&mono);
+                on_lvl(level);
+
+                if loopback_f32.load(Ordering::Relaxed) {
+                    resample_scratch.clear();
+                    resampler.process(&mono, &mut resample_scratch);
+                    let mut buf = buf_f32.lock();
+                    buf.push_samples(&resample_scratch);
+                }
+            },
+            |err| warn!(%err, "mic test input error"),
+            None,
+        )
+    };
+
+    let build_in_i16 = |dev: &cpal::Device| {
+        let on_lvl = on_level.clone();
+        let loopback_i16 = loopback.clone();
+        let buf_i16 = buf_for_in.clone();
+        let stop_in = stop_in.clone();
+        let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
+        let mut resampler = AudioResampler::new(in_rate, out_rate);
+        let mut resample_scratch = Vec::with_capacity(1024);
+
+        dev.build_input_stream(
+            &in_stream_cfg,
+            move |data: &[i16], _| {
+                if stop_in.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                for chunk in data.chunks(in_channels.max(1)) {
+                    let sum: f32 = chunk.iter().map(|&s| s as f32 / 32768.0).sum();
+                    mono.push(sum / in_channels.max(1) as f32);
+                }
+
+                for s in mono.iter_mut() {
+                    *s = hpf.process(*s);
+                }
+
+                let level = calculate_rms_level(&mono);
+                on_lvl(level);
+
+                if loopback_i16.load(Ordering::Relaxed) {
+                    resample_scratch.clear();
+                    resampler.process(&mono, &mut resample_scratch);
+                    let mut buf = buf_i16.lock();
+                    buf.push_samples(&resample_scratch);
+                }
+            },
+            |err| warn!(%err, "mic test input error"),
+            None,
+        )
+    };
+
     let in_stream = match in_config.sample_format() {
-        cpal::SampleFormat::F32 => {
-            let on_lvl = on_level.clone();
-            let loopback_f32 = loopback.clone();
-            let buf_f32 = buf_for_in.clone();
-            let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
-            let mut resampler = AudioResampler::new(in_rate, out_rate);
-            let mut resample_scratch = Vec::with_capacity(1024);
-
-            in_device.build_input_stream(
-                &in_stream_cfg,
-                move |data: &[f32], _| {
-                    if stop_in.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
-                    for chunk in data.chunks(in_channels.max(1)) {
-                        let sum: f32 = chunk.iter().sum();
-                        mono.push(sum / in_channels.max(1) as f32);
-                    }
-
-                    // High-pass filter at 80 Hz: removes 50/60 Hz mains hum, DC offset, fan rumble
-                    for s in mono.iter_mut() {
-                        *s = hpf.process(*s);
-                    }
-
-                    let level = calculate_rms_level(&mono);
-                    on_lvl(level);
-
-                    if loopback_f32.load(Ordering::Relaxed) {
-                        resample_scratch.clear();
-                        resampler.process(&mono, &mut resample_scratch);
-                        let mut buf = buf_f32.lock();
-                        buf.push_samples(&resample_scratch);
-                    }
-                },
-                |err| warn!(%err, "mic test input error"),
-                None,
-            )
-        }
-        cpal::SampleFormat::I16 => {
-            let on_lvl = on_level.clone();
-            let loopback_i16 = loopback.clone();
-            let buf_i16 = buf_for_in.clone();
-            let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
-            let mut resampler = AudioResampler::new(in_rate, out_rate);
-            let mut resample_scratch = Vec::with_capacity(1024);
-
-            in_device.build_input_stream(
-                &in_stream_cfg,
-                move |data: &[i16], _| {
-                    if stop_in.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
-                    for chunk in data.chunks(in_channels.max(1)) {
-                        let sum: f32 = chunk.iter().map(|&s| s as f32 / 32768.0).sum();
-                        mono.push(sum / in_channels.max(1) as f32);
-                    }
-
-                    for s in mono.iter_mut() {
-                        *s = hpf.process(*s);
-                    }
-
-                    let level = calculate_rms_level(&mono);
-                    on_lvl(level);
-
-                    if loopback_i16.load(Ordering::Relaxed) {
-                        resample_scratch.clear();
-                        resampler.process(&mono, &mut resample_scratch);
-                        let mut buf = buf_i16.lock();
-                        buf.push_samples(&resample_scratch);
-                    }
-                },
-                |err| warn!(%err, "mic test input error"),
-                None,
-            )
-        }
-        fmt => {
-            return Err(NetError::Other(format!(
-                "unsupported input sample format: {fmt:?}"
-            )));
-        }
+        cpal::SampleFormat::F32 => build_in_f32(&in_device).or_else(|_| build_in_i16(&in_device)),
+        cpal::SampleFormat::I16 => build_in_i16(&in_device).or_else(|_| build_in_f32(&in_device)),
+        _ => build_in_f32(&in_device).or_else(|_| build_in_i16(&in_device)),
     }
     .map_err(|e| NetError::Other(format!("failed to build input stream: {e}")))?;
 
