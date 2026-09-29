@@ -346,9 +346,9 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             Ok(chat_id) => {
                 state.active_chat = Some(chat_id);
                 let _ = state.store.mark_chat_read(chat_id);
+                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
                 emit_snapshot(state).await;
                 emit_messages(state, chat_id).await;
-                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
             }
             Err(err) => {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
@@ -358,9 +358,9 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             Ok(chat_id) => {
                 state.active_chat = Some(chat_id);
                 let _ = state.store.mark_chat_read(chat_id);
+                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
                 emit_snapshot(state).await;
                 emit_messages(state, chat_id).await;
-                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
             }
             Err(err) => {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
@@ -399,9 +399,9 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
                 Ok(chat_id) => {
                     state.active_chat = Some(chat_id);
                     let _ = state.store.mark_chat_read(chat_id);
+                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
                     emit_chats(state).await;
                     emit_messages(state, chat_id).await;
-                    let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
                 }
                 Err(err) => {
                     let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
