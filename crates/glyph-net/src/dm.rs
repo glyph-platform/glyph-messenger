@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glyph_crypto::{Identity, verify_envelope};
+use glyph_crypto::{Identity, ReplayFilter, verify_envelope_with_replay};
 use glyph_protocol::{ALPN, EndpointId, Payload};
 use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -35,6 +35,7 @@ struct DirectInner {
     endpoint: Endpoint,
     events: async_channel::Sender<NetEvent>,
     sessions: Mutex<HashMap<EndpointId, mpsc::Sender<Vec<u8>>>>,
+    replay_filter: Arc<ReplayFilter>,
 }
 
 impl DirectProtocol {
@@ -43,6 +44,7 @@ impl DirectProtocol {
         display_name: String,
         endpoint: Endpoint,
         events: async_channel::Sender<NetEvent>,
+        replay_filter: Arc<ReplayFilter>,
     ) -> Self {
         Self {
             inner: Arc::new(DirectInner {
@@ -51,6 +53,7 @@ impl DirectProtocol {
                 endpoint,
                 events,
                 sessions: Mutex::new(HashMap::new()),
+                replay_filter,
             }),
         }
     }
@@ -101,15 +104,15 @@ impl DirectProtocol {
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
         {
             let mut sessions = self.inner.sessions.lock().await;
-            if let Some(existing) = sessions.get(&peer) {
-                if !existing.is_closed() {
-                    if let Some(first) = first {
-                        let _ = existing.send(first).await;
-                    }
-                    return Ok(());
+            if let Some(existing) = sessions.get(&peer)
+                && !existing.is_closed()
+            {
+                if let Some(first) = first {
+                    let _ = existing.send(first).await;
                 }
+                return Ok(());
             }
-            sessions.insert(peer, tx);
+            sessions.insert(peer, tx.clone());
         }
 
         if we_opened {
@@ -122,36 +125,25 @@ impl DirectProtocol {
             if let Some(first) = first {
                 write_frame(&mut send, &first).await?;
             }
-        } else {
-            let (_, packed) = self.inner.identity.sign_envelope(Payload::HandshakeAck {
-                display_name: self.inner.display_name.clone(),
-                protocol_version: glyph_protocol::PROTOCOL_VERSION,
-                accepted: true,
-            })?;
-            write_frame(&mut send, &packed).await?;
         }
 
-        let events = self.inner.events.clone();
-        let identity = self.inner.identity.clone();
-        let display_name = self.inner.display_name.clone();
-        let sessions = self.inner.clone();
-
+        let inner = self.inner.clone();
+        let writer_identity = inner.identity.clone();
         tokio::spawn(async move {
-            if let Err(err) = writer_loop(&mut send, &mut rx).await {
+            if let Err(err) = writer_loop(&mut send, &mut rx, &writer_identity).await {
                 debug!(%peer, %err, "dm writer ended");
             }
         });
 
-        let events_clone = events.clone();
+        let writer_tx = tx.clone();
+        let reader_inner = self.inner.clone();
         tokio::spawn(async move {
-            let result =
-                reader_loop(&mut recv, peer, &identity, &display_name, we_opened, &events_clone)
-                    .await;
+            let result = reader_loop(&mut recv, peer, &reader_inner, we_opened, &writer_tx).await;
             if let Err(err) = result {
                 debug!(%peer, %err, "dm reader ended");
             }
-            sessions.sessions.lock().await.remove(&peer);
-            let _ = events.send(NetEvent::PeerOffline { endpoint_id: peer }).await;
+            reader_inner.sessions.lock().await.remove(&peer);
+            let _ = reader_inner.events.send(NetEvent::PeerOffline { endpoint_id: peer }).await;
             conn.close(0u32.into(), b"bye");
         });
 
@@ -171,31 +163,69 @@ impl ProtocolHandler for DirectProtocol {
     }
 }
 
-async fn writer_loop(send: &mut SendStream, rx: &mut mpsc::Receiver<Vec<u8>>) -> Result<()> {
-    while let Some(frame) = rx.recv().await {
-        write_frame(send, &frame).await?;
+async fn writer_loop(
+    send: &mut SendStream,
+    rx: &mut mpsc::Receiver<Vec<u8>>,
+    identity: &Identity,
+) -> Result<()> {
+    let mut ping_seq = 0u64;
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(25));
+    // Consume initial immediate tick
+    ping_interval.tick().await;
+
+    loop {
+        tokio::select! {
+            frame = rx.recv() => {
+                match frame {
+                    Some(f) => write_frame(send, &f).await?,
+                    None => break,
+                }
+            }
+            _ = ping_interval.tick() => {
+                ping_seq = ping_seq.wrapping_add(1);
+                if let Ok((_, ping_packed)) = identity.sign_envelope(Payload::Ping { seq: ping_seq }) {
+                    let _ = write_frame(send, &ping_packed).await;
+                }
+            }
+        }
     }
     Ok(())
+}
+
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[derive(Debug, PartialEq, Eq)]
+enum DmState {
+    AwaitingHandshake,
+    AwaitingAck,
+    Active,
 }
 
 async fn reader_loop(
     recv: &mut RecvStream,
     peer: EndpointId,
-    identity: &Identity,
-    display_name: &str,
+    inner: &DirectInner,
     we_opened: bool,
-    events: &async_channel::Sender<NetEvent>,
+    writer_tx: &mpsc::Sender<Vec<u8>>,
 ) -> Result<()> {
+    let mut state = if we_opened { DmState::AwaitingAck } else { DmState::AwaitingHandshake };
+
     loop {
-        let packed = match read_frame(recv).await {
-            Ok(p) => p,
-            Err(NetError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(err) => return Err(err),
+        let read_future = read_frame(recv);
+        let packed = match tokio::time::timeout(READ_TIMEOUT, read_future).await {
+            Ok(Ok(p)) => p,
+            Ok(Err(NetError::Io(e))) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Ok(Err(err)) => return Err(err),
+            Err(_) => {
+                warn!(%peer, "dm session timed out (no heartbeat for 60s)");
+                return Err(NetError::Other("session heartbeat timeout".into()));
+            }
         };
-        let env = match verify_envelope(&packed) {
+
+        let env = match verify_envelope_with_replay(&packed, &inner.replay_filter) {
             Ok(env) => env,
             Err(err) => {
-                warn!(%peer, %err, "dropping unsigned/invalid envelope");
+                warn!(%peer, %err, "dropping unsigned/invalid/replayed envelope");
                 continue;
             }
         };
@@ -203,32 +233,78 @@ async fn reader_loop(
             warn!(%peer, sender = %env.sender, "sender mismatch");
             continue;
         }
-        match &env.payload {
-            Payload::Handshake { display_name: name, .. } => {
-                let _ = events
+
+        match (&state, &env.payload) {
+            (
+                DmState::AwaitingHandshake,
+                Payload::Handshake { display_name: name, protocol_version, .. },
+            ) => {
+                if *protocol_version != glyph_protocol::PROTOCOL_VERSION {
+                    warn!(%peer, version = protocol_version, "protocol version mismatch in handshake");
+                }
+                let _ = inner
+                    .events
                     .send(NetEvent::PeerOnline { endpoint_id: peer, display_name: name.clone() })
                     .await;
-                if !we_opened {
-                    let (_, packed) = identity.sign_envelope(Payload::HandshakeAck {
-                        display_name: display_name.to_string(),
-                        protocol_version: glyph_protocol::PROTOCOL_VERSION,
-                        accepted: true,
-                    })?;
-                    // handshake ack is sent by the accept-side writer via... we don't have
-                    // the writer here. Emit as Incoming so core can reply, and also send
-                    // via a one-off on this recv's paired send — handled in spawn_session
-                    // by treating Handshake specially below through events.
-                    let _ = packed;
+                if let Ok((_, ack_packed)) = inner.identity.sign_envelope(Payload::HandshakeAck {
+                    display_name: inner.display_name.to_string(),
+                    protocol_version: glyph_protocol::PROTOCOL_VERSION,
+                    accepted: true,
+                }) {
+                    let _ = writer_tx.send(ack_packed).await;
+                }
+                state = DmState::Active;
+            }
+            (DmState::AwaitingAck, Payload::HandshakeAck { display_name: name, accepted, .. }) => {
+                if *accepted {
+                    let _ = inner
+                        .events
+                        .send(NetEvent::PeerOnline {
+                            endpoint_id: peer,
+                            display_name: name.clone(),
+                        })
+                        .await;
+                    state = DmState::Active;
+                } else {
+                    warn!(%peer, "handshake was rejected by peer");
+                    return Err(NetError::Other("handshake rejected".into()));
                 }
             }
-            Payload::HandshakeAck { display_name: name, .. } => {
-                let _ = events
+            (DmState::AwaitingAck, Payload::Handshake { display_name: name, .. }) => {
+                // Simultaneous opening: peer also sent Handshake
+                let _ = inner
+                    .events
                     .send(NetEvent::PeerOnline { endpoint_id: peer, display_name: name.clone() })
                     .await;
+                if let Ok((_, ack_packed)) = inner.identity.sign_envelope(Payload::HandshakeAck {
+                    display_name: inner.display_name.to_string(),
+                    protocol_version: glyph_protocol::PROTOCOL_VERSION,
+                    accepted: true,
+                }) {
+                    let _ = writer_tx.send(ack_packed).await;
+                }
+                state = DmState::Active;
             }
-            _ => {}
+            (DmState::Active, Payload::Ping { seq }) => {
+                if let Ok((_, pong_packed)) =
+                    inner.identity.sign_envelope(Payload::Pong { seq: *seq })
+                {
+                    let _ = writer_tx.send(pong_packed).await;
+                }
+            }
+            (DmState::Active, Payload::Pong { .. }) => {
+                debug!(%peer, "heartbeat pong received");
+            }
+            (DmState::Active, _) => {
+                let _ = inner
+                    .events
+                    .send(NetEvent::Incoming { envelope: env, packed, via_gossip: false })
+                    .await;
+            }
+            (DmState::AwaitingHandshake | DmState::AwaitingAck, other) => {
+                warn!(%peer, payload = other.kind_name(), "dropping payload before handshake completed");
+            }
         }
-        let _ = events.send(NetEvent::Incoming { envelope: env, packed, via_gossip: false }).await;
     }
     Ok(())
 }

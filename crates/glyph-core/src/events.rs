@@ -71,6 +71,7 @@ pub enum AppEvent {
     Profile(Profile),
     MediaReady { hash: [u8; 32], path: PathBuf },
     Call(CallPhase),
+    VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
     Error(String),
 }

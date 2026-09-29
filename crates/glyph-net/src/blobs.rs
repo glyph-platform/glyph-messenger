@@ -51,6 +51,34 @@ impl BlobStore {
         Ok(*tag.hash.as_bytes())
     }
 
+    /// Import a file directly from the filesystem into the blob store without buffering in memory.
+    pub async fn put_file(&self, path: &Path) -> Result<[u8; 32]> {
+        let tag = match self {
+            Self::Fs(store) => {
+                store.add_path(path).await.map_err(|e| NetError::Other(e.to_string()))?
+            }
+            Self::Mem(store) => {
+                store.add_path(path).await.map_err(|e| NetError::Other(e.to_string()))?
+            }
+        };
+        Ok(*tag.hash.as_bytes())
+    }
+
+    /// Export a blob directly to a destination path on the filesystem without loading it into memory.
+    pub async fn export_file(&self, hash: [u8; 32], target: &Path) -> Result<u64> {
+        let h = Hash::from_bytes(hash);
+        let bytes_written = match self {
+            Self::Fs(store) => {
+                store.export(h, target).await.map_err(|e| NetError::Other(e.to_string()))?
+            }
+            Self::Mem(store) => {
+                store.export(h, target).await.map_err(|e| NetError::Other(e.to_string()))?
+            }
+        };
+        Ok(bytes_written)
+    }
+
+    #[allow(dead_code)]
     pub async fn get_local(&self, hash: [u8; 32]) -> Result<Option<Vec<u8>>> {
         let h = Hash::from_bytes(hash);
         let res = match self {
@@ -63,6 +91,7 @@ impl BlobStore {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn fetch(
         &self,
         hash: [u8; 32],
@@ -82,5 +111,23 @@ impl BlobStore {
         self.get_local(hash)
             .await?
             .ok_or_else(|| NetError::Other("blob missing after download".into()))
+    }
+
+    /// Download a blob directly to a destination path on disk without buffering in RAM.
+    pub async fn fetch_to_file(
+        &self,
+        hash: [u8; 32],
+        from: EndpointId,
+        endpoint: &Endpoint,
+        dest: &Path,
+    ) -> Result<u64> {
+        let h = Hash::from_bytes(hash);
+        let peer = iroh_id(from)?;
+        let downloader = match self {
+            Self::Fs(store) => store.downloader(endpoint),
+            Self::Mem(store) => store.downloader(endpoint),
+        };
+        downloader.download(h, Some(peer)).await.map_err(|e| NetError::Other(e.to_string()))?;
+        self.export_file(hash, dest).await
     }
 }

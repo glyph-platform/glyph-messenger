@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use std::collections::HashMap;
 
@@ -236,13 +236,13 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
                 }
                 Payload::CallAccept { call_id } => {
-                    if let CallPhase::Outgoing { call_id: id, chat_id, peer, media } = state.call {
-                        if id == call_id {
-                            state.call =
-                                CallPhase::Active { call_id, chat_id, peer, media, muted: false };
-                            let _ = state.node.dial_call(peer).await;
-                            let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
-                        }
+                    if let CallPhase::Outgoing { call_id: id, chat_id, peer, media } = state.call
+                        && id == call_id
+                    {
+                        state.call =
+                            CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+                        let _ = state.node.dial_call(peer).await;
+                        let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
                     }
                 }
                 Payload::CallReject { call_id, reason } => {
@@ -281,10 +281,16 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
         NetEvent::PeerOnline { endpoint_id, display_name } => {
             upsert_online(state, endpoint_id, display_name.clone());
             let _ = send_key_package(state, endpoint_id).await;
-            if let Ok(pending) = state.store.take_outbox(endpoint_id) {
-                for packed in pending {
-                    let _ = state.node.send_direct(endpoint_id, packed).await;
+            if let Ok(pending) = state.store.peek_outbox(endpoint_id) {
+                let mut sent_keys = Vec::new();
+                for (key, packed) in pending {
+                    if state.node.send_direct(endpoint_id, packed).await.is_ok() {
+                        sent_keys.push(key);
+                    } else {
+                        break;
+                    }
                 }
+                let _ = state.store.ack_outbox(&sent_keys);
             }
             let _ = state.app_tx.send(AppEvent::PeerOnline { endpoint_id, display_name }).await;
             emit_contacts(state).await;
@@ -305,11 +311,11 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
             let _ = state.app_tx.send(AppEvent::MediaReady { hash, path }).await;
         }
         NetEvent::CallConnected { peer } => {
-            if let CallPhase::Incoming { call_id, chat_id, peer: p, media } = state.call {
-                if p == peer {
-                    state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
-                    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
-                }
+            if let CallPhase::Incoming { call_id, chat_id, peer: p, media } = state.call
+                && p == peer
+            {
+                state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+                let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
         }
         NetEvent::CallEnded { .. } => {
@@ -317,6 +323,9 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 state.call = CallPhase::Idle;
                 let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
             }
+        }
+        NetEvent::VideoFrameReceived { peer, width, height, rgba } => {
+            let _ = state.app_tx.send(AppEvent::VideoFrame { peer, width, height, rgba }).await;
         }
         NetEvent::Error { message } => {
             let _ = state.app_tx.send(AppEvent::Error(message)).await;
@@ -560,18 +569,19 @@ pub(crate) fn spawn_delivery_timeout_with_duration(
 ) {
     tokio::spawn(async move {
         tokio::time::sleep(duration).await;
-        if let Ok(Some(msg)) = store.get_message(chat_id, message_id) {
-            if msg.status == MessageStatus::Sent || msg.status == MessageStatus::Pending {
-                let _ = store.set_message_status(chat_id, message_id, MessageStatus::Failed);
-                if let Ok(messages) = store.messages(chat_id, 500) {
-                    let _ = app_tx.send(AppEvent::Messages { chat_id, messages }).await;
-                }
-                let _ = app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+        if let Ok(Some(msg)) = store.get_message(chat_id, message_id)
+            && (msg.status == MessageStatus::Sent || msg.status == MessageStatus::Pending)
+        {
+            let _ = store.set_message_status(chat_id, message_id, MessageStatus::Failed);
+            if let Ok(messages) = store.messages(chat_id, 500) {
+                let _ = app_tx.send(AppEvent::Messages { chat_id, messages }).await;
             }
+            let _ = app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
         }
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_incoming_chat(
     state: &mut RunState,
     sender: EndpointId,
@@ -651,17 +661,17 @@ pub(crate) async fn process_receipt(
 }
 
 async fn send_read_receipts_for_chat(state: &mut RunState, chat_id: ChatId) {
-    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
-        if let Ok(msgs) = state.store.messages(chat_id, 200) {
-            for m in msgs {
-                if !m.outgoing {
-                    let _ = seal_and_send(
-                        state,
-                        &chat,
-                        Payload::Receipt { message_id: m.id, kind: ReceiptKind::Read },
-                    )
-                    .await;
-                }
+    if let Ok(Some(chat)) = state.store.get_chat(chat_id)
+        && let Ok(msgs) = state.store.messages(chat_id, 200)
+    {
+        for m in msgs {
+            if !m.outgoing {
+                let _ = seal_and_send(
+                    state,
+                    &chat,
+                    Payload::Receipt { message_id: m.id, kind: ReceiptKind::Read },
+                )
+                .await;
             }
         }
     }
@@ -764,10 +774,10 @@ async fn emit_messages(state: &RunState, chat_id: ChatId) {
 }
 
 async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
-    if !state.mls.has_group(chat.id) {
-        if let Some(peer) = chat.peer {
-            let _ = maybe_bootstrap_dm_mls(state, peer).await;
-        }
+    if !state.mls.has_group(chat.id)
+        && let Some(peer) = chat.peer
+    {
+        let _ = maybe_bootstrap_dm_mls(state, peer).await;
     }
     let to_send = if state.mls.has_group(chat.id) {
         let inner = glyph_protocol::encode_payload(&payload).map_err(CoreError::from)?;
@@ -1048,11 +1058,11 @@ async fn send_payload(
     let (_, packed) = state.identity.sign_envelope(payload)?;
     match chat.kind {
         ChatKind::Direct => {
-            if let Some(peer) = chat.peer {
-                if let Err(err) = state.node.send_direct(peer, packed.clone()).await {
-                    state.store.enqueue_outbox(&packed, peer)?;
-                    return Err(err.into());
-                }
+            if let Some(peer) = chat.peer
+                && let Err(err) = state.node.send_direct(peer, packed.clone()).await
+            {
+                state.store.enqueue_outbox(&packed, peer)?;
+                return Err(err.into());
             }
         }
         ChatKind::Group => {
@@ -1085,14 +1095,15 @@ async fn update_profile(
 ) -> Result<()> {
     let mut avatar_hash = state.profile.avatar_hash;
     if let Some(path) = avatar_path {
-        let bytes = std::fs::read(&path).map_err(|e| CoreError::Other(e.to_string()))?;
-        let hash = state.node.put_blob(bytes.clone()).await?;
+        let hash = state.node.put_blob_file(path.clone()).await?;
         avatar_hash = Some(BlobHash(hash));
         let dest = media_path(&state.data_dir, hash);
         if let Some(parent) = dest.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&dest, &bytes);
+        if dest != path {
+            let _ = std::fs::copy(&path, &dest);
+        }
         let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest }).await;
     }
     let presence = match status.trim().to_lowercase().as_str() {
@@ -1119,19 +1130,21 @@ async fn update_profile(
 async fn send_media(state: &mut RunState, chat_id: ChatId, path: PathBuf) -> Result<()> {
     let chat =
         state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
-    let bytes = std::fs::read(&path).map_err(|e| CoreError::Other(e.to_string()))?;
-    let hash = state.node.put_blob(bytes.clone()).await?;
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let hash = state.node.put_blob_file(path.clone()).await?;
     let dest = media_path(&state.data_dir, hash);
     if let Some(parent) = dest.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(&dest, &bytes);
+    if dest != path {
+        let _ = std::fs::copy(&path, &dest);
+    }
     let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest.clone() }).await;
     let att = Attachment {
         blob_hash: BlobHash(hash),
         name: path.file_name().and_then(|s| s.to_str()).unwrap_or("file").to_string(),
         mime: mime_from_path(&path),
-        size: bytes.len() as u64,
+        size,
     };
     let message_id = glyph_protocol::MessageId::new();
     let payload = Payload::Chat {
@@ -1230,17 +1243,17 @@ pub fn downloads_glyph_dir() -> PathBuf {
 }
 
 pub fn is_image_attachment(name: Option<&str>, mime: Option<&str>) -> bool {
-    if let Some(m) = mime {
-        if m.starts_with("image/") {
-            return true;
-        }
+    if let Some(m) = mime
+        && m.starts_with("image/")
+    {
+        return true;
     }
     if let Some(n) = name {
         let p = std::path::Path::new(n);
-        if let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) {
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg") {
-                return true;
-            }
+        if let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase())
+            && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg")
+        {
+            return true;
         }
     }
     false
@@ -1299,12 +1312,12 @@ async fn fetch_media(
     let _ = state.node.fetch_blob(hash.0, from, dest).await;
 }
 
-fn media_path(data_dir: &PathBuf, hash: [u8; 32]) -> PathBuf {
+fn media_path(data_dir: &Path, hash: [u8; 32]) -> PathBuf {
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     data_dir.join("media").join(hex)
 }
 
-fn mime_from_path(path: &PathBuf) -> String {
+fn mime_from_path(path: &Path) -> String {
     match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
@@ -1524,7 +1537,7 @@ mod tests {
         let restore_store = Store::open(&restore_dir).unwrap();
 
         let report = do_import_store_data(&restore_store, backup).unwrap();
-        assert_eq!(report.profile_imported, true);
+        assert!(report.profile_imported);
         assert_eq!(report.chats_imported, 1);
         assert_eq!(report.messages_imported, 1);
         assert_eq!(report.contacts_imported, 1);

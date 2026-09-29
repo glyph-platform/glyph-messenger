@@ -20,7 +20,11 @@ impl GlyphApp {
 
         if chats.is_empty() {
             menu = menu.child(
-                SidebarMenuItem::new("Нет чатов").icon(IconName::MessagesSquare).disable(true),
+                SidebarMenuItem::new("Начать новый чат").icon(IconName::UserPlus).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.open_add_contact(window, cx);
+                    }),
+                ),
             );
         } else {
             for chat in chats {
@@ -88,22 +92,11 @@ impl GlyphApp {
                                 .items_center()
                                 .justify_between()
                                 .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_bold()
-                                                .text_color(cx.theme().primary)
-                                                .child("GLYPH"),
-                                        )
-                                        .child(
-                                            div()
-                                                .size(px(7.))
-                                                .rounded_full()
-                                                .bg(self.user_status.color(cx)),
-                                        ),
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("ЧАТЫ"),
                                 )
                                 .child(
                                     h_flex()
@@ -153,7 +146,7 @@ impl GlyphApp {
                                                 .ghost()
                                                 .xsmall()
                                                 .icon(IconName::Settings)
-                                                .tooltip("Настройки")
+                                                .tooltip("Настройки (Ctrl+,)")
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.open_settings(window, cx)
                                                 })),
@@ -172,27 +165,27 @@ impl GlyphApp {
                         ),
                 ),
             )
-            .child(SidebarGroup::new("Чаты").child(menu))
+            .child(SidebarGroup::new("Диалоги").child(menu))
             .footer(
                 SidebarFooter::new().child(
                     h_flex()
-                        .id("user-nav-card")
                         .w_full()
-                        .p_2()
+                        .gap_1()
                         .items_center()
                         .justify_between()
-                        .rounded(cx.theme().radius)
-                        .hover(|s| s.bg(cx.theme().sidebar_accent.opacity(0.8)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_profile(window, cx)
-                        }))
                         .child(
                             h_flex()
+                                .id("user-nav-card")
                                 .gap_2()
                                 .items_center()
                                 .min_w_0()
                                 .flex_1()
+                                .p_1_5()
+                                .rounded(cx.theme().radius)
+                                .hover(|s| s.bg(cx.theme().sidebar_accent.opacity(0.8)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_profile(window, cx)
+                                }))
                                 .child(Avatar::new().name(self.display_name.clone()).small())
                                 .child(
                                     v_flex()
@@ -234,13 +227,13 @@ impl GlyphApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Copy)
-                                .tooltip("Скопировать билет")
+                                .tooltip("Скопировать пригласительный билет")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         this.ticket.clone(),
                                     ));
                                     window.push_notification("Пригласительный билет скопирован", cx);
-                                    this.status = "билет скопирован".into();
+                                    this.status = "Билет скопирован".into();
                                     cx.notify();
                                 })),
                         ),

@@ -5,7 +5,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::form::Field;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{Context, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::state::GlyphApp;
@@ -51,8 +51,7 @@ impl GlyphApp {
                                             .children(contacts.iter().map(|c| {
                                                 let peer = c.endpoint_id;
                                                 let name = c.display_name.clone();
-                                                let cmd1 = commands.clone();
-                                                let cmd2 = commands.clone();
+                                                let cmd = commands.clone();
                                                 h_flex()
                                                     .id(format!("contact-{}", peer.fmt_short()))
                                                     .gap_2()
@@ -60,10 +59,9 @@ impl GlyphApp {
                                                     .justify_between()
                                                     .p_2()
                                                     .rounded(cx.theme().radius)
-                                                    .cursor_pointer()
                                                     .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
                                                     .on_click(move |_, window, cx| {
-                                                        let _ = cmd1.try_send(AppCommand::StartDirectChat { peer });
+                                                        let _ = cmd.try_send(AppCommand::StartDirectChat { peer });
                                                         window.close_dialog(cx);
                                                     })
                                                     .child(
@@ -74,15 +72,12 @@ impl GlyphApp {
                                                             .child(div().text_sm().font_medium().child(name)),
                                                     )
                                                     .child(
-                                                        Button::new(format!("btn-chat-{}", peer.fmt_short()))
-                                                            .ghost()
-                                                            .small()
-                                                            .icon(IconName::MessageSquare)
-                                                            .label("Написать")
-                                                            .on_click(move |_, window, cx| {
-                                                                let _ = cmd2.try_send(AppCommand::StartDirectChat { peer });
-                                                                window.close_dialog(cx);
-                                                            }),
+                                                        h_flex()
+                                                            .gap_1()
+                                                            .items_center()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(Icon::new(IconName::MessageSquare).small())
+                                                            .child(div().text_xs().child("Написать")),
                                                     )
                                             })),
                                     ),

@@ -1,11 +1,12 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use glyph_crypto::Identity;
 use glyph_protocol::{ALPN, CALL_ALPN, ChatId, EndpointId, InviteTicket};
 use iroh::Endpoint;
 use iroh::endpoint::presets;
 use iroh::protocol::Router;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tracing::info;
 
 use crate::addr::ticket_from_endpoint;
@@ -52,13 +53,16 @@ impl Node {
         let blobs = BlobStore::open(&config.data_dir.join("blobs")).await?;
         let blobs_proto = blobs.protocol();
 
+        let replay_filter = Arc::new(glyph_crypto::ReplayFilter::default());
+
         let dm = DirectProtocol::new(
             config.identity.clone(),
             config.display_name.clone(),
             endpoint.clone(),
             event_tx.clone(),
+            replay_filter.clone(),
         );
-        let rooms = GossipRooms::new(gossip.clone(), event_tx.clone());
+        let rooms = GossipRooms::new(gossip.clone(), event_tx.clone(), replay_filter);
         let calls = CallProtocol::new(endpoint.clone(), event_tx.clone());
 
         let router = Router::builder(endpoint.clone())
@@ -126,6 +130,15 @@ impl Node {
         rx.await.map_err(|_| NetError::Closed)?.map_err(NetError::Other)
     }
 
+    pub async fn put_blob_file(&self, path: std::path::PathBuf) -> Result<[u8; 32]> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(NetCommand::PutBlobFile { path, reply })
+            .await
+            .map_err(|_| NetError::Closed)?;
+        rx.await.map_err(|_| NetError::Closed)?.map_err(NetError::Other)
+    }
+
     pub async fn fetch_blob(
         &self,
         hash: [u8; 32],
@@ -155,6 +168,7 @@ impl Node {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn command_loop(
     mut cmds: mpsc::Receiver<NetCommand>,
     dm: DirectProtocol,
@@ -165,6 +179,8 @@ async fn command_loop(
     router: Router,
     events: async_channel::Sender<NetEvent>,
 ) {
+    let blob_semaphore = Arc::new(Semaphore::new(4));
+
     while let Some(cmd) = cmds.recv().await {
         match cmd {
             NetCommand::SendDirect { peer, packed, reply } => {
@@ -176,17 +192,26 @@ async fn command_loop(
                     let _ = reply.send(res);
                 }
             }
-            NetCommand::Connect { ticket } => match crate::addr::endpoint_addr_from_ticket(&ticket)
-            {
-                Ok(addr) => {
-                    if let Err(err) = dm.connect_peer(addr).await {
-                        let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+            NetCommand::Connect { ticket } => {
+                let dm_cloned = dm.clone();
+                let events_cloned = events.clone();
+                tokio::spawn(async move {
+                    match crate::addr::endpoint_addr_from_ticket(&ticket) {
+                        Ok(addr) => {
+                            if let Err(err) = dm_cloned.connect_peer(addr).await {
+                                let _ = events_cloned
+                                    .send(NetEvent::Error { message: err.to_string() })
+                                    .await;
+                            }
+                        }
+                        Err(err) => {
+                            let _ = events_cloned
+                                .send(NetEvent::Error { message: err.to_string() })
+                                .await;
+                        }
                     }
-                }
-                Err(err) => {
-                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
-                }
-            },
+                });
+            }
             NetCommand::JoinGroup { chat_id, bootstrap } => {
                 if let Err(err) = rooms.join(chat_id, bootstrap).await {
                     let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
@@ -198,37 +223,72 @@ async fn command_loop(
                 }
             }
             NetCommand::PutBlob { bytes, reply } => {
-                let result = blobs.put(&bytes).await.map_err(|e| e.to_string());
-                if let Ok(hash) = result {
-                    let _ =
-                        events.send(NetEvent::FileStored { hash, size: bytes.len() as u64 }).await;
-                    let _ = reply.send(Ok(hash));
-                } else if let Err(err) = result {
-                    let _ = events.send(NetEvent::Error { message: err.clone() }).await;
-                    let _ = reply.send(Err(err));
-                }
+                let blobs_cloned = blobs.clone();
+                let events_cloned = events.clone();
+                let sem = blob_semaphore.clone();
+                tokio::spawn(async move {
+                    let _permit = sem.acquire().await;
+                    let result = blobs_cloned.put(&bytes).await.map_err(|e| e.to_string());
+                    if let Ok(hash) = result {
+                        let _ = events_cloned
+                            .send(NetEvent::FileStored { hash, size: bytes.len() as u64 })
+                            .await;
+                        let _ = reply.send(Ok(hash));
+                    } else if let Err(err) = result {
+                        let _ = events_cloned.send(NetEvent::Error { message: err.clone() }).await;
+                        let _ = reply.send(Err(err));
+                    }
+                });
+            }
+            NetCommand::PutBlobFile { path, reply } => {
+                let blobs_cloned = blobs.clone();
+                let events_cloned = events.clone();
+                let sem = blob_semaphore.clone();
+                tokio::spawn(async move {
+                    let _permit = sem.acquire().await;
+                    let size = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
+                    let result = blobs_cloned.put_file(&path).await.map_err(|e| e.to_string());
+                    if let Ok(hash) = result {
+                        let _ = events_cloned.send(NetEvent::FileStored { hash, size }).await;
+                        let _ = reply.send(Ok(hash));
+                    } else if let Err(err) = result {
+                        let _ = events_cloned.send(NetEvent::Error { message: err.clone() }).await;
+                        let _ = reply.send(Err(err));
+                    }
+                });
             }
             NetCommand::FetchBlob { hash, from, dest } => {
-                match blobs.fetch(hash, from, &endpoint).await {
-                    Ok(bytes) => {
-                        if let Some(parent) = dest.parent() {
-                            let _ = std::fs::create_dir_all(parent);
+                let blobs_cloned = blobs.clone();
+                let events_cloned = events.clone();
+                let endpoint_cloned = endpoint.clone();
+                let sem = blob_semaphore.clone();
+                tokio::spawn(async move {
+                    let _permit = sem.acquire().await;
+                    if let Some(parent) = dest.parent() {
+                        let _ = tokio::fs::create_dir_all(parent).await;
+                    }
+                    match blobs_cloned.fetch_to_file(hash, from, &endpoint_cloned, &dest).await {
+                        Ok(_) => {
+                            let _ =
+                                events_cloned.send(NetEvent::BlobReady { hash, path: dest }).await;
                         }
-                        if let Err(err) = std::fs::write(&dest, &bytes) {
-                            let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
-                        } else {
-                            let _ = events.send(NetEvent::BlobReady { hash, path: dest }).await;
+                        Err(err) => {
+                            let _ = events_cloned
+                                .send(NetEvent::Error { message: err.to_string() })
+                                .await;
                         }
                     }
-                    Err(err) => {
-                        let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
-                    }
-                }
+                });
             }
             NetCommand::DialCall { peer } => {
-                if let Err(err) = calls.dial(peer).await {
-                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
-                }
+                let calls_cloned = calls.clone();
+                let events_cloned = events.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = calls_cloned.dial(peer).await {
+                        let _ =
+                            events_cloned.send(NetEvent::Error { message: err.to_string() }).await;
+                    }
+                });
             }
             NetCommand::HangupCall => {
                 calls.hangup().await;

@@ -5,14 +5,14 @@ on:
     branches:
       - main
       - release
-      - 'release/**'
-      - 'release-*'
+      - "release/**"
+      - "release-*"
     tags:
-      - 'v*'
+      - "v*"
   workflow_dispatch:
     inputs:
       is_prerelease:
-        description: 'Mark as pre-release (true/false)? Leave unchecked for auto-detection.'
+        description: "Mark as pre-release (true/false)? Leave unchecked for auto-detection."
         type: boolean
         default: false
 
@@ -213,7 +213,7 @@ jobs:
         run: |
           TARGET_REPO="glyph-messenger/glyph-release"
           echo "Creating release $TAG ($TITLE) in $TARGET_REPO..."
-          
+
           # Use array or variable expansion for optional prerelease flag
           EXTRA_ARGS=()
           if [ -n "$PRERELEASE_OPT" ]; then
@@ -228,5 +228,5 @@ jobs:
             --title "$TITLE" \
             --notes-file dist/RELEASE_NOTES.md \
             "${EXTRA_ARGS[@]}"
-          
+
           echo "Release successfully published: https://github.com/${TARGET_REPO}/releases/tag/${TAG}"

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use glyph_protocol::{ChatId, EndpointId, MessageId};
-use redb::{Database, ReadableTable, TableDefinition};
+use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 
 use crate::error::{Result, StoreError};
 use crate::models::{ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile};
@@ -10,6 +10,7 @@ use glyph_protocol::PresenceStatus;
 const CONTACTS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("contacts");
 const CHATS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("chats");
 const MESSAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("messages");
+const MESSAGE_BY_ID: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("message_by_id");
 const OUTBOX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("outbox");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 
@@ -35,11 +36,27 @@ impl Store {
 
     fn init(&self) -> Result<()> {
         let tx = self.db.begin_write()?;
-        let _ = tx.open_table(CONTACTS)?;
-        let _ = tx.open_table(CHATS)?;
-        let _ = tx.open_table(MESSAGES)?;
-        let _ = tx.open_table(OUTBOX)?;
-        let _ = tx.open_table(META)?;
+        {
+            let _ = tx.open_table(CONTACTS)?;
+            let _ = tx.open_table(CHATS)?;
+            let messages = tx.open_table(MESSAGES)?;
+            let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
+            let _ = tx.open_table(OUTBOX)?;
+            let _ = tx.open_table(META)?;
+
+            // Auto-index existing messages if the index is empty but messages exist
+            if by_id.is_empty()? && !messages.is_empty()? {
+                for entry in messages.iter()? {
+                    let (k, _) = entry?;
+                    let key = k.value();
+                    if key.len() >= 56 {
+                        let mut id = [0u8; 16];
+                        id.copy_from_slice(&key[40..56]);
+                        by_id.insert(&id, key)?;
+                    }
+                }
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -153,17 +170,21 @@ impl Store {
             let (_, v) = entry?;
             out.push(decode_message(v.value())?);
         }
-        out.sort_by(|a, b| a.timestamp_ms.cmp(&b.timestamp_ms));
+        out.sort_by_key(|a| a.timestamp_ms);
         Ok(out)
     }
 
     pub fn insert_message(&self, msg: &MessageRecord) -> Result<()> {
         let tx = self.db.begin_write()?;
+        let key = message_key(msg.chat_id, msg.timestamp_ms, msg.id);
         {
             let mut table = tx.open_table(MESSAGES)?;
-            let key = message_key(msg.chat_id, msg.timestamp_ms, msg.id);
             let bytes = encode_message(msg);
             table.insert(key.as_slice(), bytes.as_slice())?;
+        }
+        {
+            let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
+            by_id.insert(&msg.id.0, key.as_slice())?;
         }
         {
             let mut chats = tx.open_table(CHATS)?;
@@ -190,20 +211,40 @@ impl Store {
     }
 
     pub fn messages(&self, chat_id: ChatId, limit: usize) -> Result<Vec<MessageRecord>> {
+        self.messages_paged(chat_id, limit, None)
+    }
+
+    pub fn messages_paged(
+        &self,
+        chat_id: ChatId,
+        limit: usize,
+        before: Option<(u64, MessageId)>,
+    ) -> Result<Vec<MessageRecord>> {
         let tx = self.db.begin_read()?;
         let table = tx.open_table(MESSAGES)?;
         let mut start = Vec::with_capacity(32 + 8 + 16);
         start.extend_from_slice(&chat_id.0);
         start.extend_from_slice(&[0u8; 24]);
 
-        let mut end = Vec::with_capacity(32 + 8 + 16);
-        end.extend_from_slice(&chat_id.0);
-        end.extend_from_slice(&[0xff; 24]);
-
         let mut out = Vec::new();
-        for entry in table.range(start.as_slice()..=end.as_slice())?.rev().take(limit) {
-            let (_, v) = entry?;
-            out.push(decode_message(v.value())?);
+        match before {
+            Some((before_ts, before_id)) => {
+                let before_key = message_key(chat_id, before_ts, before_id);
+                for entry in table.range(start.as_slice()..before_key.as_slice())?.rev().take(limit)
+                {
+                    let (_, v) = entry?;
+                    out.push(decode_message(v.value())?);
+                }
+            }
+            None => {
+                let mut end = Vec::with_capacity(32 + 8 + 16);
+                end.extend_from_slice(&chat_id.0);
+                end.extend_from_slice(&[0xff; 24]);
+                for entry in table.range(start.as_slice()..=end.as_slice())?.rev().take(limit) {
+                    let (_, v) = entry?;
+                    out.push(decode_message(v.value())?);
+                }
+            }
         }
         out.reverse();
         Ok(out)
@@ -233,6 +274,19 @@ impl Store {
 
     pub fn get_message(&self, chat_id: ChatId, id: MessageId) -> Result<Option<MessageRecord>> {
         let tx = self.db.begin_read()?;
+        // Try fast O(1) lookup via secondary index
+        let by_id = tx.open_table(MESSAGE_BY_ID)?;
+        if let Some(pk_ref) = by_id.get(&id.0)? {
+            let pk = pk_ref.value();
+            if pk.len() >= 32 && pk[..32] == chat_id.0 {
+                let table = tx.open_table(MESSAGES)?;
+                if let Some(v) = table.get(pk)? {
+                    return Ok(Some(decode_message(v.value())?));
+                }
+            }
+        }
+
+        // Fallback range scan if index misses
         let table = tx.open_table(MESSAGES)?;
         let mut start = Vec::with_capacity(32 + 24);
         start.extend_from_slice(&chat_id.0);
@@ -253,6 +307,16 @@ impl Store {
 
     pub fn find_message(&self, id: MessageId) -> Result<Option<MessageRecord>> {
         let tx = self.db.begin_read()?;
+        // Fast O(1) lookup via secondary index
+        let by_id = tx.open_table(MESSAGE_BY_ID)?;
+        if let Some(pk_ref) = by_id.get(&id.0)? {
+            let table = tx.open_table(MESSAGES)?;
+            if let Some(v) = table.get(pk_ref.value())? {
+                return Ok(Some(decode_message(v.value())?));
+            }
+        }
+
+        // Fallback scan across all messages
         let table = tx.open_table(MESSAGES)?;
         for entry in table.iter()? {
             let (k, v) = entry?;
@@ -272,28 +336,54 @@ impl Store {
     ) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
-            let mut table = tx.open_table(MESSAGES)?;
-            let mut start = Vec::with_capacity(32 + 24);
-            start.extend_from_slice(&chat_id.0);
-            start.extend_from_slice(&[0u8; 24]);
-            let mut end = Vec::with_capacity(32 + 24);
-            end.extend_from_slice(&chat_id.0);
-            end.extend_from_slice(&[0xff; 24]);
-
-            let mut found = None;
-            for entry in table.range(start.as_slice()..=end.as_slice())? {
-                let (k, v) = entry?;
-                let key = k.value();
-                if key.len() >= 56 && key[40..56] == id.0 {
-                    let msg = decode_message(v.value())?;
-                    found = Some((key.to_vec(), msg));
-                    break;
+            let mut target_key = None;
+            {
+                let by_id = tx.open_table(MESSAGE_BY_ID)?;
+                if let Some(pk_ref) = by_id.get(&id.0)? {
+                    let pk = pk_ref.value();
+                    if pk.len() >= 32 && pk[..32] == chat_id.0 {
+                        target_key = Some(pk.to_vec());
+                    }
                 }
             }
-            if let Some((key, mut msg)) = found {
-                msg.status = status;
-                let encoded = encode_message(&msg);
-                table.insert(key.as_slice(), encoded.as_slice())?;
+
+            let mut table = tx.open_table(MESSAGES)?;
+            if let Some(key) = target_key {
+                let updated = {
+                    if let Some(v) = table.get(key.as_slice())? {
+                        let mut msg = decode_message(v.value())?;
+                        msg.status = status;
+                        Some(encode_message(&msg))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(encoded) = updated {
+                    table.insert(key.as_slice(), encoded.as_slice())?;
+                }
+            } else {
+                // Fallback range scan
+                let mut start = Vec::with_capacity(32 + 24);
+                start.extend_from_slice(&chat_id.0);
+                start.extend_from_slice(&[0u8; 24]);
+                let mut end = Vec::with_capacity(32 + 24);
+                end.extend_from_slice(&chat_id.0);
+                end.extend_from_slice(&[0xff; 24]);
+
+                let mut found = None;
+                for entry in table.range(start.as_slice()..=end.as_slice())? {
+                    let (k, v) = entry?;
+                    let key = k.value();
+                    if key.len() >= 56 && key[40..56] == id.0 {
+                        let mut msg = decode_message(v.value())?;
+                        msg.status = status;
+                        found = Some((key.to_vec(), encode_message(&msg)));
+                        break;
+                    }
+                }
+                if let Some((key, encoded)) = found {
+                    table.insert(key.as_slice(), encoded.as_slice())?;
+                }
             }
         }
         tx.commit()?;
@@ -316,29 +406,46 @@ impl Store {
         Ok(())
     }
 
-    pub fn take_outbox(&self, peer: EndpointId) -> Result<Vec<Vec<u8>>> {
-        let tx = self.db.begin_write()?;
+    /// Read outbox messages without deleting them (Two-phase delivery Phase 1).
+    pub fn peek_outbox(&self, peer: EndpointId) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(OUTBOX)?;
+        let mut start = Vec::with_capacity(32 + 8);
+        start.extend_from_slice(&peer.0);
+        start.extend_from_slice(&[0u8; 8]);
+        let mut end = Vec::with_capacity(32 + 32);
+        end.extend_from_slice(&peer.0);
+        end.extend_from_slice(&[0xff; 32]);
+
         let mut items = Vec::new();
+        for entry in table.range(start.as_slice()..=end.as_slice())? {
+            let (k, v) = entry?;
+            items.push((k.value().to_vec(), v.value().to_vec()));
+        }
+        Ok(items)
+    }
+
+    /// Acknowledge and remove sent messages from outbox (Two-phase delivery Phase 2).
+    pub fn ack_outbox(&self, keys: &[Vec<u8>]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let tx = self.db.begin_write()?;
         {
             let mut table = tx.open_table(OUTBOX)?;
-            let mut start = Vec::with_capacity(32 + 8);
-            start.extend_from_slice(&peer.0);
-            start.extend_from_slice(&[0u8; 8]);
-            let mut end = Vec::with_capacity(32 + 32);
-            end.extend_from_slice(&peer.0);
-            end.extend_from_slice(&[0xff; 32]);
-
-            let mut keys = Vec::new();
-            for entry in table.range(start.as_slice()..=end.as_slice())? {
-                let (k, v) = entry?;
-                items.push(v.value().to_vec());
-                keys.push(k.value().to_vec());
-            }
             for key in keys {
                 table.remove(key.as_slice())?;
             }
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn take_outbox(&self, peer: EndpointId) -> Result<Vec<Vec<u8>>> {
+        let entries = self.peek_outbox(peer)?;
+        let keys: Vec<Vec<u8>> = entries.iter().map(|(k, _)| k.clone()).collect();
+        let items: Vec<Vec<u8>> = entries.into_iter().map(|(_, v)| v).collect();
+        self.ack_outbox(&keys)?;
         Ok(items)
     }
 }
@@ -786,6 +893,127 @@ mod tests {
         let out_peer2 = store.take_outbox(peer2).unwrap();
         assert_eq!(out_peer2.len(), 1);
         assert_eq!(out_peer2[0], b"for-peer2-a");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn message_secondary_index_and_status_update() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-index-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+        let chat = ChatRecord::direct(me, peer, "Alice".into());
+        store.upsert_chat(&chat).unwrap();
+
+        let msg_id = MessageId::new();
+        let msg = MessageRecord {
+            id: msg_id,
+            chat_id: chat.id,
+            sender: me,
+            body: "indexed message".into(),
+            timestamp_ms: 12345,
+            status: MessageStatus::Pending,
+            outgoing: true,
+            attachments: vec![],
+        };
+        store.insert_message(&msg).unwrap();
+
+        // 1. Fast find_message by id O(1)
+        let found = store.find_message(msg_id).unwrap().expect("must find message");
+        assert_eq!(found.body, "indexed message");
+        assert_eq!(found.status, MessageStatus::Pending);
+
+        // 2. Fast get_message by chat_id and msg_id
+        let got = store.get_message(chat.id, msg_id).unwrap().expect("must get message");
+        assert_eq!(got.body, "indexed message");
+
+        // 3. Fast set_message_status
+        store.set_message_status(chat.id, msg_id, MessageStatus::Delivered).unwrap();
+        let updated = store.find_message(msg_id).unwrap().unwrap();
+        assert_eq!(updated.status, MessageStatus::Delivered);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cursor_pagination() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-paged-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+        let chat = ChatRecord::direct(me, peer, "Alice".into());
+        store.upsert_chat(&chat).unwrap();
+
+        let mut ids = Vec::new();
+        for i in 1..=10 {
+            let id = MessageId::new();
+            ids.push(id);
+            store
+                .insert_message(&MessageRecord {
+                    id,
+                    chat_id: chat.id,
+                    sender: me,
+                    body: format!("msg {i}"),
+                    timestamp_ms: i * 100,
+                    status: MessageStatus::Sent,
+                    outgoing: true,
+                    attachments: vec![],
+                })
+                .unwrap();
+        }
+
+        // Fetch latest 4 messages (msg 7, 8, 9, 10)
+        let page1 = store.messages_paged(chat.id, 4, None).unwrap();
+        assert_eq!(page1.len(), 4);
+        assert_eq!(page1[0].body, "msg 7");
+        assert_eq!(page1[3].body, "msg 10");
+
+        // Cursor pagination before msg 7
+        let cursor = (page1[0].timestamp_ms, page1[0].id);
+        let page2 = store.messages_paged(chat.id, 4, Some(cursor)).unwrap();
+        assert_eq!(page2.len(), 4);
+        assert_eq!(page2[0].body, "msg 3");
+        assert_eq!(page2[3].body, "msg 6");
+
+        // Cursor pagination before msg 3
+        let cursor2 = (page2[0].timestamp_ms, page2[0].id);
+        let page3 = store.messages_paged(chat.id, 4, Some(cursor2)).unwrap();
+        assert_eq!(page3.len(), 2);
+        assert_eq!(page3[0].body, "msg 1");
+        assert_eq!(page3[1].body, "msg 2");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_phase_outbox() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-twophase-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let peer = EndpointId([5u8; 32]);
+
+        store.enqueue_outbox(b"envelope-1", peer).unwrap();
+        store.enqueue_outbox(b"envelope-2", peer).unwrap();
+
+        // Phase 1: Peek does NOT delete
+        let peeked = store.peek_outbox(peer).unwrap();
+        assert_eq!(peeked.len(), 2);
+        assert_eq!(peeked[0].1, b"envelope-1");
+        assert_eq!(peeked[1].1, b"envelope-2");
+
+        // Peek again -> still there
+        assert_eq!(store.peek_outbox(peer).unwrap().len(), 2);
+
+        // Phase 2: Acknowledge only the first message key
+        store.ack_outbox(&[peeked[0].0.clone()]).unwrap();
+
+        // Remaining should be 1
+        let remaining = store.peek_outbox(peer).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].1, b"envelope-2");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3,11 +3,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use glyph_core::{
-    AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId,
-    MessageRecord, PresenceStatus, Profile,
+    AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId, MessageRecord,
+    PresenceStatus, Profile,
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, Window, prelude::*};
+use gpui_kit::{
+    AnyWindowHandle, App, Context, Entity, ScrollHandle, SharedString, Subscription, Window,
+    prelude::*,
+};
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
 
@@ -23,6 +26,7 @@ pub struct GlyphApp {
     pub(crate) chats: Vec<ChatRecord>,
     pub(crate) contacts: Vec<ContactRecord>,
     pub(crate) messages: Vec<MessageRecord>,
+    pub(crate) messages_scroll: ScrollHandle,
     pub(crate) active: Option<ChatId>,
     pub(crate) search: Entity<InputState>,
     pub(crate) composer: Entity<TextareaState>,
@@ -30,7 +34,6 @@ pub struct GlyphApp {
     pub(crate) profile_name: Entity<InputState>,
     pub(crate) profile_bio: Entity<InputState>,
     pub(crate) group_title: Entity<InputState>,
-    pub(crate) group_selected: HashSet<EndpointId>,
     pub(crate) status: SharedString,
     pub(crate) user_status: UserStatus,
     pub(crate) typing: Option<String>,
@@ -62,14 +65,8 @@ impl GlyphApp {
         let group_title = cx.new(|cx| InputState::new(window, cx).placeholder("Название группы"));
 
         let mut subscriptions = Vec::new();
-        subscriptions.push(cx.subscribe_in(&search, window, |this, state, event, _, cx| {
+        subscriptions.push(cx.subscribe_in(&search, window, |_this, _state, event, _, cx| {
             if matches!(event, InputEvent::Change) {
-                let query = state.read(cx).value();
-                this.status = if query.is_empty() {
-                    "online · p2p".into()
-                } else {
-                    format!("фильтр · {query}").into()
-                };
                 cx.notify();
             }
         }));
@@ -92,6 +89,7 @@ impl GlyphApp {
             local_camera_enabled: true,
             ended_message: None,
             commands: commands.clone(),
+            remote_video: None,
         });
 
         Self {
@@ -103,6 +101,7 @@ impl GlyphApp {
             chats: Vec::new(),
             contacts: Vec::new(),
             messages: Vec::new(),
+            messages_scroll: ScrollHandle::new(),
             active: None,
             search,
             composer,
@@ -110,8 +109,7 @@ impl GlyphApp {
             profile_name,
             profile_bio,
             group_title,
-            group_selected: HashSet::new(),
-            status: "connecting…".into(),
+            status: "Подключение…".into(),
             user_status: UserStatus::Online,
             typing: None,
             online: HashSet::new(),
@@ -152,15 +150,15 @@ impl GlyphApp {
                 self.endpoint_short = endpoint_id.fmt_short();
                 self.endpoint_id = Some(endpoint_id);
                 self.data_dir = data_dir;
-                self.status = "online · p2p".into();
+                self.status = "В сети · P2P".into();
             }
             AppEvent::Chats(chats) => {
                 self.chats = chats;
-                if self.active.is_none() {
-                    if let Some(first) = self.chats.first() {
-                        self.active = Some(first.id);
-                        let _ = self.commands.try_send(AppCommand::OpenChat(first.id));
-                    }
+                if self.active.is_none()
+                    && let Some(first) = self.chats.first()
+                {
+                    self.active = Some(first.id);
+                    let _ = self.commands.try_send(AppCommand::OpenChat(first.id));
                 }
             }
             AppEvent::Contacts(contacts) => {
@@ -177,11 +175,15 @@ impl GlyphApp {
             AppEvent::Messages { chat_id, messages } => {
                 if self.active == Some(chat_id) {
                     self.messages = messages;
+                    if !self.messages.is_empty() {
+                        self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
+                    }
                 }
             }
             AppEvent::IncomingMessage { chat_id, message } => {
                 if self.active == Some(chat_id) {
                     self.messages.push(message);
+                    self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
                 }
             }
             AppEvent::MessageDeliveryFailed { .. } => {
@@ -215,6 +217,16 @@ impl GlyphApp {
             AppEvent::Call(phase) => {
                 self.handle_call_phase(phase, cx);
             }
+            AppEvent::VideoFrame { peer, width, height, rgba } => {
+                if let Some(active_peer) = self.call.peer()
+                    && active_peer == peer
+                {
+                    self.call_model.update(cx, |m, cx| {
+                        m.update_remote_frame(width, height, rgba);
+                        cx.notify();
+                    });
+                }
+            }
             AppEvent::ChatOpened(chat_id) => {
                 self.active = Some(chat_id);
                 self.messages.clear();
@@ -239,6 +251,9 @@ impl GlyphApp {
         self.composer.update(cx, |state, cx| {
             state.set_value("", window, cx);
         });
+        if !self.messages.is_empty() {
+            self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
+        }
         cx.notify();
     }
 
@@ -315,20 +330,20 @@ impl GlyphApp {
                 m.ended_message = None;
                 if !was_active && matches!(phase, CallPhase::Active { .. }) {
                     m.elapsed_seconds = 0;
+                    m.remote_video = None;
                 }
                 cx.notify();
             });
 
             let mut is_open = false;
-            if let Some(handle) = self.call_window {
-                if handle
+            if let Some(handle) = self.call_window
+                && handle
                     .update(cx, |_, window, _| {
                         window.activate_window();
                     })
                     .is_ok()
-                {
-                    is_open = true;
-                }
+            {
+                is_open = true;
             }
 
             if !is_open {
@@ -342,13 +357,14 @@ impl GlyphApp {
                 m.ended_message = Some("Звонок завершён".into());
                 m.phase = CallPhase::Idle;
                 m.elapsed_seconds = 0;
+                m.remote_video = None;
                 cx.notify();
             });
 
             if let Some(handle) = self.call_window.take() {
                 cx.spawn(async move |_this, cx| {
                     cx.background_executor().timer(Duration::from_millis(1000)).await;
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         let _ = handle.update(cx, |_, window, _| {
                             window.remove_window();
                         });

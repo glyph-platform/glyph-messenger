@@ -35,9 +35,15 @@ impl GlyphApp {
             format!("Вызов {peer_name}…")
         };
 
+        let (action_icon, action_label) = if is_incoming {
+            (IconName::PhoneOff, "Отклонить")
+        } else {
+            (IconName::PhoneOff, "Завершить")
+        };
+
         div()
             .absolute()
-            .top(px(12.))
+            .top(px(44.))
             .left_0()
             .right_0()
             .flex()
@@ -73,8 +79,8 @@ impl GlyphApp {
                         Button::new("hangup_quick_btn")
                             .danger()
                             .small()
-                            .icon(IconName::PhoneOff)
-                            .label("Завершить")
+                            .icon(action_icon)
+                            .label(action_label)
                             .on_click(cx.listener(|this, _, _, _| {
                                 let _ = this.commands.try_send(AppCommand::HangupCall);
                             })),

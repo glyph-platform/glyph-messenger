@@ -7,22 +7,29 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::{CryptoError, Result};
 use glyph_protocol::{ChatId, EndpointId};
 use openmls::prelude::{tls_codec::*, *};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
+use redb::{ReadableTable, TableDefinition};
 
 const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519;
+const STORAGE_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mls_kv");
+const GROUPS_TABLE: TableDefinition<&[u8; 32], ()> = TableDefinition::new("mls_groups");
 
 pub struct MlsEngine {
     provider: OpenMlsRustCrypto,
     signer: SignatureKeyPair,
     credential: CredentialWithKey,
     groups: HashMap<ChatId, MlsGroup>,
-    dir: PathBuf,
+    _dir: PathBuf,
     known_groups: HashSet<ChatId>,
+    db: Arc<redb::Database>,
+    persisted_values: std::sync::Mutex<HashMap<Vec<u8>, Vec<u8>>>,
+    persisted_groups: std::sync::Mutex<HashSet<ChatId>>,
 }
 
 pub struct MlsAdd {
@@ -41,26 +48,82 @@ impl MlsEngine {
         std::fs::create_dir_all(dir)?;
         let provider = OpenMlsRustCrypto::default();
 
+        let db = redb::Database::create(dir.join("mls.redb"))
+            .map_err(|e| CryptoError::Mls(format!("open mls.redb: {e}")))?;
+        let db = Arc::new(db);
+
+        // Ensure tables exist
+        {
+            let tx = db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
+            let _ = tx.open_table(STORAGE_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+            let _ = tx.open_table(GROUPS_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+            tx.commit().map_err(|e| CryptoError::Mls(e.to_string()))?;
+        }
+
+        // Migrate legacy storage.bin if present
         let storage_path = dir.join("storage.bin");
         if storage_path.exists() {
-            let bytes = std::fs::read(&storage_path)?;
-            let loaded = deserialize_storage(&bytes)?;
-            *provider.storage().values.write().unwrap() = loaded;
+            if let Ok(bytes) = std::fs::read(&storage_path)
+                && let Ok(loaded) = deserialize_storage(&bytes)
+            {
+                let tx = db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
+                {
+                    let mut table = tx
+                        .open_table(STORAGE_TABLE)
+                        .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                    for (k, v) in &loaded {
+                        let _ = table.insert(k.as_slice(), v.as_slice());
+                    }
+                }
+                let _ = tx.commit();
+            }
+            let _ = std::fs::remove_file(&storage_path);
         }
+
+        // Migrate legacy groups.bin if present
+        let groups_path = dir.join("groups.bin");
+        if groups_path.exists() {
+            if let Ok(bytes) = std::fs::read(&groups_path)
+                && let Ok(loaded) = deserialize_groups(&bytes)
+            {
+                let tx = db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
+                {
+                    let mut table =
+                        tx.open_table(GROUPS_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+                    for g in &loaded {
+                        let _ = table.insert(&g.0, ());
+                    }
+                }
+                let _ = tx.commit();
+            }
+            let _ = std::fs::remove_file(&groups_path);
+        }
+
+        // Load all values from redb into provider storage
+        let mut loaded_values = HashMap::new();
+        let mut known_groups = HashSet::new();
+        {
+            let tx = db.begin_read().map_err(|e| CryptoError::Mls(e.to_string()))?;
+            let table =
+                tx.open_table(STORAGE_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+            for entry in table.iter().map_err(|e| CryptoError::Mls(e.to_string()))? {
+                let (k, v) = entry.map_err(|e| CryptoError::Mls(e.to_string()))?;
+                loaded_values.insert(k.value().to_vec(), v.value().to_vec());
+            }
+            let grp_table =
+                tx.open_table(GROUPS_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+            for entry in grp_table.iter().map_err(|e| CryptoError::Mls(e.to_string()))? {
+                let (k, _) = entry.map_err(|e| CryptoError::Mls(e.to_string()))?;
+                known_groups.insert(ChatId(*k.value()));
+            }
+        }
+        *provider.storage().values.write().unwrap() = loaded_values.clone();
 
         let signer_path = dir.join("mls_signer.bin");
         let signer = load_or_create_signer(&signer_path, &provider)?;
         let credential = CredentialWithKey {
             credential: BasicCredential::new(identity.0.to_vec()).into(),
             signature_key: signer.public().into(),
-        };
-
-        let groups_path = dir.join("groups.bin");
-        let known_groups = if groups_path.exists() {
-            let bytes = std::fs::read(&groups_path)?;
-            deserialize_groups(&bytes)?
-        } else {
-            HashSet::new()
         };
 
         let mut groups = HashMap::new();
@@ -71,8 +134,17 @@ impl MlsEngine {
             }
         }
 
-        let engine =
-            Self { provider, signer, credential, groups, dir: dir.to_path_buf(), known_groups };
+        let engine = Self {
+            provider,
+            signer,
+            credential,
+            groups,
+            _dir: dir.to_path_buf(),
+            known_groups: known_groups.clone(),
+            db,
+            persisted_values: std::sync::Mutex::new(loaded_values),
+            persisted_groups: std::sync::Mutex::new(known_groups),
+        };
         engine.flush_storage()?;
         Ok(engine)
     }
@@ -248,10 +320,54 @@ impl MlsEngine {
 
     fn flush_storage(&self) -> Result<()> {
         let values = self.provider.storage().values.read().unwrap();
-        let data = serialize_storage(&values);
-        atomic_write_secure(&self.dir.join("storage.bin"), &data)?;
-        let groups_data = serialize_groups(&self.known_groups);
-        atomic_write_secure(&self.dir.join("groups.bin"), &groups_data)?;
+        let mut persisted = self.persisted_values.lock().unwrap();
+        let mut persisted_grp = self.persisted_groups.lock().unwrap();
+
+        let mut upserts = Vec::new();
+        for (k, v) in values.iter() {
+            if persisted.get(k) != Some(v) {
+                upserts.push((k.clone(), v.clone()));
+            }
+        }
+        let mut deletes = Vec::new();
+        for k in persisted.keys() {
+            if !values.contains_key(k) {
+                deletes.push(k.clone());
+            }
+        }
+        let new_groups: Vec<ChatId> =
+            self.known_groups.iter().filter(|g| !persisted_grp.contains(g)).copied().collect();
+
+        if upserts.is_empty() && deletes.is_empty() && new_groups.is_empty() {
+            return Ok(());
+        }
+
+        let tx = self.db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
+        {
+            if !upserts.is_empty() || !deletes.is_empty() {
+                let mut table =
+                    tx.open_table(STORAGE_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+                for (k, v) in &upserts {
+                    table
+                        .insert(k.as_slice(), v.as_slice())
+                        .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                }
+                for k in &deletes {
+                    table.remove(k.as_slice()).map_err(|e| CryptoError::Mls(e.to_string()))?;
+                }
+            }
+            if !new_groups.is_empty() {
+                let mut table =
+                    tx.open_table(GROUPS_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
+                for g in &new_groups {
+                    table.insert(&g.0, ()).map_err(|e| CryptoError::Mls(e.to_string()))?;
+                }
+            }
+        }
+        tx.commit().map_err(|e| CryptoError::Mls(e.to_string()))?;
+
+        *persisted = values.clone();
+        *persisted_grp = self.known_groups.clone();
         Ok(())
     }
 }
@@ -291,18 +407,6 @@ fn atomic_write_secure(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn serialize_storage(values: &HashMap<Vec<u8>, Vec<u8>>) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&(values.len() as u64).to_be_bytes());
-    for (k, v) in values {
-        out.extend_from_slice(&(k.len() as u64).to_be_bytes());
-        out.extend_from_slice(&(v.len() as u64).to_be_bytes());
-        out.extend_from_slice(k);
-        out.extend_from_slice(v);
-    }
-    out
-}
-
 fn deserialize_storage(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
     let mut cursor = 0;
     if bytes.len() < 8 {
@@ -329,15 +433,6 @@ fn deserialize_storage(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
         map.insert(k, v);
     }
     Ok(map)
-}
-
-fn serialize_groups(groups: &HashSet<ChatId>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(8 + groups.len() * 32);
-    out.extend_from_slice(&(groups.len() as u64).to_be_bytes());
-    for g in groups {
-        out.extend_from_slice(&g.0);
-    }
-    out
 }
 
 fn deserialize_groups(bytes: &[u8]) -> Result<HashSet<ChatId>> {

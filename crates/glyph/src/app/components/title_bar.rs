@@ -30,9 +30,7 @@ impl GlyphApp {
                             .text_color(cx.theme().muted_foreground)
                             .child(self.user_status.as_str()),
                     )
-                    .child(
-                        div().text_xs().text_color(cx.theme().muted_foreground).child("·"),
-                    )
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
                     .child(
                         div()
                             .text_xs()
@@ -46,12 +44,10 @@ impl GlyphApp {
                                 | crate::updater::UpdateStatus::ReadyToRestart { .. }
                         ),
                         |el| {
-                            let status =
-                                crate::updater::UpdaterState::global(cx).status.clone();
+                            let status = crate::updater::UpdaterState::global(cx).status.clone();
                             let (label, is_restart) = match status {
                                 crate::updater::UpdateStatus::Available {
-                                    target_version,
-                                    ..
+                                    target_version, ..
                                 } => (format!("Доступно {target_version}"), false),
                                 crate::updater::UpdateStatus::ReadyToRestart { .. } => {
                                     ("Перезапустить для обновления".to_string(), true)
@@ -59,10 +55,7 @@ impl GlyphApp {
                                 _ => ("".to_string(), false),
                             };
                             el.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("·"),
+                                div().text_xs().text_color(cx.theme().muted_foreground).child("·"),
                             )
                             .child(
                                 h_flex()
@@ -77,7 +70,7 @@ impl GlyphApp {
                                     } else {
                                         cx.theme().primary.opacity(0.15)
                                     })
-                                    .cursor_pointer()
+                                    .hover(|s| s.opacity(0.85))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         if is_restart {
                                             let _ = crate::updater::restart_application();
@@ -85,13 +78,11 @@ impl GlyphApp {
                                             this.open_settings(window, cx);
                                         }
                                     }))
-                                    .child(div().size(px(6.)).rounded_full().bg(
-                                        if is_restart {
-                                            cx.theme().chart_bullish
-                                        } else {
-                                            cx.theme().primary
-                                        },
-                                    ))
+                                    .child(div().size(px(6.)).rounded_full().bg(if is_restart {
+                                        cx.theme().chart_bullish
+                                    } else {
+                                        cx.theme().primary
+                                    }))
                                     .child(
                                         div()
                                             .text_xs()

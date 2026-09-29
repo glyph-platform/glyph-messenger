@@ -4,7 +4,9 @@ use gpui_kit::component::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
-use gpui_kit::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
+use gpui_kit::{
+    Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, prelude::*,
+};
 
 use crate::app::state::GlyphApp;
 
@@ -61,13 +63,17 @@ impl GlyphApp {
             )
     }
 
-    pub fn render_conversation(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_conversation(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let _ = window;
         if self.active_chat().is_none() {
             return self.render_empty_state(cx).into_any_element();
         }
 
-        let messages = self.messages.clone();
+        let is_empty = self.messages.is_empty();
 
         v_flex()
             .flex_1()
@@ -75,8 +81,13 @@ impl GlyphApp {
             .bg(cx.theme().background)
             .child(self.render_chat_header(cx))
             .child(
-                div().id("messages").flex_1().overflow_y_scroll().p_4().child(
-                    if messages.is_empty() {
+                div()
+                    .id("messages")
+                    .track_scroll(&self.messages_scroll)
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .child(if is_empty {
                         v_flex()
                             .size_full()
                             .items_center()
@@ -95,11 +106,9 @@ impl GlyphApp {
                                                 ),
                                         )
                                         .title(EmptyTitle::new().child("Сообщений пока нет"))
-                                        .description(
-                                            EmptyDescription::new().child(
-                                                "Отправьте первое сообщение или прикрепите файл.",
-                                            ),
-                                        ),
+                                        .description(EmptyDescription::new().child(
+                                            "Отправьте первое сообщение или прикрепите файл.",
+                                        )),
                                 ),
                             )
                             .into_any_element()
@@ -107,10 +116,13 @@ impl GlyphApp {
                         let cx_ref = &*cx;
                         v_flex()
                             .gap_3()
-                            .children(messages.iter().map(|msg| self.render_message_item(msg, cx_ref)))
+                            .children(
+                                self.messages
+                                    .iter()
+                                    .map(|msg| self.render_message_item(msg, cx_ref)),
+                            )
                             .into_any_element()
-                    },
-                ),
+                    }),
             )
             .child(self.render_composer(cx))
             .into_any_element()

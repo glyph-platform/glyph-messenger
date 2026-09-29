@@ -19,6 +19,11 @@ n0-future.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+audiopus = "0.3.0-rc.0"
+dav1d = "0.11"
+rav1e = { version = "0.8", default-features = false }
+ringbuf = "0.4"
+nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

@@ -41,6 +41,7 @@ pub fn start(cx: &mut App, session: Session) {
         .open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(gpui_kit::size(px(720.), px(500.))),
                 ..TitleBar::window_options()
             },
             |window, cx| {
@@ -69,7 +70,7 @@ pub fn start(cx: &mut App, session: Session) {
         while let Ok(action) = tray_rx.recv().await {
             match action {
                 TrayAction::Show => {
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         let _ = any_window.update(cx, |_view, window, _| {
                             window.activate_window();
                         });
@@ -77,7 +78,7 @@ pub fn start(cx: &mut App, session: Session) {
                     });
                 }
                 TrayAction::Quit => {
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         cx.quit();
                     });
                 }
@@ -127,4 +128,3 @@ impl Render for GlyphApp {
             .children(Root::render_notification_layer(window, cx))
     }
 }
-

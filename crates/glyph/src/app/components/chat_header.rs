@@ -64,11 +64,11 @@ impl GlyphApp {
                     .gap_3()
                     .items_center()
                     .when(is_direct, |this_el| {
-                        this_el.cursor_pointer().hover(|s| s.opacity(0.8)).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        this_el.hover(|s| s.opacity(0.8)).on_click(cx.listener(
+                            |this, _, window, cx| {
                                 this.open_peer_profile(window, cx);
-                            }),
-                        )
+                            },
+                        ))
                     })
                     .child(Avatar::new().name(title.clone()).small())
                     .child(
@@ -83,16 +83,6 @@ impl GlyphApp {
                         .gap_1()
                         .items_center()
                         .child(
-                            Button::new("peer-profile")
-                                .ghost()
-                                .small()
-                                .icon(IconName::User)
-                                .tooltip("Профиль собеседника")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_peer_profile(window, cx);
-                                })),
-                        )
-                        .child(
                             Button::new("call")
                                 .ghost()
                                 .small()
@@ -102,11 +92,7 @@ impl GlyphApp {
                                 } else {
                                     "Показать окно звонка"
                                 })
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.start_call(false, cx)
-                                    }),
-                                ),
+                                .on_click(cx.listener(|this, _, _, cx| this.start_call(false, cx))),
                         )
                         .child(
                             Button::new("video")
@@ -118,9 +104,7 @@ impl GlyphApp {
                                 } else {
                                     "Показать окно звонка"
                                 })
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.start_call(true, cx)),
-                                ),
+                                .on_click(cx.listener(|this, _, _, cx| this.start_call(true, cx))),
                         ),
                 )
             })

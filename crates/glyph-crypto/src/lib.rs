@@ -9,8 +9,10 @@
 mod error;
 mod identity;
 mod mls;
+mod replay;
 
 pub use error::{CryptoError, Result};
-pub use identity::{Identity, verify, verify_envelope, verify_ticket};
+pub use identity::{Identity, verify, verify_envelope, verify_envelope_with_replay, verify_ticket};
 pub use iroh_base::{PublicKey, SecretKey, Signature};
 pub use mls::{MlsAdd, MlsEngine, MlsPlaintext};
+pub use replay::{DEFAULT_CAPACITY, DEFAULT_MAX_CLOCK_SKEW_MS, ReplayFilter};

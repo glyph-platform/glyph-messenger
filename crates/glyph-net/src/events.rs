@@ -11,6 +11,7 @@ pub enum NetEvent {
     BlobReady { hash: [u8; 32], path: std::path::PathBuf },
     CallConnected { peer: EndpointId },
     CallEnded { peer: EndpointId },
+    VideoFrameReceived { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     Error { message: String },
 }
 
@@ -33,6 +34,10 @@ pub enum NetCommand {
     },
     PutBlob {
         bytes: Vec<u8>,
+        reply: tokio::sync::oneshot::Sender<std::result::Result<[u8; 32], String>>,
+    },
+    PutBlobFile {
+        path: std::path::PathBuf,
         reply: tokio::sync::oneshot::Sender<std::result::Result<[u8; 32], String>>,
     },
     FetchBlob {

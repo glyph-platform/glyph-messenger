@@ -108,6 +108,15 @@ pub fn verify_envelope(packed: &[u8]) -> Result<Envelope> {
     Ok(env)
 }
 
+pub fn verify_envelope_with_replay(
+    packed: &[u8],
+    filter: &crate::replay::ReplayFilter,
+) -> Result<Envelope> {
+    let env = verify_envelope(packed)?;
+    filter.check_and_record(env.timestamp_ms, &env.nonce)?;
+    Ok(env)
+}
+
 pub fn verify_ticket(ticket: &InviteTicket) -> Result<()> {
     verify(&ticket.endpoint_id, &ticket_sign_bytes(ticket), &ticket.signature)
 }

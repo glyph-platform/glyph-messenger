@@ -20,9 +20,15 @@ use crate::addr::{glyph_id, iroh_id};
 use crate::error::{NetError, Result};
 use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
+use crate::media::{
+    AudioDecoder, AudioEncoder, Av1Decoder, JitterBuffer, JitterOutput, spawn_video_pipeline,
+};
 
 pub const SAMPLE_RATE: u32 = 16_000;
 pub const FRAME_SAMPLES: usize = 320; // 20 ms
+const TAG_AUDIO_OPUS: u8 = 0x01;
+const TAG_VIDEO_AV1: u8 = 0x02;
+const TAG_VIDEO_PLI: u8 = 0x03;
 
 #[derive(Clone)]
 pub struct CallProtocol {
@@ -105,7 +111,9 @@ impl CallProtocol {
 
         tokio::spawn(async move {
             let _ = events.send(NetEvent::CallConnected { peer }).await;
-            if let Err(err) = pump_media(send, recv, stop.clone(), muted).await {
+            if let Err(err) =
+                pump_media(peer, send, recv, stop.clone(), muted, events.clone()).await
+            {
                 debug!(%peer, %err, "call media ended");
             }
             stop.store(true, Ordering::Relaxed);
@@ -133,46 +141,151 @@ impl ProtocolHandler for CallProtocol {
 }
 
 async fn pump_media(
+    peer: EndpointId,
     mut send: SendStream,
     mut recv: RecvStream,
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
+    events: async_channel::Sender<NetEvent>,
 ) -> Result<()> {
     let (capture_rx, playback_tx, _audio) = spawn_audio(stop.clone(), muted);
-    let mut ticker = interval(Duration::from_millis(20));
-    let mut seq = 0u32;
+    let mut audio_enc = AudioEncoder::new().ok();
+    let mut audio_dec = AudioDecoder::new().ok();
+    let mut av1_dec = Av1Decoder::new().ok();
+
+    let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
+
+    let (mut video_rx, pli_signal) = spawn_video_pipeline(stop.clone(), 640, 480);
+
+    let mut audio_ticker = interval(Duration::from_millis(20));
+    let mut audio_seq = 0u32;
+
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
         }
+
         tokio::select! {
-            _ = ticker.tick() => {
+            // Audio transmit tick (every 20ms)
+            _ = audio_ticker.tick() => {
                 let pcm = match capture_rx.try_recv() {
                     Ok(frame) => frame,
                     Err(_) => vec![0i16; FRAME_SAMPLES],
                 };
-                let mut packet = Vec::with_capacity(4 + pcm.len() * 2);
-                packet.extend_from_slice(&seq.to_le_bytes());
-                for s in pcm {
-                    packet.extend_from_slice(&s.to_le_bytes());
+
+                if let Some(enc) = audio_enc.as_mut() {
+                    if let Ok(opus_bytes) = enc.encode(&pcm) {
+                        let mut packet = Vec::with_capacity(1 + 4 + opus_bytes.len());
+                        packet.push(TAG_AUDIO_OPUS);
+                        packet.extend_from_slice(&audio_seq.to_le_bytes());
+                        packet.extend_from_slice(&opus_bytes);
+                        audio_seq = audio_seq.wrapping_add(1);
+                        if let Err(err) = write_frame(&mut send, &packet).await {
+                            debug!(%err, "audio send error");
+                            break;
+                        }
+                    }
+                } else {
+                    // Fallback to raw PCM
+                    let mut packet = Vec::with_capacity(4 + pcm.len() * 2);
+                    packet.extend_from_slice(&audio_seq.to_le_bytes());
+                    for s in pcm {
+                        packet.extend_from_slice(&s.to_le_bytes());
+                    }
+                    audio_seq = audio_seq.wrapping_add(1);
+                    if let Err(err) = write_frame(&mut send, &packet).await {
+                        debug!(%err, "audio send error");
+                        break;
+                    }
                 }
-                seq = seq.wrapping_add(1);
-                if let Err(err) = write_frame(&mut send, &packet).await {
-                    debug!(%err, "call send");
-                    break;
+
+                // Audio playout from JitterBuffer
+                match audio_jitter.pop() {
+                    JitterOutput::Frame(packet) => {
+                        if let Some(dec) = audio_dec.as_mut()
+                            && let Ok(decoded_pcm) = dec.decode(&packet)
+                        {
+                            let _ = playback_tx.send(decoded_pcm);
+                        }
+                    }
+                    JitterOutput::Loss => {
+                        if let Some(dec) = audio_dec.as_mut()
+                            && let Ok(plc_pcm) = dec.decode_loss()
+                        {
+                            let _ = playback_tx.send(plc_pcm);
+                        }
+                    }
+                    JitterOutput::Empty => {}
                 }
             }
+
+            // Video transmit (as soon as AV1 encoder finishes a frame)
+            video_pkt = video_rx.recv() => {
+                if let Some(pkt) = video_pkt {
+                    let mut packet = Vec::with_capacity(1 + 4 + 1 + pkt.data.len());
+                    packet.push(TAG_VIDEO_AV1);
+                    packet.extend_from_slice(&pkt.seq.to_le_bytes());
+                    packet.push(if pkt.is_keyframe { 1 } else { 0 });
+                    packet.extend_from_slice(&pkt.data);
+                    if let Err(err) = write_frame(&mut send, &packet).await {
+                        debug!(%err, "video send error");
+                        break;
+                    }
+                }
+            }
+
+            // Inbound frame from peer
             frame = read_frame(&mut recv) => {
                 match frame {
                     Ok(bytes) => {
-                        if bytes.len() >= 4 {
-                            let mut pcm = Vec::with_capacity((bytes.len() - 4) / 2);
-                            let mut i = 4;
-                            while i + 1 < bytes.len() {
-                                pcm.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
-                                i += 2;
+                        if bytes.is_empty() {
+                            continue;
+                        }
+                        match bytes[0] {
+                            TAG_AUDIO_OPUS if bytes.len() >= 5 => {
+                                let seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+                                let payload = bytes[5..].to_vec();
+                                audio_jitter.push(seq, payload);
                             }
-                            let _ = playback_tx.send(pcm);
+                            TAG_VIDEO_AV1 if bytes.len() >= 6 => {
+                                let _seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+                                let _is_keyframe = bytes[5] == 1;
+                                let av1_data = &bytes[6..];
+                                if let Some(dec) = av1_dec.as_mut() {
+                                    match dec.decode(av1_data) {
+                                        Ok(Some(video_frame)) => {
+                                            let _ = events.send(NetEvent::VideoFrameReceived {
+                                                peer,
+                                                width: video_frame.width,
+                                                height: video_frame.height,
+                                                rgba: video_frame.rgba,
+                                            }).await;
+                                        }
+                                        Ok(None) => {}
+                                        Err(err) => {
+                                            debug!(%err, "av1 decode error, requesting keyframe");
+                                            let pli_packet = vec![TAG_VIDEO_PLI];
+                                            let _ = write_frame(&mut send, &pli_packet).await;
+                                        }
+                                    }
+                                }
+                            }
+                            TAG_VIDEO_PLI => {
+                                debug!(%peer, "received PLI keyframe request");
+                                pli_signal.store(true, Ordering::Relaxed);
+                            }
+                            _ => {
+                                // Legacy raw PCM compatibility
+                                if bytes.len() >= 4 {
+                                    let mut pcm = Vec::with_capacity((bytes.len() - 4) / 2);
+                                    let mut i = 4;
+                                    while i + 1 < bytes.len() {
+                                        pcm.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
+                                        i += 2;
+                                    }
+                                    let _ = playback_tx.send(pcm);
+                                }
+                            }
                         }
                     }
                     Err(_) => break,
@@ -180,6 +293,7 @@ async fn pump_media(
             }
         }
     }
+
     stop.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -272,7 +386,7 @@ fn run_cpal(
             move |data: &mut [f32], _| {
                 let needed = data.len() / out_ch as usize;
                 let mut pcm16 = Vec::with_capacity(needed);
-                pcm16.extend(leftover.drain(..));
+                pcm16.append(&mut leftover);
                 if let Ok(rx) = play_rx.lock() {
                     while pcm16.len() < needed {
                         match rx.try_recv() {
@@ -287,10 +401,8 @@ fn run_cpal(
                 while pcm16.len() < needed {
                     pcm16.push(0);
                 }
-                let mut i = 0;
-                for frame in data.chunks_mut(out_ch as usize) {
+                for (i, frame) in data.chunks_mut(out_ch as usize).enumerate() {
                     let s = pcm16[i] as f32 / 32768.0;
-                    i += 1;
                     for ch in frame.iter_mut() {
                         *ch = s;
                     }

@@ -147,21 +147,21 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
     Settings::new("glyph-settings")
         .sidebar_width(px(200.))
         .page(
-            SettingPage::new("Appearance")
+            SettingPage::new("Внешний вид")
                 .icon(IconName::Sun)
-                .description("Theme, type size, and surface treatment.")
+                .description("Тема оформления, размер шрифта и скругления.")
                 .default_open(true)
                 .group(
                     SettingGroup::new()
-                        .title("Theme")
+                        .title("Тема оформления")
                         .item(
                             SettingItem::new(
-                                "Color mode",
+                                "Режим цвета",
                                 SettingField::dropdown(
                                     vec![
-                                        ("system".into(), "System".into()),
-                                        ("light".into(), "Light".into()),
-                                        ("dark".into(), "Dark".into()),
+                                        ("system".into(), "Системный".into()),
+                                        ("light".into(), "Светлый".into()),
+                                        ("dark".into(), "Тёмный".into()),
                                     ],
                                     |cx| {
                                         SharedString::from(
@@ -176,12 +176,21 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 )
                                 .default_value(SharedString::from(AppearanceMode::System.as_key())),
                             )
-                            .description("Follow the desktop appearance, or lock light/dark.")
-                            .keywords(["theme", "dark", "light", "system"]),
+                            .description("Следовать оформлению системы или зафиксировать тему.")
+                            .keywords([
+                                "тема",
+                                "темная",
+                                "светлая",
+                                "системная",
+                                "theme",
+                                "dark",
+                                "light",
+                                "system",
+                            ]),
                         )
                         .item(
                             SettingItem::new(
-                                "Font size",
+                                "Размер шрифта",
                                 SettingField::number_input(
                                     NumberFieldOptions {
                                         min: MIN_FONT as f64,
@@ -198,16 +207,22 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 )
                                 .default_value(16.0),
                             )
-                            .description("Base UI size, in pixels.")
-                            .keywords(["type", "scale", "text"]),
+                            .description("Базовый размер элементов интерфейса, в пикселях.")
+                            .keywords([
+                                "шрифт",
+                                "текст",
+                                "размер",
+                                "scale",
+                                "font",
+                            ]),
                         ),
                 )
                 .group(
                     SettingGroup::new()
-                        .title("Surfaces")
+                        .title("Поверхности")
                         .item(
                             SettingItem::new(
-                                "Corner radius",
+                                "Радиус скругления",
                                 SettingField::number_input(
                                     NumberFieldOptions {
                                         min: MIN_RADIUS as f64,
@@ -224,12 +239,17 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 )
                                 .default_value(8.0),
                             )
-                            .description("Rounding on buttons, inputs, and bubbles.")
-                            .keywords(["round", "radius"]),
+                            .description("Скругление кнопок, полей ввода и сообщений.")
+                            .keywords([
+                                "радиус",
+                                "скругление",
+                                "round",
+                                "radius",
+                            ]),
                         )
                         .item(
                             SettingItem::new(
-                                "Shadows",
+                                "Тени",
                                 SettingField::switch(
                                     |cx| Preferences::global(cx).shadow,
                                     |value, cx| {
@@ -238,19 +258,24 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 )
                                 .default_value(true),
                             )
-                            .description("Elevation on dialogs, menus, and sheets.")
-                            .keywords(["shadow", "depth"]),
+                            .description("Глубина и тени диалогов, меню и панелей.")
+                            .keywords([
+                                "тени",
+                                "глубина",
+                                "shadow",
+                                "depth",
+                            ]),
                         ),
                 ),
         )
         .page(
-            SettingPage::new("Data")
+            SettingPage::new("Данные")
                 .icon(IconName::Folder)
-                .description("Local files and a backup of appearance settings.")
+                .description("Локальные файлы хранилища и резервное копирование.")
                 .group(
-                    SettingGroup::new().title("Storage").item(
+                    SettingGroup::new().title("Хранилище").item(
                         SettingItem::new(
-                            "Data folder",
+                            "Папка данных",
                             SettingField::render(|_, _, cx| {
                                 let path = glyph_core::data_dir().display().to_string();
                                 h_flex()
@@ -267,33 +292,42 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                             .ghost()
                                             .xsmall()
                                             .icon(IconName::Copy)
-                                            .tooltip("Copy path")
+                                            .tooltip("Скопировать путь")
                                             .on_click(move |_, window, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     path.clone(),
                                                 ));
-                                                window.push_notification("path copied", cx);
+                                                window.push_notification("Путь скопирован", cx);
                                             }),
                                     )
                             }),
                         )
-                        .description("Identity, chats, media, and settings.json are stored here.")
-                        .keywords(["folder", "path", "directory"]),
+                        .description(
+                            "Здесь хранятся ключи идентификации, история чатов, медиа и настройки.",
+                        )
+                        .keywords([
+                            "папка",
+                            "путь",
+                            "директория",
+                            "хранилище",
+                            "folder",
+                            "path",
+                        ]),
                     ),
                 )
                 .group(
                     SettingGroup::new()
-                        .title("Backup")
+                        .title("Резервное копирование")
                         .item(
                             SettingItem::new(
-                                "Export backup",
+                                "Экспорт копии",
                                 SettingField::render({
                                     let commands = commands.clone();
                                     move |_, _, _| {
                                         let commands = commands.clone();
                                         Button::new("backup-settings")
                                             .primary()
-                                            .label("Backup…")
+                                            .label("Создать копию…")
                                             .on_click(move |_, window, cx| {
                                                 open_backup_dialog(window, cx, commands.clone());
                                             })
@@ -304,25 +338,26 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 "Сохраните профиль, историю чатов или настройки оформления в JSON.",
                             )
                             .keywords([
-                                "backup",
-                                "export",
-                                "json",
-                                "save",
                                 "бекап",
+                                "экспорт",
+                                "копия",
+                                "сохранить",
+                                "json",
+                                "backup",
                             ]),
                         )
                         .item(
                             SettingItem::new(
-                                "Restore backup",
+                                "Импорт копии",
                                 SettingField::render({
                                     let commands = commands.clone();
                                     move |_, _, _| {
                                         let commands = commands.clone();
-                                        Button::new("restore-settings").label("Restore…").on_click(
-                                            move |_, window, cx| {
+                                        Button::new("restore-settings")
+                                            .label("Восстановить…")
+                                            .on_click(move |_, window, cx| {
                                                 do_restore(window, cx, commands.clone());
-                                            },
-                                        )
+                                            })
                                     }
                                 }),
                             )
@@ -330,10 +365,11 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 "Восстановите профиль, чаты или настройки из резервной копии.",
                             )
                             .keywords([
-                                "restore",
-                                "import",
-                                "json",
                                 "восстановление",
+                                "импорт",
+                                "копия",
+                                "restore",
+                                "backup",
                             ]),
                         ),
                 ),

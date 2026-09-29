@@ -1,0 +1,167 @@
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+/// Playout result from the jitter buffer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum JitterOutput<T> {
+    /// In-order frame ready to be decoded/rendered.
+    Frame(T),
+    /// Gap detected / packet loss. In audio, this triggers Opus Packet Loss Concealment (PLC).
+    Loss,
+    /// Not enough packets buffered yet, or buffer exhausted.
+    Empty,
+}
+
+/// Sequence-aware Jitter Buffer for real-time media streams (Audio & Video).
+///
+/// Features:
+/// - Reorders out-of-order packets.
+/// - Buffers for an initial target playout delay (e.g., 40ms) to absorb QUIC network jitter.
+/// - Detects gaps and produces `JitterOutput::Loss` so codecs can run concealment.
+/// - Drops late / stale packets.
+pub struct JitterBuffer<T> {
+    packets: BTreeMap<u32, T>,
+    next_seq: Option<u32>,
+    target_delay: Duration,
+    first_packet_time: Option<Instant>,
+    max_capacity: usize,
+}
+
+impl<T> JitterBuffer<T> {
+    pub fn new(target_delay: Duration, max_capacity: usize) -> Self {
+        Self {
+            packets: BTreeMap::new(),
+            next_seq: None,
+            target_delay,
+            first_packet_time: None,
+            max_capacity,
+        }
+    }
+
+    /// Push a packet into the jitter buffer with its sequence number.
+    pub fn push(&mut self, seq: u32, item: T) {
+        if self.first_packet_time.is_none() {
+            self.first_packet_time = Some(Instant::now());
+        }
+
+        if let Some(next) = self.next_seq {
+            // Check if packet is stale/late: seq is before next_seq
+            let diff = seq.wrapping_sub(next);
+            if diff > (u32::MAX / 2) {
+                // Stale packet that arrived after its playout deadline
+                return;
+            }
+        } else {
+            self.next_seq = Some(seq);
+        }
+
+        self.packets.insert(seq, item);
+
+        // Enforce maximum capacity to prevent unbounded memory growth on bad network
+        while self.packets.len() > self.max_capacity {
+            if let Some(&first_key) = self.packets.keys().next() {
+                self.packets.remove(&first_key);
+                self.next_seq = Some(first_key.wrapping_add(1));
+            }
+        }
+    }
+
+    /// Pop the next in-sequence frame, or report Loss if a gap occurred.
+    pub fn pop(&mut self) -> JitterOutput<T> {
+        let Some(first_time) = self.first_packet_time else {
+            return JitterOutput::Empty;
+        };
+
+        // If we haven't reached target playout delay yet, wait
+        if first_time.elapsed() < self.target_delay && self.packets.len() < 2 {
+            return JitterOutput::Empty;
+        }
+
+        let Some(curr_seq) = self.next_seq else {
+            return JitterOutput::Empty;
+        };
+
+        if let Some(item) = self.packets.remove(&curr_seq) {
+            self.next_seq = Some(curr_seq.wrapping_add(1));
+            JitterOutput::Frame(item)
+        } else if !self.packets.is_empty() {
+            // There are packets in the buffer, but curr_seq is missing.
+            // Check if the lowest key is ahead of curr_seq.
+            if let Some(&lowest) = self.packets.keys().next() {
+                let diff = lowest.wrapping_sub(curr_seq);
+                if diff > 0 && diff < 500 {
+                    // Packet was lost. Advance next_seq and trigger Loss.
+                    self.next_seq = Some(curr_seq.wrapping_add(1));
+                    return JitterOutput::Loss;
+                } else if diff >= (u32::MAX / 2) {
+                    // Buffer contains older packets, re-align
+                    self.next_seq = Some(lowest);
+                    if let Some(item) = self.packets.remove(&lowest) {
+                        self.next_seq = Some(lowest.wrapping_add(1));
+                        return JitterOutput::Frame(item);
+                    }
+                }
+            }
+            JitterOutput::Empty
+        } else {
+            JitterOutput::Empty
+        }
+    }
+
+    /// Reset jitter buffer state (e.g. on new call session).
+    pub fn reset(&mut self) {
+        self.packets.clear();
+        self.next_seq = None;
+        self.first_packet_time = None;
+    }
+
+    pub fn len(&self) -> usize {
+        self.packets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.packets.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_jitter_buffer_in_order() {
+        let mut jb = JitterBuffer::new(Duration::from_millis(0), 10);
+        jb.push(1, "frame 1");
+        jb.push(2, "frame 2");
+        jb.push(3, "frame 3");
+
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 1"));
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 2"));
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 3"));
+        assert_eq!(jb.pop(), JitterOutput::Empty);
+    }
+
+    #[test]
+    fn test_jitter_buffer_out_of_order() {
+        let mut jb = JitterBuffer::new(Duration::from_millis(0), 10);
+        jb.push(1, "frame 1");
+        jb.push(3, "frame 3");
+        jb.push(2, "frame 2");
+
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 1"));
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 2"));
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 3"));
+    }
+
+    #[test]
+    fn test_jitter_buffer_packet_loss() {
+        let mut jb = JitterBuffer::new(Duration::from_millis(0), 10);
+        jb.push(1, "frame 1");
+        // packet 2 is lost in the network!
+        jb.push(3, "frame 3");
+
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 1"));
+        assert_eq!(jb.pop(), JitterOutput::Loss); // Detects gap at seq 2!
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 3"));
+    }
+}

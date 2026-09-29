@@ -1,14 +1,18 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use glyph_core::{AppCommand, CallPhase};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Root, StyledExt, TitleBar, h_flex, v_flex};
 use gpui_kit::{
-    App, Bounds, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, img, prelude::*, px,
+    App, Bounds, Context, Entity, ImageSource, IntoElement, ParentElement, Render, RenderImage,
+    Styled, Subscription, Window, WindowBounds, WindowHandle, WindowOptions, div, img, prelude::*,
+    px,
 };
+use image::{Frame, RgbaImage};
 use tokio::sync::mpsc;
 
 #[derive(Clone)]
@@ -21,6 +25,17 @@ pub struct CallViewModel {
     pub local_camera_enabled: bool,
     pub ended_message: Option<String>,
     pub commands: mpsc::Sender<AppCommand>,
+    pub remote_video: Option<Arc<RenderImage>>,
+}
+
+impl CallViewModel {
+    pub fn update_remote_frame(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+        if let Some(img) = RgbaImage::from_raw(width, height, rgba) {
+            let frame = Frame::new(img);
+            let render_img = RenderImage::new(vec![frame]);
+            self.remote_video = Some(Arc::new(render_img));
+        }
+    }
 }
 
 pub struct CallView {
@@ -381,8 +396,14 @@ impl CallView {
             .border_1()
             .border_color(cx.theme().border)
             .overflow_hidden()
-            .child(
-                // Remote participant center placeholder
+            .child(if let Some(remote_img) = &model.remote_video {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(img(ImageSource::Render(remote_img.clone())).size_full())
+            } else {
                 v_flex()
                     .size_full()
                     .items_center()
@@ -415,8 +436,8 @@ impl CallView {
                     )
                     .child(
                         div().text_sm().text_color(cx.theme().muted_foreground).child(status_label),
-                    ),
-            )
+                    )
+            })
             .child(
                 // Top-left overlay info
                 h_flex()

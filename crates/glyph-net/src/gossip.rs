@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glyph_crypto::verify_envelope;
+use glyph_crypto::{ReplayFilter, verify_envelope_with_replay};
 use glyph_protocol::{ChatId, EndpointId};
 use iroh_gossip::api::Event;
 use iroh_gossip::{Gossip, TopicId};
@@ -18,11 +18,16 @@ pub struct GossipRooms {
     gossip: Gossip,
     events: async_channel::Sender<NetEvent>,
     senders: Arc<Mutex<HashMap<ChatId, iroh_gossip::api::GossipSender>>>,
+    replay_filter: Arc<ReplayFilter>,
 }
 
 impl GossipRooms {
-    pub fn new(gossip: Gossip, events: async_channel::Sender<NetEvent>) -> Self {
-        Self { gossip, events, senders: Arc::new(Mutex::new(HashMap::new())) }
+    pub fn new(
+        gossip: Gossip,
+        events: async_channel::Sender<NetEvent>,
+        replay_filter: Arc<ReplayFilter>,
+    ) -> Self {
+        Self { gossip, events, senders: Arc::new(Mutex::new(HashMap::new())), replay_filter }
     }
 
     pub async fn join(&self, chat_id: ChatId, bootstrap: Vec<EndpointId>) -> Result<()> {
@@ -44,19 +49,22 @@ impl GossipRooms {
         self.senders.lock().await.insert(chat_id, sender);
         let events = self.events.clone();
         let senders = self.senders.clone();
+        let replay_filter = self.replay_filter.clone();
         tokio::spawn(async move {
             let _ = events.send(NetEvent::GossipJoined { chat_id }).await;
             while let Some(event) = receiver.next().await {
                 match event {
-                    Ok(Event::Received(msg)) => match verify_envelope(&msg.content) {
-                        Ok(envelope) => {
-                            let packed = msg.content.to_vec();
-                            let _ = events
-                                .send(NetEvent::Incoming { envelope, packed, via_gossip: true })
-                                .await;
+                    Ok(Event::Received(msg)) => {
+                        match verify_envelope_with_replay(&msg.content, &replay_filter) {
+                            Ok(envelope) => {
+                                let packed = msg.content.to_vec();
+                                let _ = events
+                                    .send(NetEvent::Incoming { envelope, packed, via_gossip: true })
+                                    .await;
+                            }
+                            Err(err) => warn!(%err, "invalid or replayed gossip envelope"),
                         }
-                        Err(err) => warn!(%err, "invalid gossip envelope"),
-                    },
+                    }
                     Ok(_) => {}
                     Err(err) => {
                         debug!(%err, "gossip receiver ended");
