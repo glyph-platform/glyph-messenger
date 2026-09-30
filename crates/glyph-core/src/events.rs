@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use glyph_protocol::{CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId};
+use glyph_protocol::{CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus};
 use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +117,9 @@ pub enum AppCommand {
         message_id: MessageId,
     },
     OpenChat(ChatId),
+    DeleteChat(ChatId),
+    DeleteContact(EndpointId),
+    SetPresence(PresenceStatus),
     CreateGroup {
         title: String,
         members: Vec<EndpointId>,

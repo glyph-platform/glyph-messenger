@@ -32,6 +32,7 @@ impl Session {
         let identity = Identity::load_or_create(&data_dir.join("identity.key"))?;
         let mls = MlsEngine::open(&data_dir.join("mls"), identity.endpoint_id())?;
         let store = Store::open(&data_dir.join("glyph.redb"))?;
+        let _ = store.reset_all_contacts_presence();
         if let Some(name) = display_name {
             store.set_display_name(&name)?;
         }
@@ -394,6 +395,45 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             emit_messages(state, chat_id).await;
             emit_chats(state).await;
         }
+        AppCommand::DeleteChat(chat_id) => {
+            if let Err(err) = state.store.delete_chat(chat_id) {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            } else {
+                if state.active_chat == Some(chat_id) {
+                    state.active_chat = None;
+                }
+                emit_chats(state).await;
+            }
+        }
+        AppCommand::DeleteContact(endpoint_id) => {
+            if let Err(err) = state.store.delete_contact(endpoint_id) {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            } else {
+                emit_contacts(state).await;
+            }
+        }
+        AppCommand::SetPresence(presence) => {
+            let status_str = match presence {
+                PresenceStatus::Online => "Онлайн",
+                PresenceStatus::Busy => "Занят",
+                PresenceStatus::Offline => "Не в сети",
+                PresenceStatus::Away => "Отошёл",
+            };
+            state.profile.status = status_str.to_string();
+            if let Err(err) = state.store.set_profile(&state.profile) {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            } else {
+                let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
+                for contact in state.store.contacts().unwrap_or_default() {
+                    if let Ok((_, packed)) = state.identity.sign_envelope(Payload::Presence {
+                        status: presence,
+                        chat_id: None,
+                    }) {
+                        let _ = state.node.send_direct(contact.endpoint_id, packed).await;
+                    }
+                }
+            }
+        }
         AppCommand::CreateGroup { title, members } => {
             match create_group(state, title, members).await {
                 Ok(chat_id) => {
@@ -693,17 +733,6 @@ fn upsert_online(state: &RunState, id: EndpointId, name: String) {
     contact.presence = PresenceStatus::Online;
     contact.last_seen_ms = unix_now_ms();
     let _ = state.store.upsert_contact(&contact);
-    if state
-        .store
-        .get_chat(ChatId::direct(state.identity.endpoint_id(), id))
-        .ok()
-        .flatten()
-        .is_none()
-    {
-        let chat =
-            ChatRecord::direct(state.identity.endpoint_id(), id, contact.display_name.clone());
-        let _ = state.store.upsert_chat(&chat);
-    }
 }
 
 fn ensure_incoming_chat(state: &RunState, sender: EndpointId, chat_id: ChatId, via_gossip: bool) {
@@ -819,6 +848,9 @@ async fn maybe_bootstrap_dm_mls(state: &mut RunState, peer: EndpointId) -> Resul
         return Ok(());
     };
     let chat_id = ChatId::direct(me, peer);
+    if state.store.get_chat(chat_id)?.is_none() {
+        return Ok(());
+    }
     if state.mls.has_group(chat_id) {
         return Ok(());
     }
@@ -876,7 +908,8 @@ async fn ingest_mls(
 ) -> Result<()> {
     if !state.mls.has_group(chat_id) {
         state.mls.join_welcome(chat_id, &wire, &ratchet_tree)?;
-        if state.store.get_chat(chat_id)?.is_none() {
+        let is_direct = chat_id == ChatId::direct(state.identity.endpoint_id(), sender);
+        if !is_direct && state.store.get_chat(chat_id)?.is_none() {
             let title = state
                 .store
                 .get_contact(sender)
@@ -1552,5 +1585,36 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&restore_dir);
+    }
+
+    #[tokio::test]
+    async fn test_deleted_chat_stays_deleted_when_peer_online() {
+        let dir = std::env::temp_dir().join(format!("glyph-delete-chat-test-{}", unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([10u8; 32]);
+        let peer = EndpointId([20u8; 32]);
+
+        let contact = ContactRecord::new(peer, "Bob".into());
+        store.upsert_contact(&contact).unwrap();
+        let chat = ChatRecord::direct(me, peer, "Bob".into());
+        store.upsert_chat(&chat).unwrap();
+
+        assert_eq!(store.chats().unwrap().len(), 1);
+
+        // Delete the chat
+        store.delete_chat(chat.id).unwrap();
+        assert_eq!(store.chats().unwrap().len(), 0);
+
+        // Contact presence update (as done by upsert_online)
+        let mut contact_updated = store.get_contact(peer).unwrap().unwrap();
+        contact_updated.presence = PresenceStatus::Online;
+        contact_updated.last_seen_ms = unix_now_ms();
+        store.upsert_contact(&contact_updated).unwrap();
+
+        // Chat must stay deleted and not be resurrected
+        assert_eq!(store.chats().unwrap().len(), 0);
+        assert!(store.get_chat(chat.id).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
