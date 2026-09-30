@@ -213,7 +213,9 @@ pub fn current_version() -> VersionInfo {
     let build_tag = option_env!("GLYPH_BUILD_TAG");
     let git_sha = option_env!("GLYPH_GIT_SHA").map(|s| s.to_string());
 
-    let (raw_str, is_dev) = if let Some(tag) = build_tag {
+    let (raw_str, is_dev) = if let Some(tag) = build_tag
+        .filter(|t| parse_version_tag(t).is_some())
+    {
         (tag.to_string(), false)
     } else if let Some(run_num) = run_number {
         (format!("{pkg_ver}-pre.{run_num}"), false)
@@ -347,12 +349,13 @@ pub fn find_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
         assets.iter().find(|a| a.name.contains("linux") && a.name.ends_with(".tar.gz"))
     }
 
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    #[cfg(target_os = "windows")]
     {
+        #[cfg(target_arch = "x86_64")]
         if let Some(a) = assets.iter().find(|a| a.name == "glyph-windows-x86_64.zip") {
             return Some(a);
         }
-        assets.iter().find(|a| a.name.contains("windows") && a.name.ends_with(".zip"))
+        assets.iter().find(|a| a.name.to_lowercase().contains("windows") && a.name.ends_with(".zip"))
     }
 
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
@@ -371,10 +374,9 @@ pub fn find_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     }
 
     #[cfg(not(any(
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "windows", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64"),
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "macos",
     )))]
     {
         None
@@ -521,7 +523,7 @@ pub fn extract_zip_binary(
 
         let name = Path::new(file.name()).file_name().and_then(|n| n.to_str()).unwrap_or_default();
 
-        if name == target_binary_name {
+        if name.eq_ignore_ascii_case(target_binary_name) {
             let mut binary_data = Vec::new();
             file.read_to_end(&mut binary_data)
                 .map_err(|e| format!("Ошибка извлечения файла из zip: {e}"))?;
@@ -599,7 +601,11 @@ where
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| format!("Не удалось создать папку обновлений: {e}"))?;
 
-    let temp_file = temp_dir.join(format!("glyph-new-{}", std::process::id()));
+    let temp_file = if cfg!(target_os = "windows") {
+        temp_dir.join(format!("glyph-new-{}.exe", std::process::id()))
+    } else {
+        temp_dir.join(format!("glyph-new-{}", std::process::id()))
+    };
     {
         let mut file = std::fs::File::create(&temp_file)
             .map_err(|e| format!("Не удалось создать временный файл: {e}"))?;
@@ -635,10 +641,26 @@ pub fn restart_application() -> Result<(), String> {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    std::process::Command::new(current_exe)
-        .args(args)
-        .spawn()
-        .map_err(|e| format!("Не удалось перезапустить процесс: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS (0x00000008) ensures the child survives parent exit
+        // and doesn't inherit the parent's console window.
+        const DETACHED_PROCESS: u32 = 0x00000008;
+        std::process::Command::new(current_exe)
+            .args(args)
+            .creation_flags(DETACHED_PROCESS)
+            .spawn()
+            .map_err(|e| format!("Не удалось перезапустить процесс: {e}"))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::process::Command::new(current_exe)
+            .args(args)
+            .spawn()
+            .map_err(|e| format!("Не удалось перезапустить процесс: {e}"))?;
+    }
 
     std::process::exit(0);
 }

@@ -174,7 +174,11 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
         "По умолчанию (системное)".to_string()
     };
     #[cfg(not(target_os = "linux"))]
-    let def_label = "По умолчанию (системное)".to_string();
+    let def_label = if let Some(dev) = host.default_input_device().and_then(|d| d.name().ok()) {
+        format!("По умолчанию ({dev})")
+    } else {
+        "По умолчанию (системное)".to_string()
+    };
 
     results.push(AudioDeviceInfo {
         id: "default".to_string(),
@@ -240,7 +244,11 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
         "По умолчанию (системное)".to_string()
     };
     #[cfg(not(target_os = "linux"))]
-    let def_label = "По умолчанию (системное)".to_string();
+    let def_label = if let Some(dev) = host.default_output_device().and_then(|d| d.name().ok()) {
+        format!("По умолчанию ({dev})")
+    } else {
+        "По умолчанию (системное)".to_string()
+    };
 
     results.push(AudioDeviceInfo {
         id: "default".to_string(),
@@ -308,12 +316,24 @@ pub fn find_input_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal::
         && let Ok(devices) = host.input_devices()
     {
         for dev in devices {
-            if dev.name().map(|n| n == target).unwrap_or(false) {
+            if let Ok(n) = dev.name() {
+                if n == target || n.contains(target) || target.contains(&n) {
+                    return Some(dev);
+                }
+            }
+        }
+    }
+    if let Some(dev) = host.default_input_device() {
+        return Some(dev);
+    }
+    if let Ok(devices) = host.input_devices() {
+        for dev in devices {
+            if dev.default_input_config().is_ok() {
                 return Some(dev);
             }
         }
     }
-    host.default_input_device()
+    None
 }
 
 /// Find an output device by name, or fall back to default output device.
@@ -324,12 +344,24 @@ pub fn find_output_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal:
         && let Ok(devices) = host.output_devices()
     {
         for dev in devices {
-            if dev.name().map(|n| n == target).unwrap_or(false) {
+            if let Ok(n) = dev.name() {
+                if n == target || n.contains(target) || target.contains(&n) {
+                    return Some(dev);
+                }
+            }
+        }
+    }
+    if let Some(dev) = host.default_output_device() {
+        return Some(dev);
+    }
+    if let Ok(devices) = host.output_devices() {
+        for dev in devices {
+            if dev.default_output_config().is_ok() {
                 return Some(dev);
             }
         }
     }
-    host.default_output_device()
+    None
 }
 
 /// Synthesize a pleasant two-tone melodic chime (C5 523.25 Hz + E5 659.25 Hz)
@@ -649,8 +681,12 @@ where
     F: Fn(f32) + Send + Sync + 'static,
 {
     let host = cpal::default_host();
-    let in_device = find_input_device(&host, input_device_name)
-        .ok_or_else(|| NetError::Other("no input device found".into()))?;
+    let in_device = find_input_device(&host, input_device_name).ok_or_else(|| {
+        NetError::Other(
+            "Микрофон не найден. Проверьте подключение и доступ в настройках конфиденциальности системы."
+                .into(),
+        )
+    })?;
 
     let in_config = in_device
         .default_input_config()
@@ -783,8 +819,18 @@ where
                 }
                 let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
                 for chunk in data.chunks(in_channels.max(1)) {
-                    let sum: f32 = chunk.iter().sum();
-                    mono.push(sum / in_channels.max(1) as f32);
+                    // For mono: take chunk[0]
+                    // For stereo or multi-channel arrays (e.g. 4-channel Realtek arrays on Windows),
+                    // take the average of the primary front stereo pair (channels 0 & 1).
+                    // Avoid summing additional channels which can carry inverted noise-cancellation signals!
+                    let s = if chunk.len() >= 2 {
+                        (chunk[0] + chunk[1]) * 0.5
+                    } else if !chunk.is_empty() {
+                        chunk[0]
+                    } else {
+                        0.0
+                    };
+                    mono.push(s);
                 }
 
                 // High-pass filter at 80 Hz: removes 50/60 Hz mains hum, DC offset, fan rumble
@@ -824,8 +870,14 @@ where
                 }
                 let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
                 for chunk in data.chunks(in_channels.max(1)) {
-                    let sum: f32 = chunk.iter().map(|&s| s as f32 / 32768.0).sum();
-                    mono.push(sum / in_channels.max(1) as f32);
+                    let s = if chunk.len() >= 2 {
+                        ((chunk[0] as f32 + chunk[1] as f32) * 0.5) / 32768.0
+                    } else if !chunk.is_empty() {
+                        chunk[0] as f32 / 32768.0
+                    } else {
+                        0.0
+                    };
+                    mono.push(s);
                 }
 
                 for s in mono.iter_mut() {
@@ -847,10 +899,65 @@ where
         )
     };
 
+    let build_in_i32 = |dev: &cpal::Device| {
+        let on_lvl = on_level.clone();
+        let loopback_i32 = loopback.clone();
+        let buf_i32 = buf_for_in.clone();
+        let stop_in = stop_in.clone();
+        let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
+        let mut resampler = AudioResampler::new(in_rate, out_rate);
+        let mut resample_scratch = Vec::with_capacity(1024);
+
+        dev.build_input_stream(
+            &in_stream_cfg,
+            move |data: &[i32], _| {
+                if stop_in.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                for chunk in data.chunks(in_channels.max(1)) {
+                    let s = if chunk.len() >= 2 {
+                        ((chunk[0] as f64 + chunk[1] as f64) * 0.5) / 2_147_483_648.0
+                    } else if !chunk.is_empty() {
+                        chunk[0] as f64 / 2_147_483_648.0
+                    } else {
+                        0.0
+                    } as f32;
+                    mono.push(s);
+                }
+
+                for s in mono.iter_mut() {
+                    *s = hpf.process(*s);
+                }
+
+                let level = calculate_rms_level(&mono);
+                on_lvl(level);
+
+                if loopback_i32.load(Ordering::Relaxed) {
+                    resample_scratch.clear();
+                    resampler.process(&mono, &mut resample_scratch);
+                    let mut buf = buf_i32.lock();
+                    buf.push_samples(&resample_scratch);
+                }
+            },
+            |err| warn!(%err, "mic test input error"),
+            None,
+        )
+    };
+
     let in_stream = match in_config.sample_format() {
-        cpal::SampleFormat::F32 => build_in_f32(&in_device).or_else(|_| build_in_i16(&in_device)),
-        cpal::SampleFormat::I16 => build_in_i16(&in_device).or_else(|_| build_in_f32(&in_device)),
-        _ => build_in_f32(&in_device).or_else(|_| build_in_i16(&in_device)),
+        cpal::SampleFormat::F32 => build_in_f32(&in_device)
+            .or_else(|_| build_in_i16(&in_device))
+            .or_else(|_| build_in_i32(&in_device)),
+        cpal::SampleFormat::I16 => build_in_i16(&in_device)
+            .or_else(|_| build_in_f32(&in_device))
+            .or_else(|_| build_in_i32(&in_device)),
+        cpal::SampleFormat::I32 => build_in_i32(&in_device)
+            .or_else(|_| build_in_f32(&in_device))
+            .or_else(|_| build_in_i16(&in_device)),
+        _ => build_in_f32(&in_device)
+            .or_else(|_| build_in_i16(&in_device))
+            .or_else(|_| build_in_i32(&in_device)),
     }
     .map_err(|e| NetError::Other(format!("failed to build input stream: {e}")))?;
 

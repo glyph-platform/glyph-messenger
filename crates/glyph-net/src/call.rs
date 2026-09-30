@@ -397,6 +397,27 @@ fn try_build_input_stream(
                 None,
             )
         }
+        cpal::SampleFormat::I32 => {
+            let mut in_acc: Vec<i16> = Vec::new();
+            device.build_input_stream(
+                &stream_cfg,
+                move |data: &[i32], _| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> =
+                        data.iter().map(|&s| s as f32 / 2_147_483_648.0).collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                },
+                |err| warn!(%err, "input stream error"),
+                None,
+            )
+        }
         cpal::SampleFormat::U16 => {
             let mut in_acc: Vec<i16> = Vec::new();
             device.build_input_stream(
@@ -461,13 +482,30 @@ fn setup_input_stream(
 
     for cfg in &candidate_cfgs {
         let formats = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => {
-                [cpal::SampleFormat::F32, cpal::SampleFormat::I16, cpal::SampleFormat::U16]
-            }
-            cpal::SampleFormat::I16 => {
-                [cpal::SampleFormat::I16, cpal::SampleFormat::F32, cpal::SampleFormat::U16]
-            }
-            _ => [cfg.sample_format(), cpal::SampleFormat::F32, cpal::SampleFormat::I16],
+            cpal::SampleFormat::F32 => [
+                cpal::SampleFormat::F32,
+                cpal::SampleFormat::I16,
+                cpal::SampleFormat::I32,
+                cpal::SampleFormat::U16,
+            ],
+            cpal::SampleFormat::I16 => [
+                cpal::SampleFormat::I16,
+                cpal::SampleFormat::F32,
+                cpal::SampleFormat::I32,
+                cpal::SampleFormat::U16,
+            ],
+            cpal::SampleFormat::I32 => [
+                cpal::SampleFormat::I32,
+                cpal::SampleFormat::F32,
+                cpal::SampleFormat::I16,
+                cpal::SampleFormat::U16,
+            ],
+            _ => [
+                cfg.sample_format(),
+                cpal::SampleFormat::F32,
+                cpal::SampleFormat::I16,
+                cpal::SampleFormat::I32,
+            ],
         };
 
         for &fmt in &formats {
@@ -712,7 +750,7 @@ fn run_cpal(
     let host = cpal::default_host();
     let play_rx = Arc::new(std::sync::Mutex::new(play_rx));
 
-    // Try selected input device, fall back to default input device
+    // Try selected input device, fall back to default input device, then any working input device
     let input = find_input_device(&host, in_device.as_deref());
     let mut stream_in = input
         .as_ref()
@@ -724,8 +762,19 @@ fn run_cpal(
                 setup_input_stream(&default_dev, stop.clone(), muted.clone(), cap_tx.clone());
         }
     }
+    if stream_in.is_none() {
+        if let Ok(devices) = host.input_devices() {
+            for dev in devices {
+                debug!("trying alternative input device candidate");
+                if let Some(stream) = setup_input_stream(&dev, stop.clone(), muted.clone(), cap_tx.clone()) {
+                    stream_in = Some(stream);
+                    break;
+                }
+            }
+        }
+    }
 
-    // Try selected output device, fall back to default output device
+    // Try selected output device, fall back to default output device, then any working output device
     let output = find_output_device(&host, out_device.as_deref());
     let mut stream_out = output
         .as_ref()
@@ -734,6 +783,17 @@ fn run_cpal(
         if let Some(default_dev) = host.default_output_device() {
             debug!("custom output device failed, falling back to system default output device");
             stream_out = setup_output_stream(&default_dev, play_rx.clone());
+        }
+    }
+    if stream_out.is_none() {
+        if let Ok(devices) = host.output_devices() {
+            for dev in devices {
+                debug!("trying alternative output device candidate");
+                if let Some(stream) = setup_output_stream(&dev, play_rx.clone()) {
+                    stream_out = Some(stream);
+                    break;
+                }
+            }
         }
     }
 
@@ -779,12 +839,19 @@ fn downsample_mono(input: &[f32], channels: u16, in_rate: u32, out_rate: u32) ->
         if src >= frames {
             break;
         }
-        let mut acc = 0.0f32;
         let base = src * ch;
-        for c in 0..ch {
-            acc += input.get(base + c).copied().unwrap_or(0.0);
-        }
-        acc /= ch as f32;
+        // For mono: take ch 0.
+        // For stereo or multi-channel arrays (e.g. 4-channel Realtek arrays on Windows),
+        // take the average of the primary front stereo pair (channels 0 & 1).
+        // Avoid summing additional channels (channels 2, 3...) which often carry
+        // inverted-polarity ambient/noise-cancellation signals that cancel voice to zero!
+        let acc = if ch == 1 {
+            input.get(base).copied().unwrap_or(0.0)
+        } else {
+            let left = input.get(base).copied().unwrap_or(0.0);
+            let right = input.get(base + 1).copied().unwrap_or(left);
+            (left + right) * 0.5
+        };
         out.push((acc.clamp(-1.0, 1.0) * 32767.0) as i16);
     }
     out

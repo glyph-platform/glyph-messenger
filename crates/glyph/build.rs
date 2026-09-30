@@ -21,7 +21,10 @@ fn main() {
     if let Some(t) = tag
         && !t.trim().is_empty()
     {
-        println!("cargo:rustc-env=GLYPH_BUILD_TAG={t}");
+        let clean = t.trim().trim_start_matches(['v', 'V']);
+        if clean.chars().next().map_or(false, |c| c.is_ascii_digit()) {
+            println!("cargo:rustc-env=GLYPH_BUILD_TAG={t}");
+        }
     }
 
     let git_sha = std::env::var("GLYPH_BUILD_GIT_SHA").ok().or_else(|| {
