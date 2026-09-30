@@ -15,7 +15,7 @@ use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_kit::component::{
-    ActiveTheme, Side, Sizable, StyledExt, Theme, ThemeMode, WindowExt, h_flex, v_flex,
+    ActiveTheme, Disableable, Side, Sizable, StyledExt, Theme, ThemeMode, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
     AnyElement, App, AppContext, ClipboardItem, Context, Global, Render, SharedString, Window, div,
@@ -58,6 +58,39 @@ impl AppearanceMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutStyle {
+    #[default]
+    Seamless,
+    Card,
+}
+
+impl LayoutStyle {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Seamless => "seamless",
+            Self::Card => "card",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "card" => Self::Card,
+            _ => Self::Seamless,
+        }
+    }
+
+    pub fn is_card(self) -> bool {
+        matches!(self, Self::Card)
+    }
+
+    #[allow(dead_code)]
+    pub fn is_seamless(self) -> bool {
+        matches!(self, Self::Seamless)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -69,6 +102,7 @@ pub struct Preferences {
     pub include_prereleases: bool,
     pub sidebar_width: f32,
     pub sidebar_side: Side,
+    pub layout_style: LayoutStyle,
     pub audio_input_device: String,
     pub audio_output_device: String,
 }
@@ -84,6 +118,7 @@ impl Default for Preferences {
             include_prereleases: true,
             sidebar_width: 280.0,
             sidebar_side: Side::Left,
+            layout_style: LayoutStyle::Seamless,
             audio_input_device: "default".to_string(),
             audio_output_device: "default".to_string(),
         }
@@ -125,6 +160,7 @@ impl Preferences {
         let prefs = Self::load();
         prefs.apply(None, cx);
         cx.set_global(prefs);
+        cx.set_global(AudioDevicesState::default());
     }
 
     pub fn apply(&self, window: Option<&mut Window>, cx: &mut App) {
@@ -154,6 +190,177 @@ impl Preferences {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct AudioDevicesState {
+    pub inputs: Vec<(SharedString, SharedString)>,
+    pub outputs: Vec<(SharedString, SharedString)>,
+    pub is_loading: bool,
+    pub loaded_once: bool,
+}
+
+impl Default for AudioDevicesState {
+    fn default() -> Self {
+        Self {
+            inputs: vec![("default".into(), "По умолчанию (системное)".into())],
+            outputs: vec![("default".into(), "По умолчанию (системное)".into())],
+            is_loading: false,
+            loaded_once: false,
+        }
+    }
+}
+
+impl Global for AudioDevicesState {}
+
+impl AudioDevicesState {
+    pub fn global(cx: &App) -> &Self {
+        cx.global()
+    }
+
+    pub fn global_mut(cx: &mut App) -> &mut Self {
+        cx.global_mut()
+    }
+}
+
+pub fn ensure_audio_devices_loaded(window: &mut Window, cx: &mut App) {
+    if !AudioDevicesState::global(cx).loaded_once {
+        refresh_audio_devices(window, cx);
+    }
+}
+
+pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
+    let state = AudioDevicesState::global_mut(cx);
+    if state.is_loading {
+        return;
+    }
+    state.is_loading = true;
+    cx.refresh_windows();
+
+    window
+        .spawn(cx, async move |cx| {
+            let (inputs, outputs) = cx
+                .background_spawn(async move {
+                    let mut in_opts: Vec<(SharedString, SharedString)> = Vec::new();
+                    for dev in glyph_net::media::list_input_devices() {
+                        in_opts.push((dev.id.into(), dev.name.into()));
+                    }
+                    if in_opts.is_empty() {
+                        in_opts.push(("default".into(), "По умолчанию (системное)".into()));
+                    }
+
+                    let mut out_opts: Vec<(SharedString, SharedString)> = Vec::new();
+                    for dev in glyph_net::media::list_output_devices() {
+                        out_opts.push((dev.id.into(), dev.name.into()));
+                    }
+                    if out_opts.is_empty() {
+                        out_opts.push(("default".into(), "По умолчанию (системное)".into()));
+                    }
+
+                    (in_opts, out_opts)
+                })
+                .await;
+
+            let _ = cx.update(|_window, cx| {
+                let saved_prefs = Preferences::global(cx);
+                let mut inputs = inputs;
+                let mut outputs = outputs;
+
+                if saved_prefs.audio_input_device != "default"
+                    && !inputs.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_input_device)
+                {
+                    inputs.push((
+                        saved_prefs.audio_input_device.clone().into(),
+                        format!("{} (не подключено)", saved_prefs.audio_input_device).into(),
+                    ));
+                }
+                if saved_prefs.audio_output_device != "default"
+                    && !outputs.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_output_device)
+                {
+                    outputs.push((
+                        saved_prefs.audio_output_device.clone().into(),
+                        format!("{} (не подключено)", saved_prefs.audio_output_device).into(),
+                    ));
+                }
+
+                let state = AudioDevicesState::global_mut(cx);
+                state.inputs = inputs;
+                state.outputs = outputs;
+                state.is_loading = false;
+                state.loaded_once = true;
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+}
+
+pub struct MicMeterView {
+    pub level: f32,
+}
+
+impl Render for MicMeterView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let level = self.level.clamp(0.0, 1.0);
+        let theme = cx.theme();
+        let is_testing = AudioTestState::global(cx).is_testing_mic;
+
+        v_flex()
+            .gap_1()
+            .w_full()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if is_testing {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(if is_testing {
+                                "Говорите в микрофон:"
+                            } else {
+                                "Уровень сигнала:"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(if level > 0.85 {
+                                theme.danger
+                            } else if level > 0.05 {
+                                theme.chart_bullish
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(format!("{:.0}%", level * 100.0)),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(theme.muted.opacity(0.4))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .w(gpui_kit::relative(level))
+                            .bg(if level > 0.85 {
+                                theme.danger
+                            } else if level > 0.60 {
+                                theme.chart_bullish
+                            } else {
+                                theme.primary
+                            }),
+                    ),
+            )
+    }
+}
+
 #[derive(Clone)]
 pub struct AudioTestState {
     pub is_testing_output: bool,
@@ -163,6 +370,7 @@ pub struct AudioTestState {
     pub stop_output: Option<Arc<AtomicBool>>,
     pub stop_mic: Option<Arc<AtomicBool>>,
     pub loopback_flag: Option<Arc<AtomicBool>>,
+    pub mic_meter: Option<gpui_kit::Entity<MicMeterView>>,
 }
 
 impl Default for AudioTestState {
@@ -175,6 +383,7 @@ impl Default for AudioTestState {
             stop_output: None,
             stop_mic: None,
             loopback_flag: None,
+            mic_meter: None,
         }
     }
 }
@@ -283,9 +492,15 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                     if last_update.elapsed() >= Duration::from_millis(35) {
                         last_update = std::time::Instant::now();
                         let _ = cx_listener.update(|_window, cx| {
+                            let meter = AudioTestState::global(cx).mic_meter.clone();
                             if AudioTestState::global(cx).is_testing_mic {
                                 AudioTestState::global_mut(cx).mic_level = level;
-                                cx.refresh_windows();
+                                if let Some(meter) = meter {
+                                    meter.update(cx, |this, cx| {
+                                        this.level = level;
+                                        cx.notify();
+                                    });
+                                }
                             }
                         });
                     }
@@ -311,11 +526,20 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
 
             let res = done_rx.await;
             let _ = cx.update(|window, cx| {
-                let state = AudioTestState::global_mut(cx);
-                state.is_testing_mic = false;
-                state.mic_level = 0.0;
-                state.stop_mic = None;
-                state.loopback_flag = None;
+                let meter = {
+                    let state = AudioTestState::global_mut(cx);
+                    state.is_testing_mic = false;
+                    state.mic_level = 0.0;
+                    state.stop_mic = None;
+                    state.loopback_flag = None;
+                    state.mic_meter.clone()
+                };
+                if let Some(meter) = meter {
+                    meter.update(cx, |this, cx| {
+                        this.level = 0.0;
+                        cx.notify();
+                    });
+                }
                 if let Ok(Err(err)) = res {
                     window.push_notification(format!("Ошибка микрофона: {err}"), cx);
                 }
@@ -326,17 +550,26 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
 }
 
 pub fn stop_all_audio_tests(cx: &mut App) {
-    let state = AudioTestState::global_mut(cx);
-    if let Some(stop) = state.stop_output.take() {
-        stop.store(true, Ordering::Relaxed);
+    let meter = {
+        let state = AudioTestState::global_mut(cx);
+        if let Some(stop) = state.stop_output.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        if let Some(stop) = state.stop_mic.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        state.is_testing_output = false;
+        state.is_testing_mic = false;
+        state.mic_level = 0.0;
+        state.loopback_flag = None;
+        state.mic_meter.take()
+    };
+    if let Some(meter) = meter {
+        meter.update(cx, |this, cx| {
+            this.level = 0.0;
+            cx.notify();
+        });
     }
-    if let Some(stop) = state.stop_mic.take() {
-        stop.store(true, Ordering::Relaxed);
-    }
-    state.is_testing_output = false;
-    state.is_testing_mic = false;
-    state.mic_level = 0.0;
-    state.loopback_flag = None;
 }
 
 fn render_output_test_field(cx: &App) -> AnyElement {
@@ -377,11 +610,25 @@ fn render_output_test_field(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn render_mic_test_field(cx: &App) -> AnyElement {
-    let state = AudioTestState::global(cx);
-    let is_testing = state.is_testing_mic;
-    let loopback = state.mic_loopback;
-    let level = state.mic_level.clamp(0.0, 1.0);
+fn render_mic_test_field(cx: &mut App) -> AnyElement {
+    let (is_testing, loopback, level, existing_meter) = {
+        let state = AudioTestState::global(cx);
+        (
+            state.is_testing_mic,
+            state.mic_loopback,
+            state.mic_level.clamp(0.0, 1.0),
+            state.mic_meter.clone(),
+        )
+    };
+
+    let meter = if let Some(existing) = existing_meter {
+        existing
+    } else {
+        let m = cx.new(|_| MicMeterView { level });
+        AudioTestState::global_mut(cx).mic_meter = Some(m.clone());
+        m
+    };
+
     let theme = cx.theme();
 
     v_flex()
@@ -430,101 +677,14 @@ fn render_mic_test_field(cx: &App) -> AnyElement {
                         ),
                 ),
         )
-        .child(
-            v_flex()
-                .gap_1()
-                .w_full()
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(if is_testing {
-                                    theme.foreground
-                                } else {
-                                    theme.muted_foreground
-                                })
-                                .child(if is_testing {
-                                    "Говорите в микрофон:"
-                                } else {
-                                    "Уровень сигнала:"
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_medium()
-                                .text_color(if level > 0.85 {
-                                    theme.danger
-                                } else if level > 0.05 {
-                                    theme.chart_bullish
-                                } else {
-                                    theme.muted_foreground
-                                })
-                                .child(format!("{:.0}%", level * 100.0)),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(8.))
-                        .rounded_full()
-                        .bg(theme.muted.opacity(0.4))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded_full()
-                                .w(gpui_kit::relative(level))
-                                .bg(if level > 0.85 {
-                                    theme.danger
-                                } else if level > 0.60 {
-                                    theme.chart_bullish
-                                } else {
-                                    theme.primary
-                                }),
-                        ),
-                ),
-        )
+        .child(meter)
         .into_any_element()
 }
 
-pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
-    let mut input_options: Vec<(SharedString, SharedString)> = Vec::new();
-    for dev in glyph_net::media::list_input_devices() {
-        input_options.push((dev.id.into(), dev.name.into()));
-    }
-    if input_options.is_empty() {
-        input_options.push(("default".into(), "По умолчанию (системное)".into()));
-    }
-
-    let mut output_options: Vec<(SharedString, SharedString)> = Vec::new();
-    for dev in glyph_net::media::list_output_devices() {
-        output_options.push((dev.id.into(), dev.name.into()));
-    }
-    if output_options.is_empty() {
-        output_options.push(("default".into(), "По умолчанию (системное)".into()));
-    }
-
-    let saved_prefs = Preferences::load();
-    if saved_prefs.audio_input_device != "default"
-        && !input_options.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_input_device)
-    {
-        input_options.push((
-            saved_prefs.audio_input_device.clone().into(),
-            format!("{} (не подключено)", saved_prefs.audio_input_device).into(),
-        ));
-    }
-    if saved_prefs.audio_output_device != "default"
-        && !output_options.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_output_device)
-    {
-        output_options.push((
-            saved_prefs.audio_output_device.clone().into(),
-            format!("{} (не подключено)", saved_prefs.audio_output_device).into(),
-        ));
-    }
+pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
+    let devices = AudioDevicesState::global(cx);
+    let input_options = devices.inputs.clone();
+    let output_options = devices.outputs.clone();
 
     Settings::new("glyph-settings")
         .sidebar_width(px(200.))
@@ -652,6 +812,39 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                 .group(
                     SettingGroup::new()
                         .title("Макет")
+                        .item(
+                            SettingItem::new(
+                                "Стиль макета",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("seamless".into(), "Бесшовный (классический)".into()),
+                                        ("card".into(), "Блочный (карточки)".into()),
+                                    ],
+                                    |cx| {
+                                        SharedString::from(
+                                            Preferences::global(cx).layout_style.as_key(),
+                                        )
+                                    },
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.layout_style = LayoutStyle::from_key(&value);
+                                        });
+                                    },
+                                )
+                                .default_value(SharedString::from(LayoutStyle::Seamless.as_key())),
+                            )
+                            .description("Сплошной полноэкранный рабочий стол или раздельные плавающие блоки.")
+                            .keywords([
+                                "макет",
+                                "стиль",
+                                "блоки",
+                                "карточки",
+                                "бесшовный",
+                                "layout",
+                                "seamless",
+                                "card",
+                            ]),
+                        )
                         .item(
                             SettingItem::new(
                                 "Положение боковой панели",
@@ -786,6 +979,42 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>) -> Settings {
                                 "speaker",
                                 "headphones",
                                 "output",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Список устройств",
+                                SettingField::render(|_, _window, cx| {
+                                    let is_loading = AudioDevicesState::global(cx).is_loading;
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Button::new("btn-refresh-audio-devices")
+                                                .outline()
+                                                .icon(IconName::RotateCw)
+                                                .label(if is_loading {
+                                                    "Поиск устройств…"
+                                                } else {
+                                                    "Обновить список"
+                                                })
+                                                .disabled(is_loading)
+                                                .on_click(|_, window, cx| {
+                                                    refresh_audio_devices(window, cx);
+                                                }),
+                                        )
+                                }),
+                            )
+                            .description(
+                                "Пересканировать подключенные микрофоны и динамики.",
+                            )
+                            .keywords([
+                                "обновить",
+                                "поиск",
+                                "устройства",
+                                "звук",
+                                "refresh",
+                                "devices",
                             ]),
                         ),
                 )
@@ -1835,6 +2064,7 @@ mod tests {
             include_prereleases: false,
             sidebar_width: 310.0,
             sidebar_side: Side::Right,
+            layout_style: LayoutStyle::Card,
             audio_input_device: "custom-mic".into(),
             audio_output_device: "custom-speaker".into(),
         };
