@@ -6,7 +6,8 @@ use crate::app::state::GlyphApp;
 impl GlyphApp {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.commands.clone();
-        window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
+        crate::prefs::ensure_audio_devices_loaded(window, cx);
+        window.open_sheet_at(Placement::Right, cx, move |sheet, _, cx| {
             sheet
                 .title("Настройки")
                 .size(px(540.))
@@ -18,7 +19,7 @@ impl GlyphApp {
                         .id("settings-root")
                         .size_full()
                         .flex_1()
-                        .child(crate::prefs::settings_ui(commands.clone())),
+                        .child(crate::prefs::settings_ui(commands.clone(), cx)),
                 )
         });
     }

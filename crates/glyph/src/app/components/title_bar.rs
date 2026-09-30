@@ -1,3 +1,4 @@
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, StyledExt, TitleBar, h_flex};
 use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
@@ -23,12 +24,29 @@ impl GlyphApp {
                             .text_color(cx.theme().primary)
                             .child("GLYPH"),
                     )
-                    .child(div().size(px(6.)).rounded_full().bg(self.user_status.color(cx)))
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.user_status.as_str()),
+                        h_flex()
+                            .id("titlebar-status-chip")
+                            .gap_1_5()
+                            .items_center()
+                            .px_1_5()
+                            .py_0p5()
+                            .rounded(cx.theme().radius)
+                            .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
+                            .cursor_pointer()
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Сменить статус (Онлайн / Занят / Не в сети)").build(window, cx)
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.cycle_status(window, cx);
+                            }))
+                            .child(div().size(px(6.)).rounded_full().bg(self.user_status.color(cx)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.user_status.as_str()),
+                            ),
                     )
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
                     .child(

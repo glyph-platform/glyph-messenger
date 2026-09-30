@@ -7,8 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::form::Field;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::select::{SearchableVec, Select, SelectState};
-use gpui_kit::component::{ActiveTheme, IndexPath, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{Context, Entity, ParentElement, Styled, Window, div, img, prelude::*, px};
 
 use crate::app::state::GlyphApp;
@@ -17,7 +16,7 @@ use crate::app::status::UserStatus;
 pub struct ProfileDialogView {
     name_input: Entity<InputState>,
     bio_input: Entity<InputState>,
-    status_select: Entity<SelectState<SearchableVec<UserStatus>>>,
+    selected_status: UserStatus,
     initial_avatar: Option<PathBuf>,
     pending_avatar: Option<PathBuf>,
 }
@@ -98,7 +97,60 @@ impl Render for ProfileDialogView {
                 Field::new()
                     .label("Статус")
                     .description("Выберите текущий статус в сети")
-                    .child(Select::new(&self.status_select).id("profile-status-select").w_full()),
+                    .child({
+                        let selected = self.selected_status;
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .children(UserStatus::ALL.into_iter().map(|status| {
+                                let is_selected = selected == status;
+                                let status_color = status.color(cx);
+                                h_flex()
+                                    .id(format!("status-opt-{}", status.as_str()))
+                                    .flex_1()
+                                    .h(px(36.))
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .px_2()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(if is_selected {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().border
+                                    })
+                                    .bg(if is_selected {
+                                        cx.theme().secondary
+                                    } else {
+                                        cx.theme().background
+                                    })
+                                    .hover(|s| {
+                                        if !is_selected {
+                                            s.bg(cx.theme().muted.opacity(0.4))
+                                        } else {
+                                            s
+                                        }
+                                    })
+                                    .cursor_pointer()
+                                    .child(div().size(px(8.)).rounded_full().bg(status_color))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .when(is_selected, |s| {
+                                                s.font_medium().text_color(cx.theme().foreground)
+                                            })
+                                            .when(!is_selected, |s| {
+                                                s.text_color(cx.theme().muted_foreground)
+                                            })
+                                            .child(status.as_str()),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.selected_status = status;
+                                        cx.notify();
+                                    }))
+                            }))
+                    }),
             )
     }
 }
@@ -110,15 +162,6 @@ impl GlyphApp {
         let current_status = UserStatus::from_str(&self.profile.status);
         self.profile_name.update(cx, |s, cx| s.set_value(&name, window, cx));
         self.profile_bio.update(cx, |s, cx| s.set_value(&bio, window, cx));
-        let selected_idx = UserStatus::ALL.iter().position(|&s| s == current_status).unwrap_or(0);
-        let status_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(UserStatus::ALL.to_vec()),
-                Some(IndexPath::new(selected_idx)),
-                window,
-                cx,
-            )
-        });
         let initial_avatar =
             self.profile.avatar_hash.as_ref().and_then(|h| self.media.get(&h.0).cloned());
         let commands = self.commands.clone();
@@ -128,7 +171,7 @@ impl GlyphApp {
         let profile_view = cx.new(|_| ProfileDialogView {
             name_input,
             bio_input,
-            status_select,
+            selected_status: current_status,
             initial_avatar,
             pending_avatar: None,
         });
@@ -157,14 +200,7 @@ impl GlyphApp {
                         .child(Button::new("profile-save").primary().label("Сохранить").on_click(
                             move |_, window, cx| {
                                 let view = profile_view.read(cx);
-                                let status = view
-                                    .status_select
-                                    .read(cx)
-                                    .selected_value()
-                                    .copied()
-                                    .unwrap_or(UserStatus::Online)
-                                    .as_str()
-                                    .to_string();
+                                let status = view.selected_status.as_str().to_string();
                                 let avatar_path = view.pending_avatar.clone();
                                 let display_name = view.name_input.read(cx).value().to_string();
                                 let bio = view.bio_input.read(cx).value().to_string();

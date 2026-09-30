@@ -4,65 +4,26 @@ use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::badge::Badge;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{
-    App, ClipboardItem, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    ClipboardItem, Context, IntoElement, ParentElement, Styled,
     div, prelude::*, px,
 };
 
 use crate::app::state::GlyphApp;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DragSidebar;
-
-pub struct DragSidebarPreview {
-    text: SharedString,
-}
-
-impl DragSidebarPreview {
-    pub fn new(_cx: &mut App) -> Self {
-        Self {
-            text: "Панель чатов (перетащите в противоположный блок)".into(),
-        }
-    }
-}
-
-impl Render for DragSidebarPreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .px_3()
-            .py_1_5()
-            .gap_2()
-            .items_center()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().primary)
-            .shadow_md()
-            .child(
-                Icon::new(IconName::Columns2)
-                    .small()
-                    .text_color(cx.theme().primary),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .font_medium()
-                    .text_color(cx.theme().foreground)
-                    .child(self.text.clone()),
-            )
-    }
-}
 
 impl GlyphApp {
     pub fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let chats = self.filtered_chats(cx);
         let active = self.active;
         let mut menu = SidebarMenu::new();
+
+        let app_view = cx.entity().clone();
 
         if chats.is_empty() {
             menu = menu.child(
@@ -78,20 +39,24 @@ impl GlyphApp {
                 let selected = Some(id) == active;
                 let is_direct = chat.kind == ChatKind::Direct;
                 let (presence_dot_color, is_present) = if is_direct {
-                    let presence = chat
-                        .members
-                        .iter()
-                        .find_map(|m| {
-                            self.contacts.iter().find(|c| &c.endpoint_id == m).map(|c| c.presence)
-                        })
-                        .unwrap_or(PresenceStatus::Offline);
+                    let peer_id = chat.peer.or_else(|| {
+                        chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
+                    });
+                    let is_online = peer_id.map(|p| self.online.contains(&p)).unwrap_or(false);
+                    let presence = if is_online {
+                        peer_id
+                            .and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p).map(|c| c.presence))
+                            .unwrap_or(PresenceStatus::Online)
+                    } else {
+                        PresenceStatus::Offline
+                    };
                     let color = match presence {
                         PresenceStatus::Online => cx.theme().chart_bullish,
                         PresenceStatus::Busy => cx.theme().danger,
                         PresenceStatus::Away => cx.theme().warning,
                         PresenceStatus::Offline => cx.theme().muted_foreground,
                     };
-                    (color, true)
+                    (color, is_online && presence != PresenceStatus::Offline)
                 } else {
                     (cx.theme().muted_foreground, false)
                 };
@@ -100,11 +65,24 @@ impl GlyphApp {
                     ChatKind::Direct => IconName::User,
                     ChatKind::Group => IconName::Users,
                 };
+                let app = app_view.clone();
                 menu = menu.child(
                     SidebarMenuItem::new(chat.title.clone())
                         .active(selected)
                         .icon(icon_name)
                         .on_click(cx.listener(move |this, _, _, cx| this.select_chat(id, cx)))
+                        .context_menu(move |menu, _, _| {
+                            let app = app.clone();
+                            menu.item(
+                                PopupMenuItem::new("Удалить чат")
+                                    .icon(IconName::Trash)
+                                    .on_click(move |_, window, cx| {
+                                        app.update(cx, |this, cx| {
+                                            this.confirm_delete_chat(id, window, cx);
+                                        });
+                                    }),
+                            )
+                        })
                         .suffix(move |_, _| {
                             h_flex()
                                 .gap_1()
@@ -123,8 +101,10 @@ impl GlyphApp {
             }
         }
 
+        let sidebar_side = self.sidebar_side(cx);
+
         Sidebar::new("chats")
-            .side(self.sidebar_side)
+            .side(sidebar_side)
             .collapsible(false)
             .w_full()
             .border_0()
@@ -139,34 +119,11 @@ impl GlyphApp {
                                 .items_center()
                                 .justify_between()
                                 .child(
-                                    h_flex()
-                                        .gap_1_5()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .id("sidebar-drag-handle")
-                                                .cursor_grab()
-                                                .active(|s| s.cursor_grabbing())
-                                                .tooltip(|window, cx| {
-                                                    Tooltip::new("Перетащите на другую сторону для перемещения")
-                                                        .build(window, cx)
-                                                })
-                                                .on_drag(DragSidebar, |_, _, _, cx| {
-                                                    cx.new(|cx| DragSidebarPreview::new(cx))
-                                                })
-                                                .child(
-                                                    Icon::new(IconName::GripVertical)
-                                                        .xsmall()
-                                                        .text_color(cx.theme().muted_foreground),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child("ЧАТЫ"),
-                                        ),
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("ЧАТЫ"),
                                 )
                                 .child(
                                     h_flex()
@@ -210,24 +167,6 @@ impl GlyphApp {
                                                         })),
                                                 )
                                             },
-                                        )
-                                        .child(
-                                            Button::new("toggle-sidebar-side")
-                                                .ghost()
-                                                .xsmall()
-                                                .icon(if self.sidebar_side.is_left() {
-                                                    IconName::PanelRight
-                                                } else {
-                                                    IconName::PanelLeft
-                                                })
-                                                .tooltip(if self.sidebar_side.is_left() {
-                                                    "Переместить панель вправо"
-                                                } else {
-                                                    "Переместить панель влево"
-                                                })
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.toggle_sidebar_side(window, cx);
-                                                })),
                                         )
                                         .child(
                                             Button::new("settings")
@@ -298,15 +237,52 @@ impl GlyphApp {
                                                 ),
                                         )
                                         .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .truncate()
-                                                .child(format!(
-                                                    "id {} · {}",
-                                                    self.endpoint_short,
-                                                    self.user_status.as_str()
-                                                )),
+                                            h_flex()
+                                                .gap_1()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .truncate()
+                                                        .child(format!("id {}", self.endpoint_short)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child("·"),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .id("sidebar-status-pill")
+                                                        .gap_1()
+                                                        .items_center()
+                                                        .px_1()
+                                                        .rounded(cx.theme().radius)
+                                                        .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
+                                                        .cursor_pointer()
+                                                        .tooltip(|window, cx| {
+                                                            Tooltip::new("Быстрая смена статуса").build(window, cx)
+                                                        })
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            this.cycle_status(window, cx);
+                                                        }))
+                                                        .child(
+                                                            div()
+                                                                .size(px(6.))
+                                                                .rounded_full()
+                                                                .bg(self.user_status.color(cx)),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_medium()
+                                                                .text_color(self.user_status.color(cx))
+                                                                .child(self.user_status.as_str()),
+                                                        ),
+                                                ),
                                         ),
                                 ),
                         )

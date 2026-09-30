@@ -1,4 +1,4 @@
-use glyph_core::ChatKind;
+use glyph_core::{ChatKind, PresenceStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -15,10 +15,26 @@ impl GlyphApp {
 
         let title = active_chat.title.clone();
         let is_direct = active_chat.kind == ChatKind::Direct;
-        let is_peer_online = if is_direct {
-            active_chat.members.iter().any(|m| self.online.contains(m))
+        let (peer_dot_color, peer_status_text) = if is_direct {
+            let peer_id = active_chat.peer.or_else(|| {
+                active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
+            });
+            let is_online = peer_id.map(|p| self.online.contains(&p)).unwrap_or(false);
+            let presence = if is_online {
+                peer_id
+                    .and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p).map(|c| c.presence))
+                    .unwrap_or(PresenceStatus::Online)
+            } else {
+                PresenceStatus::Offline
+            };
+            match presence {
+                PresenceStatus::Online => (cx.theme().chart_bullish, "В сети · MLS"),
+                PresenceStatus::Busy => (cx.theme().danger, "Занят · MLS"),
+                PresenceStatus::Away => (cx.theme().warning, "Отошёл · MLS"),
+                PresenceStatus::Offline => (cx.theme().muted_foreground, "Не в сети · MLS"),
+            }
         } else {
-            false
+            (cx.theme().muted_foreground, "")
         };
         let member_count = active_chat.members.len().max(1);
 
@@ -33,14 +49,8 @@ impl GlyphApp {
             h_flex()
                 .gap_1()
                 .items_center()
-                .child(div().size(px(6.)).rounded_full().bg(if is_peer_online {
-                    cx.theme().chart_bullish
-                } else {
-                    cx.theme().muted_foreground
-                }))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                    if is_peer_online { "В сети · MLS" } else { "Не в сети · MLS" },
-                ))
+                .child(div().size(px(6.)).rounded_full().bg(peer_dot_color))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(peer_status_text))
                 .into_any_element()
         } else {
             div()
@@ -49,6 +59,8 @@ impl GlyphApp {
                 .child(format!("{member_count} участников · MLS"))
                 .into_any_element()
         };
+
+        let chat_id = active_chat.id;
 
         h_flex()
             .h(px(56.))
@@ -77,12 +89,12 @@ impl GlyphApp {
                             .child(subtitle_el),
                     ),
             )
-            .when(is_direct, |el| {
-                el.child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .when(is_direct, |el| {
+                        el.child(
                             Button::new("call")
                                 .ghost()
                                 .small()
@@ -105,9 +117,23 @@ impl GlyphApp {
                                     "Показать окно звонка"
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.start_call(true, cx))),
-                        ),
-                )
-            })
+                        )
+                    })
+                    .child(
+                        Button::new("delete-chat")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Trash)
+                            .tooltip(if is_direct {
+                                "Удалить диалог"
+                            } else {
+                                "Удалить группу"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.confirm_delete_chat(chat_id, window, cx);
+                            })),
+                    ),
+            )
             .into_any_element()
     }
 }

@@ -1,4 +1,4 @@
-use glyph_core::PresenceStatus;
+use glyph_core::{AppCommand, PresenceStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -36,15 +36,25 @@ impl GlyphApp {
         let bio = contact.as_ref().map(|c| c.bio.clone()).unwrap_or_default();
         let custom_status = contact.as_ref().map(|c| c.status.clone()).unwrap_or_default();
         let relay_url = contact.as_ref().and_then(|c| c.relay_url.clone());
-        let is_online = self.online.contains(&peer_id)
-            || contact
-                .as_ref()
-                .map(|c| c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy)
-                .unwrap_or(false);
+        let is_online = self.online.contains(&peer_id);
+        let presence = if is_online {
+            contact.as_ref().map(|c| c.presence).unwrap_or(PresenceStatus::Online)
+        } else {
+            PresenceStatus::Offline
+        };
         let endpoint_full = peer_id.to_string();
+        let has_contact = contact.is_some();
+        let commands = self.commands.clone();
 
         window.open_dialog(cx, move |dialog, _, cx| {
+            let (presence_color, presence_text) = match presence {
+                PresenceStatus::Online => (cx.theme().chart_bullish, "В сети"),
+                PresenceStatus::Busy => (cx.theme().danger, "Занят"),
+                PresenceStatus::Away => (cx.theme().warning, "Отошёл"),
+                PresenceStatus::Offline => (cx.theme().muted_foreground, "Не в сети"),
+            };
             let endpoint_full_clone = endpoint_full.clone();
+            let commands_del = commands.clone();
             dialog
                 .child(
                     DialogHeader::new()
@@ -68,24 +78,12 @@ impl GlyphApp {
                                     h_flex()
                                         .gap_1()
                                         .items_center()
-                                        .child(div().size(px(7.)).rounded_full().bg(if is_online {
-                                            cx.theme().chart_bullish
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        }))
+                                        .child(div().size(px(7.)).rounded_full().bg(presence_color))
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(if is_online {
-                                                    cx.theme().chart_bullish
-                                                } else {
-                                                    cx.theme().muted_foreground
-                                                })
-                                                .child(if is_online {
-                                                    "В сети"
-                                                } else {
-                                                    "Не в сети"
-                                                }),
+                                                .text_color(presence_color)
+                                                .child(presence_text),
                                         ),
                                 )
                                 .when(!custom_status.is_empty(), |el| {
@@ -192,12 +190,27 @@ impl GlyphApp {
                         ),
                 )
                 .footer(
-                    DialogFooter::new().child(
-                        Button::new("peer-close")
-                            .primary()
-                            .label("Закрыть")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ),
+                    DialogFooter::new()
+                        .when(has_contact, |footer| {
+                            footer.child(
+                                Button::new("delete-peer-contact")
+                                    .danger()
+                                    .outline()
+                                    .label("Удалить контакт")
+                                    .on_click(move |_, window, cx| {
+                                        let _ = commands_del
+                                            .try_send(AppCommand::DeleteContact(peer_id));
+                                        window.close_dialog(cx);
+                                        window.push_notification("Контакт удален", cx);
+                                    }),
+                            )
+                        })
+                        .child(
+                            Button::new("peer-close")
+                                .primary()
+                                .label("Закрыть")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
                 )
         });
     }
