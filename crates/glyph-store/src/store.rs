@@ -105,6 +105,38 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete_contact(&self, id: EndpointId) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(CONTACTS)?;
+            table.remove(id.as_bytes().as_slice())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn reset_all_contacts_presence(&self) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(CONTACTS)?;
+            let mut to_update = Vec::new();
+            for entry in table.iter()? {
+                let (_, v) = entry?;
+                let mut contact = decode_contact(v.value())?;
+                if contact.presence != PresenceStatus::Offline {
+                    contact.presence = PresenceStatus::Offline;
+                    to_update.push(contact);
+                }
+            }
+            for contact in to_update {
+                let bytes = encode_contact(&contact);
+                table.insert(contact.endpoint_id.as_bytes().as_slice(), bytes.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn get_contact(&self, id: EndpointId) -> Result<Option<ContactRecord>> {
         let tx = self.db.begin_read()?;
         let table = tx.open_table(CONTACTS)?;
@@ -266,6 +298,41 @@ impl Store {
             };
             if let Some(encoded) = updated {
                 chats.insert(chat_id.as_bytes().as_slice(), encoded.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_chat(&self, chat_id: ChatId) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut chats = tx.open_table(CHATS)?;
+            chats.remove(chat_id.as_bytes().as_slice())?;
+
+            let mut messages = tx.open_table(MESSAGES)?;
+            let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
+
+            let mut start = Vec::with_capacity(32 + 24);
+            start.extend_from_slice(&chat_id.0);
+            start.extend_from_slice(&[0u8; 24]);
+            let mut end = Vec::with_capacity(32 + 24);
+            end.extend_from_slice(&chat_id.0);
+            end.extend_from_slice(&[0xff; 24]);
+
+            let mut keys_to_remove = Vec::new();
+            for entry in messages.range(start.as_slice()..=end.as_slice())? {
+                let (k, _) = entry?;
+                keys_to_remove.push(k.value().to_vec());
+            }
+
+            for key in keys_to_remove {
+                if key.len() >= 56 {
+                    let mut id = [0u8; 16];
+                    id.copy_from_slice(&key[40..56]);
+                    by_id.remove(&id)?;
+                }
+                messages.remove(key.as_slice())?;
             }
         }
         tx.commit()?;
@@ -1014,6 +1081,92 @@ mod tests {
         let remaining = store.peek_outbox(peer).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].1, b"envelope-2");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_delete_chat_and_messages() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-delete-chat-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+
+        let chat = ChatRecord::direct(me, peer, "Alice".into());
+        store.upsert_chat(&chat).unwrap();
+
+        let msg_id = MessageId::new();
+        let msg = MessageRecord {
+            id: msg_id,
+            chat_id: chat.id,
+            sender: me,
+            body: "hello".into(),
+            timestamp_ms: 100,
+            status: MessageStatus::Sent,
+            outgoing: true,
+            attachments: Vec::new(),
+        };
+        store.insert_message(&msg).unwrap();
+
+        assert_eq!(store.chats().unwrap().len(), 1);
+        assert_eq!(store.messages(chat.id, 10).unwrap().len(), 1);
+        assert!(store.get_message(chat.id, msg_id).unwrap().is_some());
+        assert!(store.find_message(msg_id).unwrap().is_some());
+
+        // Delete the chat
+        store.delete_chat(chat.id).unwrap();
+
+        assert_eq!(store.chats().unwrap().len(), 0);
+        assert_eq!(store.messages(chat.id, 10).unwrap().len(), 0);
+        assert!(store.get_message(chat.id, msg_id).unwrap().is_none());
+        assert!(store.find_message(msg_id).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_delete_contact() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-delete-contact-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let peer = EndpointId([2u8; 32]);
+
+        let contact = ContactRecord::new(peer, "Bob".into());
+        store.upsert_contact(&contact).unwrap();
+        assert_eq!(store.contacts().unwrap().len(), 1);
+        assert!(store.get_contact(peer).unwrap().is_some());
+
+        store.delete_contact(peer).unwrap();
+        assert_eq!(store.contacts().unwrap().len(), 0);
+        assert!(store.get_contact(peer).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_reset_all_contacts_presence() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-reset-presence-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let peer1 = EndpointId([2u8; 32]);
+        let peer2 = EndpointId([3u8; 32]);
+
+        let mut c1 = ContactRecord::new(peer1, "Bob".into());
+        c1.presence = PresenceStatus::Online;
+        store.upsert_contact(&c1).unwrap();
+
+        let mut c2 = ContactRecord::new(peer2, "Alice".into());
+        c2.presence = PresenceStatus::Busy;
+        store.upsert_contact(&c2).unwrap();
+
+        assert_eq!(store.get_contact(peer1).unwrap().unwrap().presence, PresenceStatus::Online);
+        assert_eq!(store.get_contact(peer2).unwrap().unwrap().presence, PresenceStatus::Busy);
+
+        store.reset_all_contacts_presence().unwrap();
+
+        assert_eq!(store.get_contact(peer1).unwrap().unwrap().presence, PresenceStatus::Offline);
+        assert_eq!(store.get_contact(peer2).unwrap().unwrap().presence, PresenceStatus::Offline);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
