@@ -105,6 +105,7 @@ pub struct Preferences {
     pub layout_style: LayoutStyle,
     pub audio_input_device: String,
     pub audio_output_device: String,
+    pub server_url: String,
 }
 
 impl Default for Preferences {
@@ -121,6 +122,7 @@ impl Default for Preferences {
             layout_style: LayoutStyle::Seamless,
             audio_input_device: "default".to_string(),
             audio_output_device: "default".to_string(),
+            server_url: "http://127.0.0.1:8080".to_string(),
         }
     }
 }
@@ -1050,6 +1052,119 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                 "test",
                                 "level",
                             ]),
+                        ),
+                ),
+        )
+        .page(
+            SettingPage::new("Сервер и сеть")
+                .icon(IconName::Globe)
+                .description("Настройка облачного сервера Glyph, синхронизации чатов и P2P соединений.")
+                .group(
+                    SettingGroup::new()
+                        .title("Облачный сервер")
+                        .item(
+                            SettingItem::new(
+                                "URL сервера",
+                                SettingField::input(
+                                    |cx| Preferences::global(cx).server_url.clone().into(),
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.server_url = value.to_string();
+                                        });
+                                    },
+                                )
+                                .default_value(SharedString::from("http://127.0.0.1:8080")),
+                            )
+                            .description("Адрес сервера Glyph для доставки сообщений офлайн-пользователям и синхронизации истории.")
+                            .keywords([
+                                "сервер",
+                                "облако",
+                                "url",
+                                "server",
+                                "sync",
+                                "cloud",
+                                "хост",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Проверка связи",
+                                SettingField::render(|_, _, _cx| {
+                                    Button::new("btn-check-server-conn")
+                                        .outline()
+                                        .icon(IconName::Globe)
+                                        .label("Проверить сервер")
+                                        .on_click(|_, window, cx| {
+                                            let url = Preferences::global(cx).server_url.clone();
+                                            window.push_notification(format!("Проверка соединения с {url}…"), cx);
+                                            let handle = crate::updater::tokio_handle();
+                                            window
+                                                .spawn(cx, async move |cx| {
+                                                    let (tx, rx) = tokio::sync::oneshot::channel();
+                                                    handle.spawn(async move {
+                                                        let health_url = format!("{url}/api/health");
+                                                        let client = reqwest::Client::builder()
+                                                            .timeout(std::time::Duration::from_secs(3))
+                                                            .build();
+                                                        let ok = match client {
+                                                            Ok(c) => match c.get(&health_url).send().await {
+                                                                Ok(resp) => resp.status().is_success(),
+                                                                Err(_) => false,
+                                                            },
+                                                            Err(_) => false,
+                                                        };
+                                                        let _ = tx.send(ok);
+                                                    });
+
+                                                    let ok = rx.await.unwrap_or(false);
+                                                    let _ = cx.update(|window, cx| {
+                                                        if ok {
+                                                            window.push_notification("Сервер доступен и отвечает (200 OK)", cx);
+                                                        } else {
+                                                            window.push_notification("Сервер недоступен или вернул ошибку", cx);
+                                                        }
+                                                    });
+                                                })
+                                                .detach();
+                                        })
+                                }),
+                            )
+                            .description("Тестирование доступности HTTP API сервера Glyph.")
+                            .keywords(["пинг", "проверка", "тест", "ping", "test", "health"]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Архитектура доставки")
+                        .item(
+                            SettingItem::new(
+                                "Модель сети",
+                                SettingField::render(|_, _, cx| {
+                                    let theme = cx.theme();
+                                    v_flex()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .text_color(theme.chart_bullish)
+                                                        .child("Гибридная (Облако + P2P)"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground)
+                                                .child("E2EE чаты синхронизируются через сервер; голосовые звонки и секретные чаты — прямой P2P."),
+                                        )
+                                }),
+                            )
+                            .description("Обычные чаты шифруются MLS и хранятся на сервере для доставки на все ваши устройства. Звонки и секретные чаты не проходят через сервер.")
+                            .keywords(["p2p", "mls", "гибрид", "сеть", "e2ee", "network", "hybrid"]),
                         ),
                 ),
         )
@@ -1989,6 +2104,10 @@ fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
                 Some(ChatRecord {
                     id,
                     kind,
+                    chat_type: match kind {
+                        ChatKind::Direct => glyph_core::ChatType::CloudDirect,
+                        ChatKind::Group => glyph_core::ChatType::CloudGroup,
+                    },
                     title: c.title.clone(),
                     peer,
                     members,
@@ -1996,6 +2115,7 @@ fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
                     last_message_ms: c.last_message_ms,
                     last_preview: c.last_preview.clone(),
                     unread: c.unread,
+                    last_seq_id: 0,
                 })
             })
             .collect()
@@ -2067,6 +2187,7 @@ mod tests {
             layout_style: LayoutStyle::Card,
             audio_input_device: "custom-mic".into(),
             audio_output_device: "custom-speaker".into(),
+            server_url: "http://127.0.0.1:8080".into(),
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();
@@ -2088,6 +2209,7 @@ mod tests {
         let parsed: Preferences = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(parsed.audio_input_device, "default");
         assert_eq!(parsed.audio_output_device, "default");
+        assert_eq!(parsed.server_url, "http://127.0.0.1:8080");
     }
 
     #[test]

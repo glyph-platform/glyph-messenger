@@ -12,6 +12,7 @@ capnp.workspace = true
 data-encoding.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+serde.workspace = true
 
 [build-dependencies]
 capnpc.workspace = true

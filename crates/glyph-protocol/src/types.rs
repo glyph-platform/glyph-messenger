@@ -3,6 +3,72 @@ use crate::ids::{BlobHash, CallId, ChatId, EndpointId, MessageId};
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const ALPN: &[u8] = b"glyph/dm/1";
 pub const CALL_ALPN: &[u8] = b"glyph/call/1";
+pub const SECRET_ALPN: &[u8] = b"glyph/secret/1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ChatType {
+    CloudDirect,
+    CloudGroup,
+    P2PSecret,
+}
+
+impl Default for ChatType {
+    fn default() -> Self {
+        Self::CloudDirect
+    }
+}
+
+impl ChatType {
+    pub fn is_cloud(&self) -> bool {
+        matches!(self, Self::CloudDirect | Self::CloudGroup)
+    }
+
+    pub fn is_secret(&self) -> bool {
+        matches!(self, Self::P2PSecret)
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::CloudDirect => "cloud_direct",
+            Self::CloudGroup => "cloud_group",
+            Self::P2PSecret => "p2p_secret",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChatCursor {
+    pub chat_id: ChatId,
+    pub last_seq_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ServerEnvelope {
+    pub seq_id: u64,
+    pub chat_id: ChatId,
+    pub sender: EndpointId,
+    pub timestamp_ms: u64,
+    pub ciphertext: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SyncRequest {
+    pub device_id: EndpointId,
+    pub cursors: Vec<ChatCursor>,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SyncResponse {
+    pub envelopes: Vec<ServerEnvelope>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeyPackageUpload {
+    pub endpoint_id: EndpointId,
+    pub key_packages: Vec<Vec<u8>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresenceStatus {

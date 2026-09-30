@@ -13,6 +13,7 @@ glyph-crypto.workspace = true
 glyph-net.workspace = true
 glyph-protocol.workspace = true
 glyph-store.workspace = true
+glyph-sync.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

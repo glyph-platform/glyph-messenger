@@ -1,0 +1,27 @@
+[package]
+name = "glyph-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Sync and delivery server for the Glyph messenger"
+
+[[bin]]
+name = "glyph-server"
+path = "src/main.rs"
+
+[dependencies]
+glyph-protocol.workspace = true
+glyph-crypto.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+redb.workspace = true
+bytes.workspace = true
+data-encoding.workspace = true
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors", "trace"] }

@@ -15,6 +15,12 @@ impl GlyphApp {
 
         let title = active_chat.title.clone();
         let is_direct = active_chat.kind == ChatKind::Direct;
+        let chat_mode_tag = match active_chat.chat_type {
+            glyph_core::ChatType::CloudDirect => "Облако · MLS",
+            glyph_core::ChatType::CloudGroup => "Облако · MLS",
+            glyph_core::ChatType::P2PSecret => "Секретный P2P",
+        };
+
         let (peer_dot_color, peer_status_text) = if is_direct {
             let peer_id = active_chat.peer.or_else(|| {
                 active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
@@ -28,13 +34,13 @@ impl GlyphApp {
                 PresenceStatus::Offline
             };
             match presence {
-                PresenceStatus::Online => (cx.theme().chart_bullish, "В сети · MLS"),
-                PresenceStatus::Busy => (cx.theme().danger, "Занят · MLS"),
-                PresenceStatus::Away => (cx.theme().warning, "Отошёл · MLS"),
-                PresenceStatus::Offline => (cx.theme().muted_foreground, "Не в сети · MLS"),
+                PresenceStatus::Online => (cx.theme().chart_bullish, format!("В сети · {chat_mode_tag}")),
+                PresenceStatus::Busy => (cx.theme().danger, format!("Занят · {chat_mode_tag}")),
+                PresenceStatus::Away => (cx.theme().warning, format!("Отошёл · {chat_mode_tag}")),
+                PresenceStatus::Offline => (cx.theme().muted_foreground, format!("Не в сети · {chat_mode_tag}")),
             }
         } else {
-            (cx.theme().muted_foreground, "")
+            (cx.theme().muted_foreground, "".to_string())
         };
         let member_count = active_chat.members.len().max(1);
 
@@ -56,7 +62,7 @@ impl GlyphApp {
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!("{member_count} участников · MLS"))
+                .child(format!("{member_count} участников · {chat_mode_tag}"))
                 .into_any_element()
         };
 

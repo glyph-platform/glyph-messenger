@@ -18,11 +18,13 @@ use gpui_kit::{
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
 
+use crate::app::pages::AppPage;
 use crate::app::status::UserStatus;
 use crate::call_window::{CallViewModel, open_call_window};
 
 pub struct GlyphApp {
     pub(crate) commands: mpsc::Sender<AppCommand>,
+    pub(crate) current_page: AppPage,
     pub(crate) ticket: String,
     pub(crate) display_name: String,
     pub(crate) endpoint_short: String,
@@ -49,6 +51,7 @@ pub struct GlyphApp {
     pub(crate) call: CallPhase,
     pub(crate) call_model: Entity<CallViewModel>,
     pub(crate) call_window: Option<AnyWindowHandle>,
+    pub(crate) sync_status: glyph_core::SyncState,
     pub(crate) _tray: Option<TrayItem>,
     pub(crate) _subscriptions: Vec<Subscription>,
 }
@@ -117,6 +120,7 @@ impl GlyphApp {
 
         Self {
             commands,
+            current_page: AppPage::Chats,
             ticket: String::new(),
             display_name: "anon".into(),
             endpoint_short: String::new(),
@@ -143,6 +147,7 @@ impl GlyphApp {
             call: CallPhase::Idle,
             call_model,
             call_window: None,
+            sync_status: glyph_core::SyncState::Offline,
             _tray: None,
             _subscriptions: subscriptions,
         }
@@ -238,6 +243,9 @@ impl GlyphApp {
             AppEvent::Typing { is_typing, .. } => {
                 self.typing = if is_typing { Some("печатает…".into()) } else { None };
             }
+            AppEvent::SyncStatus(status) => {
+                self.sync_status = status;
+            }
             AppEvent::Error(msg) => {
                 self.status = msg.into();
             }
@@ -298,10 +306,23 @@ impl GlyphApp {
         cx.notify();
     }
 
-    pub fn select_chat(&mut self, id: ChatId, cx: &mut Context<Self>) {
+    pub fn select_chat(&mut self, id: ChatId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current_page != AppPage::Chats {
+            self.close_settings(cx);
+        }
         self.active = Some(id);
         self.messages.clear();
         let _ = self.commands.try_send(AppCommand::OpenChat(id));
+        if let Some(chat) = self.chats.iter().find(|c| c.id == id) {
+            let placeholder = if chat.chat_type == glyph_core::ChatType::P2PSecret {
+                "Секретный P2P чат (сообщения не сохраняются на сервере)…"
+            } else {
+                "Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)"
+            };
+            self.composer.update(cx, |comp, cx| {
+                comp.set_placeholder(placeholder, window, cx);
+            });
+        }
         cx.notify();
     }
 

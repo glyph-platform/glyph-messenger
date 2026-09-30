@@ -5,7 +5,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::form::Field;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{Context, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::state::GlyphApp;
@@ -60,10 +60,6 @@ impl GlyphApp {
                                                     .p_2()
                                                     .rounded(cx.theme().radius)
                                                     .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
-                                                    .on_click(move |_, window, cx| {
-                                                        let _ = cmd.try_send(AppCommand::StartDirectChat { peer });
-                                                        window.close_dialog(cx);
-                                                    })
                                                     .child(
                                                         h_flex()
                                                             .gap_2()
@@ -75,9 +71,30 @@ impl GlyphApp {
                                                         h_flex()
                                                             .gap_1()
                                                             .items_center()
-                                                            .text_color(cx.theme().muted_foreground)
-                                                            .child(Icon::new(IconName::MessageSquare).small())
-                                                            .child(div().text_xs().child("Написать")),
+                                                            .child({
+                                                                let cmd = cmd.clone();
+                                                                Button::new(format!("cloud-{}", peer.fmt_short()))
+                                                                    .ghost()
+                                                                    .small()
+                                                                    .icon(IconName::MessageSquare)
+                                                                    .tooltip("Облачный чат (E2EE)")
+                                                                    .on_click(move |_, window, cx| {
+                                                                        let _ = cmd.try_send(AppCommand::StartDirectChat { peer });
+                                                                        window.close_dialog(cx);
+                                                                    })
+                                                            })
+                                                            .child({
+                                                                let cmd = cmd.clone();
+                                                                Button::new(format!("secret-{}", peer.fmt_short()))
+                                                                    .ghost()
+                                                                    .small()
+                                                                    .icon(IconName::Lock)
+                                                                    .tooltip("Секретный P2P чат")
+                                                                    .on_click(move |_, window, cx| {
+                                                                        let _ = cmd.try_send(AppCommand::StartSecretChat { peer });
+                                                                        window.close_dialog(cx);
+                                                                    })
+                                                            }),
                                                     )
                                             })),
                                     ),

@@ -72,6 +72,7 @@ impl ContactRecord {
 pub struct ChatRecord {
     pub id: ChatId,
     pub kind: ChatKind,
+    pub chat_type: glyph_protocol::ChatType,
     pub title: String,
     pub peer: Option<EndpointId>,
     pub members: Vec<EndpointId>,
@@ -79,6 +80,7 @@ pub struct ChatRecord {
     pub last_message_ms: u64,
     pub last_preview: String,
     pub unread: u32,
+    pub last_seq_id: u64,
 }
 
 impl ChatRecord {
@@ -86,6 +88,7 @@ impl ChatRecord {
         Self {
             id: ChatId::direct(me, peer),
             kind: ChatKind::Direct,
+            chat_type: glyph_protocol::ChatType::CloudDirect,
             title,
             peer: Some(peer),
             members: vec![me, peer],
@@ -93,6 +96,23 @@ impl ChatRecord {
             last_message_ms: 0,
             last_preview: String::new(),
             unread: 0,
+            last_seq_id: 0,
+        }
+    }
+
+    pub fn secret(me: EndpointId, peer: EndpointId, title: String) -> Self {
+        Self {
+            id: ChatId::secret(me, peer),
+            kind: ChatKind::Direct,
+            chat_type: glyph_protocol::ChatType::P2PSecret,
+            title,
+            peer: Some(peer),
+            members: vec![me, peer],
+            created_ms: unix_now_ms(),
+            last_message_ms: 0,
+            last_preview: String::new(),
+            unread: 0,
+            last_seq_id: 0,
         }
     }
 
@@ -100,6 +120,7 @@ impl ChatRecord {
         Self {
             id,
             kind: ChatKind::Group,
+            chat_type: glyph_protocol::ChatType::CloudGroup,
             title,
             peer: None,
             members,
@@ -107,6 +128,7 @@ impl ChatRecord {
             last_message_ms: 0,
             last_preview: String::new(),
             unread: 0,
+            last_seq_id: 0,
         }
     }
 }

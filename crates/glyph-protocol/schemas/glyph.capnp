@@ -172,3 +172,39 @@ struct InviteTicket {
   issuedMs @5 :UInt64;
   signature @6 :Data;
 }
+
+enum ChatType {
+  cloudDirect @0;
+  cloudGroup @1;
+  p2pSecret @2;
+}
+
+struct ChatCursor {
+  chatId @0 :Data;
+  lastSeqId @1 :UInt64;
+}
+
+struct ServerEnvelope {
+  seqId @0 :UInt64;
+  chatId @1 :Data;
+  sender @2 :Data;
+  timestampMs @3 :UInt64;
+  ciphertext @4 :Data;
+}
+
+struct SyncRequest {
+  deviceId @0 :Data;
+  cursors @1 :List(ChatCursor);
+  limit @2 :UInt32;
+}
+
+struct SyncResponse {
+  envelopes @0 :List(ServerEnvelope);
+  hasMore @1 :Bool;
+}
+
+struct KeyPackageUpload {
+  endpointId @0 :Data;
+  keyPackages @1 :List(Data);
+}
+

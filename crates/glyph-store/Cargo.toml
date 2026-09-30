@@ -11,3 +11,4 @@ glyph-protocol.workspace = true
 redb.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+serde.workspace = true

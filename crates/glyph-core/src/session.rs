@@ -1,6 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use glyph_crypto::{Identity, MlsEngine, MlsPlaintext};
 use glyph_net::{NetEvent, Node, NodeConfig};
@@ -11,6 +11,7 @@ use glyph_protocol::{
 use glyph_store::{
     ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile, Store,
 };
+use glyph_sync::{SyncClient, SyncConfig, SyncEvent, SyncState};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -49,6 +50,16 @@ impl Session {
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let endpoint_id = node.endpoint_id;
 
+        let server_url = std::env::var("GLYPH_SERVER_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
+        let sync_client = Arc::new(SyncClient::new(SyncConfig {
+            server_url,
+            device_id: node.endpoint_id,
+            poll_interval: std::time::Duration::from_millis(1500),
+        }));
+        let (sync_tx, sync_rx) = async_channel::bounded(128);
+        let _sync_handle = sync_client.clone().spawn_worker(store.clone(), sync_tx);
+
         tokio::spawn(run(RunState {
             identity,
             store,
@@ -61,6 +72,8 @@ impl Session {
             data_dir: data_dir.clone(),
             call: CallPhase::Idle,
             active_chat: None,
+            sync_client,
+            sync_rx,
         }));
 
         Ok(Self { events: app_rx, cmd_tx, endpoint_id, data_dir })
@@ -83,6 +96,8 @@ struct RunState {
     data_dir: PathBuf,
     call: CallPhase,
     active_chat: Option<ChatId>,
+    sync_client: Arc<SyncClient>,
+    sync_rx: async_channel::Receiver<SyncEvent>,
 }
 
 async fn run(mut state: RunState) {
@@ -95,6 +110,12 @@ async fn run(mut state: RunState) {
                     Err(_) => break,
                 }
             }
+            sync_event = state.sync_rx.recv() => {
+                match sync_event {
+                    Ok(ev) => handle_sync(&mut state, ev).await,
+                    Err(_) => {},
+                }
+            }
             cmd = state.cmd_rx.recv() => {
                 match cmd {
                     Some(AppCommand::Shutdown) => {
@@ -105,6 +126,57 @@ async fn run(mut state: RunState) {
                     None => break,
                 }
             }
+        }
+    }
+}
+
+async fn handle_sync(state: &mut RunState, event: SyncEvent) {
+    match event {
+        SyncEvent::StatusChanged(status) => {
+            let _ = state.app_tx.send(AppEvent::SyncStatus(status)).await;
+            if status == SyncState::Connected {
+                if let Ok(pkg) = state.mls.key_package() {
+                    let _ = state.sync_client.upload_key_packages(vec![pkg]).await;
+                }
+            }
+        }
+        SyncEvent::EnvelopesReceived(envelopes) => {
+            let my_id = state.identity.endpoint_id();
+            for env in envelopes {
+                if env.sender == my_id {
+                    continue;
+                }
+                if state.mls.has_group(env.chat_id) {
+                    let _ = ingest_mls(state, env.sender, env.chat_id, env.ciphertext, Vec::new()).await;
+                } else if let Ok(payload) = glyph_protocol::decode_payload(&env.ciphertext) {
+                    match payload {
+                        Payload::Chat { chat_id, message_id, body, attachments, .. } => {
+                            handle_incoming_chat(
+                                state,
+                                env.sender,
+                                chat_id,
+                                message_id,
+                                body,
+                                attachments,
+                                env.timestamp_ms,
+                                false,
+                            )
+                            .await;
+                        }
+                        Payload::Receipt { message_id, kind } => {
+                            handle_receipt_or_ack(state, message_id, kind).await;
+                        }
+                        Payload::Ack { message_id } => {
+                            handle_receipt_or_ack(state, message_id, ReceiptKind::Delivered).await;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            emit_chats(state).await;
+        }
+        SyncEvent::Error(err) => {
+            warn!(%err, "Sync error");
         }
     }
 }
@@ -367,6 +439,18 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
             }
         },
+        AppCommand::StartSecretChat { peer } => match start_secret_chat(state, peer).await {
+            Ok(chat_id) => {
+                state.active_chat = Some(chat_id);
+                let _ = state.store.mark_chat_read(chat_id);
+                let _ = state.app_tx.send(AppEvent::ChatOpened(chat_id)).await;
+                emit_snapshot(state).await;
+                emit_messages(state, chat_id).await;
+            }
+            Err(err) => {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        },
         AppCommand::SendText { chat_id, body } => {
             if let Err(err) = send_text(state, chat_id, body).await {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
@@ -522,6 +606,15 @@ async fn start_direct_chat(state: &mut RunState, peer: EndpointId) -> Result<Cha
     let name =
         state.store.get_contact(peer)?.map(|c| c.display_name).unwrap_or_else(|| peer.fmt_short());
     let chat = ChatRecord::direct(state.identity.endpoint_id(), peer, name);
+    state.store.upsert_chat(&chat)?;
+    Ok(chat.id)
+}
+
+async fn start_secret_chat(state: &mut RunState, peer: EndpointId) -> Result<ChatId> {
+    let name =
+        state.store.get_contact(peer)?.map(|c| c.display_name).unwrap_or_else(|| peer.fmt_short());
+    let title = format!("🔒 {}", name);
+    let chat = ChatRecord::secret(state.identity.endpoint_id(), peer, title);
     state.store.upsert_chat(&chat)?;
     Ok(chat.id)
 }
@@ -818,17 +911,40 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
     } else {
         match &payload {
             Payload::Chat { .. } => {
-                return Err(CoreError::MlsNotReady(chat.id));
+                if chat.chat_type.is_cloud() {
+                    payload
+                } else {
+                    return Err(CoreError::MlsNotReady(chat.id));
+                }
             }
             _ => {
-                if chat.kind == ChatKind::Group {
+                if chat.kind == ChatKind::Group && !chat.chat_type.is_cloud() {
                     return Err(CoreError::MlsNotReady(chat.id));
                 }
                 payload
             }
         }
     };
-    send_payload(state, chat, to_send).await?;
+
+    if chat.chat_type.is_cloud() {
+        let ciphertext = match &to_send {
+            Payload::Mls { wire, .. } => wire.clone(),
+            other => glyph_protocol::encode_payload(other).map_err(CoreError::from)?,
+        };
+        let env = glyph_protocol::ServerEnvelope {
+            seq_id: 0,
+            chat_id: chat.id,
+            sender: state.identity.endpoint_id(),
+            timestamp_ms: unix_now_ms(),
+            ciphertext,
+        };
+        if let Ok(saved) = state.sync_client.send_envelope(env).await {
+            let _ = state.store.update_sync_cursor(chat.id, saved.seq_id);
+            let _ = state.store.set_chat_seq_id(chat.id, saved.seq_id);
+        }
+    } else {
+        send_payload(state, chat, to_send).await?;
+    }
     Ok(())
 }
 

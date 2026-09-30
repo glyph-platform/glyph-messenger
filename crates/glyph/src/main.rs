@@ -31,6 +31,11 @@ gpui_kit::assets::icon_assets!(
         Minimize,
         Volume2,
         VolumeX,
+        Cloud,
+        CloudOff,
+        Lock,
+        Shield,
+        RefreshCw,
     ]
 );
 

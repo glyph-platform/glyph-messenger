@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glyph_crypto::Identity;
-use glyph_protocol::{ALPN, CALL_ALPN, ChatId, EndpointId, InviteTicket};
+use glyph_protocol::{ALPN, CALL_ALPN, ChatId, EndpointId, InviteTicket, SECRET_ALPN};
 use iroh::Endpoint;
 use iroh::endpoint::presets;
 use iroh::protocol::Router;
@@ -39,6 +39,7 @@ impl Node {
             .alpns(vec![
                 ALPN.to_vec(),
                 CALL_ALPN.to_vec(),
+                SECRET_ALPN.to_vec(),
                 iroh_gossip::ALPN.to_vec(),
                 iroh_blobs::ALPN.to_vec(),
             ])
@@ -67,6 +68,7 @@ impl Node {
 
         let router = Router::builder(endpoint.clone())
             .accept(ALPN, dm.clone())
+            .accept(SECRET_ALPN, dm.clone())
             .accept(CALL_ALPN, calls.clone())
             .accept(iroh_gossip::ALPN, gossip)
             .accept(iroh_blobs::ALPN, blobs_proto)

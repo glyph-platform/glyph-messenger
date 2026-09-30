@@ -1,10 +1,12 @@
 pub mod actions;
 pub mod components;
 pub mod dialogs;
+pub mod pages;
 pub mod state;
 pub mod status;
 
 pub use actions::*;
+pub use pages::*;
 pub use state::*;
 #[allow(unused_imports)]
 pub use status::*;
@@ -257,7 +259,10 @@ impl Render for GlyphApp {
                 cx.listener(|this, _: &OpenProfile, window, cx| this.open_profile(window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
+                cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CloseSettings, _, cx| this.close_settings(cx)),
             )
             .on_action(cx.listener(|this, _: &AttachFile, _, cx| this.pick_media(cx)))
             .on_action(cx.listener(|this, _: &StartCall, _, cx| this.start_call(false, cx)))
@@ -265,7 +270,10 @@ impl Render for GlyphApp {
                 cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
             )
             .child(self.render_title_bar(cx))
-            .child(self.render_main_layout(window, cx))
+            .child(match self.current_page {
+                AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
+                AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
+            })
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))
             .children(Root::render_dialog_layer(window, cx))

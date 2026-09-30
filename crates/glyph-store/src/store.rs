@@ -13,6 +13,7 @@ const MESSAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("messages")
 const MESSAGE_BY_ID: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("message_by_id");
 const OUTBOX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("outbox");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
+const SYNC_CURSORS: TableDefinition<&[u8], u64> = TableDefinition::new("sync_cursors");
 
 static OUTBOX_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -43,6 +44,7 @@ impl Store {
             let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
             let _ = tx.open_table(OUTBOX)?;
             let _ = tx.open_table(META)?;
+            let _ = tx.open_table(SYNC_CURSORS)?;
 
             // Auto-index existing messages if the index is empty but messages exist
             if by_id.is_empty()? && !messages.is_empty()? {
@@ -292,6 +294,63 @@ impl Store {
                     .map(|existing| {
                         let mut chat = decode_chat(existing.value())?;
                         chat.unread = 0;
+                        Ok::<_, StoreError>(encode_chat(&chat))
+                    })
+                    .transpose()?
+            };
+            if let Some(encoded) = updated {
+                chats.insert(chat_id.as_bytes().as_slice(), encoded.as_slice())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_sync_cursor(&self, chat_id: ChatId) -> Result<u64> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(SYNC_CURSORS)?;
+        match table.get(chat_id.as_bytes().as_slice())? {
+            Some(v) => Ok(v.value()),
+            None => Ok(0),
+        }
+    }
+
+    pub fn update_sync_cursor(&self, chat_id: ChatId, seq_id: u64) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut table = tx.open_table(SYNC_CURSORS)?;
+            table.insert(chat_id.as_bytes().as_slice(), seq_id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn all_sync_cursors(&self) -> Result<Vec<glyph_protocol::ChatCursor>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(SYNC_CURSORS)?;
+        let mut cursors = Vec::new();
+        for entry in table.iter()? {
+            let (k, v) = entry?;
+            if let Ok(chat_id) = ChatId::from_slice(k.value()) {
+                cursors.push(glyph_protocol::ChatCursor {
+                    chat_id,
+                    last_seq_id: v.value(),
+                });
+            }
+        }
+        Ok(cursors)
+    }
+
+    pub fn set_chat_seq_id(&self, chat_id: ChatId, seq_id: u64) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut chats = tx.open_table(CHATS)?;
+            let updated = {
+                chats
+                    .get(chat_id.as_bytes().as_slice())?
+                    .map(|existing| {
+                        let mut chat = decode_chat(existing.value())?;
+                        chat.last_seq_id = seq_id;
                         Ok::<_, StoreError>(encode_chat(&chat))
                     })
                     .transpose()?
@@ -623,6 +682,12 @@ fn encode_chat(c: &ChatRecord) -> Vec<u8> {
     buf.extend_from_slice(&c.last_message_ms.to_le_bytes());
     put_str(&mut buf, &c.last_preview);
     buf.extend_from_slice(&c.unread.to_le_bytes());
+    buf.push(match c.chat_type {
+        glyph_protocol::ChatType::CloudDirect => 0,
+        glyph_protocol::ChatType::CloudGroup => 1,
+        glyph_protocol::ChatType::P2PSecret => 2,
+    });
+    buf.extend_from_slice(&c.last_seq_id.to_le_bytes());
     buf
 }
 
@@ -645,16 +710,40 @@ fn decode_chat(bytes: &[u8]) -> Result<ChatRecord> {
         members
             .push(EndpointId::from_slice(r.bytes()?).map_err(|_| StoreError::Corrupt("member"))?);
     }
+    let created_ms = r.u64()?;
+    let last_message_ms = r.u64()?;
+    let last_preview = r.str()?.to_string();
+    let unread = r.u32()?;
+    let chat_type = if r.has_remaining() {
+        match r.u8()? {
+            0 => glyph_protocol::ChatType::CloudDirect,
+            1 => glyph_protocol::ChatType::CloudGroup,
+            2 => glyph_protocol::ChatType::P2PSecret,
+            _ => glyph_protocol::ChatType::CloudDirect,
+        }
+    } else {
+        match kind {
+            ChatKind::Direct => glyph_protocol::ChatType::CloudDirect,
+            ChatKind::Group => glyph_protocol::ChatType::CloudGroup,
+        }
+    };
+    let last_seq_id = if r.has_remaining() {
+        r.u64()?
+    } else {
+        0
+    };
     Ok(ChatRecord {
         id,
         kind,
+        chat_type,
         title,
         peer,
         members,
-        created_ms: r.u64()?,
-        last_message_ms: r.u64()?,
-        last_preview: r.str()?.to_string(),
-        unread: r.u32()?,
+        created_ms,
+        last_message_ms,
+        last_preview,
+        unread,
+        last_seq_id,
     })
 }
 
@@ -1140,6 +1229,41 @@ mod tests {
         store.delete_contact(peer).unwrap();
         assert_eq!(store.contacts().unwrap().len(), 0);
         assert!(store.get_contact(peer).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_chat_types_and_sync_cursors() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-sync-cursors-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([1u8; 32]);
+        let peer = EndpointId([2u8; 32]);
+
+        let cloud_chat = ChatRecord::direct(me, peer, "Cloud Alice".into());
+        assert_eq!(cloud_chat.chat_type, glyph_protocol::ChatType::CloudDirect);
+        store.upsert_chat(&cloud_chat).unwrap();
+
+        let secret_chat = ChatRecord::secret(me, peer, "Secret Alice".into());
+        assert_eq!(secret_chat.chat_type, glyph_protocol::ChatType::P2PSecret);
+        store.upsert_chat(&secret_chat).unwrap();
+
+        // Check sync cursor
+        assert_eq!(store.get_sync_cursor(cloud_chat.id).unwrap(), 0);
+        store.update_sync_cursor(cloud_chat.id, 42).unwrap();
+        assert_eq!(store.get_sync_cursor(cloud_chat.id).unwrap(), 42);
+
+        // Check seq_id update
+        store.set_chat_seq_id(cloud_chat.id, 42).unwrap();
+        let retrieved = store.get_chat(cloud_chat.id).unwrap().unwrap();
+        assert_eq!(retrieved.last_seq_id, 42);
+        assert_eq!(retrieved.chat_type, glyph_protocol::ChatType::CloudDirect);
+
+        let cursors = store.all_sync_cursors().unwrap();
+        assert_eq!(cursors.len(), 1);
+        assert_eq!(cursors[0].chat_id, cloud_chat.id);
+        assert_eq!(cursors[0].last_seq_id, 42);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -49,6 +49,49 @@ impl GlyphApp {
                             ),
                     )
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
+                    .child({
+                        let (sync_label, sync_color, sync_tooltip) = match self.sync_status {
+                            glyph_core::SyncState::Connected => (
+                                "Облако: Онлайн",
+                                cx.theme().chart_bullish,
+                                "Подключено к серверу синхронизации",
+                            ),
+                            glyph_core::SyncState::Syncing { .. } => (
+                                "Синхронизация…",
+                                cx.theme().primary,
+                                "Загрузка сообщений с сервера",
+                            ),
+                            glyph_core::SyncState::Reconnecting => (
+                                "Подключение…",
+                                cx.theme().warning,
+                                "Повторное подключение к серверу",
+                            ),
+                            glyph_core::SyncState::Offline => (
+                                "Облако: Офлайн",
+                                cx.theme().muted_foreground,
+                                "Сервер недоступен (сообщения сохраняются в локальный outbox)",
+                            ),
+                        };
+                        h_flex()
+                            .id("titlebar-sync-chip")
+                            .gap_1_5()
+                            .items_center()
+                            .px_1_5()
+                            .py_0p5()
+                            .rounded(cx.theme().radius)
+                            .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(sync_tooltip).build(window, cx)
+                            })
+                            .child(div().size(px(6.)).rounded_full().bg(sync_color))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(sync_label),
+                            )
+                    })
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
                     .child(
                         div()
                             .text_xs()

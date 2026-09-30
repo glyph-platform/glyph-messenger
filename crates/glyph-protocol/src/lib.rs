@@ -25,6 +25,7 @@ pub use ids::{
     MessageId, NONCE_LEN, SIGNATURE_LEN,
 };
 pub use types::{
-    ALPN, Attachment, CALL_ALPN, CallMedia, Envelope, InviteTicket, PROTOCOL_VERSION, Payload,
-    PresenceStatus, ReceiptKind, unix_now_ms,
+    ALPN, Attachment, CALL_ALPN, CallMedia, ChatCursor, ChatType, Envelope, InviteTicket,
+    KeyPackageUpload, PROTOCOL_VERSION, Payload, PresenceStatus, ReceiptKind, SECRET_ALPN,
+    ServerEnvelope, SyncRequest, SyncResponse, unix_now_ms,
 };

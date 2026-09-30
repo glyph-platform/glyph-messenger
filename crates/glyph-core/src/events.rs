@@ -73,6 +73,7 @@ pub enum AppEvent {
     Call(CallPhase),
     VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
+    SyncStatus(glyph_sync::SyncState),
     Error(String),
 }
 
@@ -102,6 +103,9 @@ pub enum AppCommand {
     },
     AddContact(InviteTicket),
     StartDirectChat {
+        peer: EndpointId,
+    },
+    StartSecretChat {
         peer: EndpointId,
     },
     SendText {

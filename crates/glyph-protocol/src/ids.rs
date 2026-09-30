@@ -13,22 +13,22 @@ pub const HASH_LEN: usize = 32;
 pub const SIGNATURE_LEN: usize = 64;
 
 /// 32-byte iroh endpoint id / ed25519 public key.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct EndpointId(pub [u8; ENDPOINT_ID_LEN]);
 
 /// Deterministic 1:1 chat id, or random gossip topic for groups.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ChatId(pub [u8; CHAT_ID_LEN]);
 
 /// Time-ordered UUID v7 stored as 16 raw bytes.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MessageId(pub [u8; MESSAGE_ID_LEN]);
 
 /// Random 16-byte call identifier, unique per ringing session.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CallId(pub [u8; MESSAGE_ID_LEN]);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BlobHash(pub [u8; HASH_LEN]);
 
 impl EndpointId {
@@ -55,6 +55,16 @@ impl ChatId {
         let (lo, hi) = if a.0 <= b.0 { (a.0, b.0) } else { (b.0, a.0) };
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"glyph-dm-v1");
+        hasher.update(&lo);
+        hasher.update(&hi);
+        Self(*hasher.finalize().as_bytes())
+    }
+
+    /// Secret P2P chat id: `blake3("glyph-secret-v1" || min(a,b) || max(a,b))`.
+    pub fn secret(a: EndpointId, b: EndpointId) -> Self {
+        let (lo, hi) = if a.0 <= b.0 { (a.0, b.0) } else { (b.0, a.0) };
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"glyph-secret-v1");
         hasher.update(&lo);
         hasher.update(&hi);
         Self(*hasher.finalize().as_bytes())

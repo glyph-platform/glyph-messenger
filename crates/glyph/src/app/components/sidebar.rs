@@ -61,32 +61,62 @@ impl GlyphApp {
                     (cx.theme().muted_foreground, false)
                 };
                 let unread = chat.unread;
-                let icon_name = match chat.kind {
-                    ChatKind::Direct => IconName::User,
-                    ChatKind::Group => IconName::Users,
+                let is_secret = chat.chat_type == glyph_core::ChatType::P2PSecret;
+                let icon_name = if is_secret {
+                    IconName::Lock
+                } else {
+                    match chat.kind {
+                        ChatKind::Direct => IconName::User,
+                        ChatKind::Group => IconName::Users,
+                    }
                 };
                 let app = app_view.clone();
+                let maybe_peer = chat.peer;
                 menu = menu.child(
                     SidebarMenuItem::new(chat.title.clone())
                         .active(selected)
                         .icon(icon_name)
-                        .on_click(cx.listener(move |this, _, _, cx| this.select_chat(id, cx)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.select_chat(id, window, cx)))
                         .context_menu(move |menu, _, _| {
                             let app = app.clone();
-                            menu.item(
+                            let del_app = app.clone();
+                            let mut m = menu;
+                            if let Some(peer) = maybe_peer
+                                && !is_secret
+                            {
+                                m = m.item(
+                                    PopupMenuItem::new("Секретный P2P чат")
+                                        .icon(IconName::Lock)
+                                        .on_click(move |_, _, cx| {
+                                            app.update(cx, |this, _| {
+                                                let _ = this.commands.try_send(glyph_core::AppCommand::StartSecretChat { peer });
+                                            });
+                                        }),
+                                );
+                            }
+                            m.item(
                                 PopupMenuItem::new("Удалить чат")
                                     .icon(IconName::Trash)
                                     .on_click(move |_, window, cx| {
-                                        app.update(cx, |this, cx| {
+                                        del_app.update(cx, |this, cx| {
                                             this.confirm_delete_chat(id, window, cx);
                                         });
                                     }),
                             )
                         })
-                        .suffix(move |_, _| {
+                        .suffix(move |_, cx| {
                             h_flex()
                                 .gap_1()
                                 .items_center()
+                                .when(is_secret, |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().primary)
+                                            .child("P2P"),
+                                    )
+                                })
                                 .when(is_present, |el| {
                                     el.child(
                                         div().size(px(6.)).rounded_full().bg(presence_dot_color),
