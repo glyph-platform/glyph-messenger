@@ -7,6 +7,9 @@ use glyph_core::{
     PresenceStatus, Profile,
 };
 use gpui_kit::component::Side;
+use gpui_kit::component::WindowExt;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
     AnyWindowHandle, App, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Window,
@@ -43,7 +46,6 @@ pub struct GlyphApp {
     pub(crate) data_dir: PathBuf,
     pub(crate) media: HashMap<[u8; 32], PathBuf>,
     pub(crate) sidebar_width: Pixels,
-    pub(crate) sidebar_side: Side,
     pub(crate) call: CallPhase,
     pub(crate) call_model: Entity<CallViewModel>,
     pub(crate) call_window: Option<AnyWindowHandle>,
@@ -97,7 +99,6 @@ impl GlyphApp {
 
         let prefs = crate::prefs::Preferences::global(cx);
         let sidebar_width = px(prefs.sidebar_width);
-        let sidebar_side = prefs.sidebar_side;
 
         let in_dev = if prefs.audio_input_device == "default" {
             None
@@ -139,7 +140,6 @@ impl GlyphApp {
             data_dir: PathBuf::new(),
             media: HashMap::new(),
             sidebar_width,
-            sidebar_side,
             call: CallPhase::Idle,
             call_model,
             call_window: None,
@@ -178,9 +178,15 @@ impl GlyphApp {
             }
             AppEvent::Chats(chats) => {
                 self.chats = chats;
-                if self.active.is_none()
-                    && let Some(first) = self.chats.first()
-                {
+                if let Some(active_id) = self.active {
+                    if !self.chats.iter().any(|c| c.id == active_id) {
+                        self.active = self.chats.first().map(|c| c.id);
+                        self.messages.clear();
+                        if let Some(new_id) = self.active {
+                            let _ = self.commands.try_send(AppCommand::OpenChat(new_id));
+                        }
+                    }
+                } else if let Some(first) = self.chats.first() {
                     self.active = Some(first.id);
                     let _ = self.commands.try_send(AppCommand::OpenChat(first.id));
                 }
@@ -191,7 +197,8 @@ impl GlyphApp {
                     .contacts
                     .iter()
                     .filter(|c| {
-                        c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy
+                        Some(c.endpoint_id) != self.endpoint_id
+                            && (c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy)
                     })
                     .map(|c| c.endpoint_id)
                     .collect();
@@ -213,10 +220,21 @@ impl GlyphApp {
             AppEvent::MessageDeliveryFailed { .. } => {
                 self.status = "Сообщение не доставлено · Нажмите «Отправить снова»".into();
             }
-            AppEvent::PeerOnline { display_name, .. } => {
+            AppEvent::PeerOnline { endpoint_id, display_name } => {
+                if Some(endpoint_id) != self.endpoint_id {
+                    self.online.insert(endpoint_id);
+                }
+                if let Some(c) = self.contacts.iter_mut().find(|c| c.endpoint_id == endpoint_id) {
+                    c.presence = PresenceStatus::Online;
+                }
                 self.status = format!("{display_name} в сети").into();
             }
-            AppEvent::PeerOffline { .. } => {}
+            AppEvent::PeerOffline { endpoint_id } => {
+                self.online.remove(&endpoint_id);
+                if let Some(c) = self.contacts.iter_mut().find(|c| c.endpoint_id == endpoint_id) {
+                    c.presence = PresenceStatus::Offline;
+                }
+            }
             AppEvent::Typing { is_typing, .. } => {
                 self.typing = if is_typing { Some("печатает…".into()) } else { None };
             }
@@ -422,25 +440,6 @@ impl GlyphApp {
         self.chats.iter().find(|c| c.id == id)
     }
 
-    pub fn toggle_sidebar_side(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let new_side = if self.sidebar_side.is_left() {
-            Side::Right
-        } else {
-            Side::Left
-        };
-        self.set_sidebar_side(new_side, cx);
-    }
-
-    pub fn set_sidebar_side(&mut self, side: Side, cx: &mut Context<Self>) {
-        if self.sidebar_side != side {
-            self.sidebar_side = side;
-            crate::prefs::Preferences::update(cx, |prefs| {
-                prefs.sidebar_side = side;
-            });
-            cx.notify();
-        }
-    }
-
     pub fn set_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
         let clamped = width.clamp(px(220.), px(600.));
         if (self.sidebar_width.as_f32() - clamped.as_f32()).abs() > 0.5 {
@@ -450,5 +449,119 @@ impl GlyphApp {
             });
             cx.notify();
         }
+    }
+
+    pub fn sidebar_side(&self, cx: &App) -> Side {
+        crate::prefs::Preferences::global(cx).sidebar_side
+    }
+
+    #[allow(dead_code)]
+    pub fn layout_style(&self, cx: &App) -> crate::prefs::LayoutStyle {
+        crate::prefs::Preferences::global(cx).layout_style
+    }
+
+    pub fn confirm_delete_chat(
+        &mut self,
+        chat_id: glyph_core::ChatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = self.chats.iter().find(|c| c.id == chat_id).cloned();
+        let title = chat
+            .as_ref()
+            .map(|c| c.title.clone())
+            .unwrap_or_else(|| "чат".to_string());
+        let is_group = chat
+            .as_ref()
+            .map(|c| c.kind == glyph_core::ChatKind::Group)
+            .unwrap_or(false);
+
+        let entity = cx.entity().clone();
+
+        window.open_dialog(cx, move |dialog, _, _cx| {
+            let app = entity.clone();
+            let prompt_title = if is_group {
+                format!("Удалить группу «{title}»?")
+            } else {
+                format!("Удалить диалог с {title}?")
+            };
+
+            dialog
+                .child(
+                    DialogHeader::new()
+                        .child(DialogTitle::new().child(prompt_title))
+                        .child(
+                            DialogDescription::new().child(
+                                "История сообщений и все вложения этого чата будут безвозвратно удалены с вашего устройства.",
+                            ),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("cancel-delete")
+                                .outline()
+                                .label("Отмена")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("confirm-delete")
+                                .danger()
+                                .label("Удалить")
+                                .on_click(move |_, window, cx| {
+                                    app.update(cx, |this, cx| {
+                                        this.delete_chat(chat_id, window, cx);
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    pub fn delete_chat(
+        &mut self,
+        chat_id: glyph_core::ChatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.commands.try_send(glyph_core::AppCommand::DeleteChat(chat_id));
+        self.chats.retain(|c| c.id != chat_id);
+        if self.active == Some(chat_id) {
+            self.active = self.chats.first().map(|c| c.id);
+            self.messages.clear();
+            if let Some(new_id) = self.active {
+                let _ = self.commands.try_send(glyph_core::AppCommand::OpenChat(new_id));
+            }
+        }
+        window.close_dialog(cx);
+        window.push_notification("Чат удален", cx);
+        cx.notify();
+    }
+
+    pub fn cycle_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = match self.user_status {
+            UserStatus::Online => UserStatus::Busy,
+            UserStatus::Busy => UserStatus::Offline,
+            UserStatus::Offline => UserStatus::Online,
+        };
+        self.set_user_status(next, window, cx);
+    }
+
+    pub fn set_user_status(
+        &mut self,
+        status: UserStatus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.user_status = status;
+        self.profile.status = status.as_str().to_string();
+        let presence = match status {
+            UserStatus::Online => glyph_core::PresenceStatus::Online,
+            UserStatus::Busy => glyph_core::PresenceStatus::Busy,
+            UserStatus::Offline => glyph_core::PresenceStatus::Offline,
+        };
+        let _ = self.commands.try_send(glyph_core::AppCommand::SetPresence(presence));
+        window.push_notification(format!("Статус: {}", status.as_str()), cx);
+        cx.notify();
     }
 }

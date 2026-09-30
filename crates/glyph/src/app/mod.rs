@@ -22,8 +22,6 @@ use gpui_kit::{
 };
 use tray_item::{IconSource, TrayItem};
 
-use crate::app::components::DragSidebar;
-
 pub fn start(cx: &mut App, session: Session) {
     register_keybindings(cx);
 
@@ -99,66 +97,105 @@ pub fn start(cx: &mut App, session: Session) {
 
 impl GlyphApp {
     fn render_main_layout(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_left = self.sidebar_side.is_left();
+        let (sidebar_side, is_card, shadow) = {
+            let prefs = crate::prefs::Preferences::global(cx);
+            (prefs.sidebar_side, prefs.layout_style.is_card(), prefs.shadow)
+        };
+        let is_left = sidebar_side.is_left();
         let resizable_id = if is_left {
-            "main-block-layout-left"
+            "main-layout-left"
         } else {
-            "main-block-layout-right"
+            "main-layout-right"
         };
 
-        let sidebar_block = div()
-            .id("sidebar-block")
-            .size_full()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().tokens.sidebar)
-            .overflow_hidden()
-            .when(crate::prefs::Preferences::global(cx).shadow, |this| {
-                this.shadow_sm()
-            })
-            .child(self.render_sidebar(cx));
+        let sidebar_content = if is_card {
+            div()
+                .id("sidebar-block")
+                .size_full()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().tokens.sidebar)
+                .overflow_hidden()
+                .when(shadow, |this| this.shadow_sm())
+                .child(self.render_sidebar(cx))
+        } else {
+            div()
+                .id("sidebar-pane")
+                .size_full()
+                .bg(cx.theme().tokens.sidebar)
+                .overflow_hidden()
+                .child(self.render_sidebar(cx))
+        };
 
-        let conversation_block = div()
-            .id("conversation-block")
-            .size_full()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
-            .overflow_hidden()
-            .when(crate::prefs::Preferences::global(cx).shadow, |this| {
-                this.shadow_sm()
-            })
-            .on_drop(cx.listener(|this, _: &DragSidebar, window, cx| {
-                this.toggle_sidebar_side(window, cx);
-            }))
-            .child(self.render_conversation(window, cx));
+        let conversation_content = if is_card {
+            div()
+                .id("conversation-block")
+                .size_full()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background)
+                .overflow_hidden()
+                .when(shadow, |this| this.shadow_sm())
+                .child(self.render_conversation(window, cx))
+        } else {
+            div()
+                .id("conversation-pane")
+                .size_full()
+                .bg(cx.theme().background)
+                .overflow_hidden()
+                .child(self.render_conversation(window, cx))
+        };
 
-        let handle_appearance: ResizeHandleRenderer = Rc::new(|cx_handle, _, cx| {
+        let handle_appearance: ResizeHandleRenderer = Rc::new(move |cx_handle, _, cx| {
             let active = cx_handle.is_active();
-            Some(
-                div()
-                    .id("block-splitter-handle")
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_col_resize()
-                    .child(
-                        div()
-                            .w(px(3.))
-                            .h(px(32.))
-                            .rounded_full()
-                            .bg(if active {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().border
-                            })
-                            .hover(|s| s.bg(cx.theme().muted_foreground)),
-                    )
-                    .into_any_element(),
-            )
+            if is_card {
+                Some(
+                    div()
+                        .id("block-splitter-handle")
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_col_resize()
+                        .child(
+                            div()
+                                .w(px(2.))
+                                .h(px(24.))
+                                .rounded_full()
+                                .bg(if active {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().border
+                                }),
+                        )
+                        .hover(|s| s.bg(cx.theme().primary.opacity(0.15)))
+                        .into_any_element(),
+                )
+            } else {
+                Some(
+                    div()
+                        .id("pane-splitter-handle")
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_col_resize()
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .h_full()
+                                .bg(if active {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().border
+                                }),
+                        )
+                        .hover(|s| s.bg(cx.theme().primary.opacity(0.15)))
+                        .into_any_element(),
+                )
+            }
         });
 
         let view = cx.entity().clone();
@@ -180,26 +217,26 @@ impl GlyphApp {
                     resizable_panel()
                         .size(self.sidebar_width)
                         .size_range(px(220.)..px(600.))
-                        .child(sidebar_block),
+                        .child(sidebar_content),
                 )
-                .child(resizable_panel().child(conversation_block));
+                .child(resizable_panel().child(conversation_content));
         } else {
             group = group
-                .child(resizable_panel().child(conversation_block))
+                .child(resizable_panel().child(conversation_content))
                 .child(
                     resizable_panel()
                         .size(self.sidebar_width)
                         .size_range(px(220.)..px(600.))
-                        .child(sidebar_block),
+                        .child(sidebar_content),
                 );
         }
 
-        div()
-            .flex_1()
-            .size_full()
-            .px_2()
-            .pb_2()
-            .child(group)
+        let outer = div().flex_1().size_full();
+        if is_card {
+            outer.px_2().pb_2().child(group)
+        } else {
+            outer.child(group)
+        }
     }
 }
 

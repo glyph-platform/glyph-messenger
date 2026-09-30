@@ -35,6 +35,7 @@ impl UserStatus {
         match s.trim().to_lowercase().as_str() {
             "занят" | "busy" => UserStatus::Busy,
             "не в сети" | "offline" => UserStatus::Offline,
+            "онлайн" | "online" | "свободен" | "free" | "в сети" => UserStatus::Online,
             _ => UserStatus::Online,
         }
     }
@@ -86,6 +87,9 @@ pub mod tests {
 
         assert_eq!(UserStatus::from_str("Онлайн"), UserStatus::Online);
         assert_eq!(UserStatus::from_str("online"), UserStatus::Online);
+        assert_eq!(UserStatus::from_str("свободен"), UserStatus::Online);
+        assert_eq!(UserStatus::from_str("free"), UserStatus::Online);
+        assert_eq!(UserStatus::from_str("в сети"), UserStatus::Online);
         assert_eq!(UserStatus::from_str("Занят"), UserStatus::Busy);
         assert_eq!(UserStatus::from_str("busy"), UserStatus::Busy);
         assert_eq!(UserStatus::from_str("Не в сети"), UserStatus::Offline);
