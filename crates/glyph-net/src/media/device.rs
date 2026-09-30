@@ -109,7 +109,12 @@ fn get_alsa_card_info() -> (
 }
 
 #[cfg(target_os = "linux")]
-fn format_alsa_device_name(raw: &str, is_input: bool) -> Option<String> {
+fn format_alsa_device_name(
+    raw: &str,
+    is_input: bool,
+    card_ids: &std::collections::HashMap<String, usize>,
+    card_names: &std::collections::HashMap<usize, String>,
+) -> Option<String> {
     if raw.starts_with("hdmi:") {
         if is_input || !raw.contains("DEV=0") {
             return None;
@@ -118,7 +123,6 @@ fn format_alsa_device_name(raw: &str, is_input: bool) -> Option<String> {
     }
 
     if raw.starts_with("sysdefault:CARD=") || raw.starts_with("front:CARD=") {
-        let (card_ids, card_names) = get_alsa_card_info();
         let card_id = raw
             .trim_start_matches("sysdefault:CARD=")
             .trim_start_matches("front:CARD=")
@@ -177,6 +181,9 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
         name: def_label,
     });
 
+    #[cfg(target_os = "linux")]
+    let (card_ids, card_names) = get_alsa_card_info();
+
     if let Ok(devices) = host.input_devices() {
         for d in devices {
             if let Ok(raw_name) = d.name() {
@@ -200,7 +207,8 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
 
                 #[cfg(target_os = "linux")]
                 let friendly_name =
-                    format_alsa_device_name(&raw_name, true).unwrap_or_else(|| raw_name.clone());
+                    format_alsa_device_name(&raw_name, true, &card_ids, &card_names)
+                        .unwrap_or_else(|| raw_name.clone());
                 #[cfg(not(target_os = "linux"))]
                 let friendly_name = raw_name.clone();
 
@@ -239,6 +247,9 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
         name: def_label,
     });
 
+    #[cfg(target_os = "linux")]
+    let (card_ids, card_names) = get_alsa_card_info();
+
     if let Ok(devices) = host.output_devices() {
         for d in devices {
             if let Ok(raw_name) = d.name() {
@@ -264,7 +275,12 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
                 }
 
                 #[cfg(target_os = "linux")]
-                let friendly_name = match format_alsa_device_name(&raw_name, false) {
+                let friendly_name = match format_alsa_device_name(
+                    &raw_name,
+                    false,
+                    &card_ids,
+                    &card_names,
+                ) {
                     Some(name) => name,
                     None => continue,
                 };
