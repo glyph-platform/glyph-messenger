@@ -71,6 +71,7 @@ pub enum AppEvent {
     Profile(Profile),
     MediaReady { hash: [u8; 32], path: PathBuf },
     Call(CallPhase),
+    CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
     VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
     SyncStatus(glyph_sync::SyncState),
@@ -147,6 +148,7 @@ pub enum AppCommand {
         input: Option<String>,
         output: Option<String>,
     },
+    SetMediaConfig(glyph_protocol::MediaConfig),
     ExportStoreBackup {
         include_profile: bool,
         include_chats: bool,

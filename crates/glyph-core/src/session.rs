@@ -50,13 +50,19 @@ impl Session {
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let endpoint_id = node.endpoint_id;
 
-        let server_url = std::env::var("GLYPH_SERVER_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
-        let sync_client = Arc::new(SyncClient::new(SyncConfig {
-            server_url,
-            device_id: node.endpoint_id,
-            poll_interval: std::time::Duration::from_millis(1500),
-        }));
+        let server_target = std::env::var("GLYPH_SERVER_TICKET")
+            .or_else(|_| std::env::var("GLYPH_SERVER_URL"))
+            .unwrap_or_default();
+        let sync_client = Arc::new(SyncClient::new(
+            node.endpoint.clone(),
+            identity.clone(),
+            profile.display_name.clone(),
+            SyncConfig {
+                server_target,
+                device_id: node.endpoint_id,
+                poll_interval: std::time::Duration::from_millis(1500),
+            },
+        ));
         let (sync_tx, sync_rx) = async_channel::bounded(128);
         let _sync_handle = sync_client.clone().spawn_worker(store.clone(), sync_tx);
 
@@ -397,6 +403,9 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
             }
         }
+        NetEvent::CallStats { peer, stats } => {
+            let _ = state.app_tx.send(AppEvent::CallStats { peer, stats }).await;
+        }
         NetEvent::VideoFrameReceived { peer, width, height, rgba } => {
             let _ = state.app_tx.send(AppEvent::VideoFrame { peer, width, height, rgba }).await;
         }
@@ -574,6 +583,9 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
         AppCommand::SetAudioDevices { input, output } => {
             let _ = state.node.set_audio_devices(input, output).await;
         }
+        AppCommand::SetMediaConfig(config) => {
+            let _ = state.node.set_media_config(config).await;
+        }
         AppCommand::ExportStoreBackup { include_profile, include_chats, reply } => {
             let result = export_store_backup(state, include_profile, include_chats);
             let _ = reply.send(result);
@@ -613,7 +625,7 @@ async fn start_direct_chat(state: &mut RunState, peer: EndpointId) -> Result<Cha
 async fn start_secret_chat(state: &mut RunState, peer: EndpointId) -> Result<ChatId> {
     let name =
         state.store.get_contact(peer)?.map(|c| c.display_name).unwrap_or_else(|| peer.fmt_short());
-    let title = format!("🔒 {}", name);
+    let title = name;
     let chat = ChatRecord::secret(state.identity.endpoint_id(), peer, title);
     state.store.upsert_chat(&chat)?;
     Ok(chat.id)
@@ -1256,7 +1268,19 @@ async fn update_profile(
         if dest != path {
             let _ = std::fs::copy(&path, &dest);
         }
-        let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest }).await;
+        let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest.clone() }).await;
+        if state.sync_client.server_endpoint_id().is_some() {
+            let sync = state.sync_client.clone();
+            let blob_hash = BlobHash(hash);
+            let upload_path = dest.clone();
+            tokio::spawn(async move {
+                if let Ok(data) = tokio::fs::read(&upload_path).await {
+                    if data.len() <= glyph_protocol::MAX_FRAME {
+                        let _ = sync.upload_blob(blob_hash, data).await;
+                    }
+                }
+            });
+        }
     }
     let presence = match status.trim().to_lowercase().as_str() {
         "занят" | "busy" => PresenceStatus::Busy,
@@ -1292,6 +1316,18 @@ async fn send_media(state: &mut RunState, chat_id: ChatId, path: PathBuf) -> Res
         let _ = std::fs::copy(&path, &dest);
     }
     let _ = state.app_tx.send(AppEvent::MediaReady { hash, path: dest.clone() }).await;
+    if state.sync_client.server_endpoint_id().is_some() {
+        let sync = state.sync_client.clone();
+        let blob_hash = BlobHash(hash);
+        let upload_path = dest.clone();
+        tokio::spawn(async move {
+            if let Ok(data) = tokio::fs::read(&upload_path).await {
+                if data.len() <= glyph_protocol::MAX_FRAME {
+                    let _ = sync.upload_blob(blob_hash, data).await;
+                }
+            }
+        });
+    }
     let att = Attachment {
         blob_hash: BlobHash(hash),
         name: path.file_name().and_then(|s| s.to_str()).unwrap_or("file").to_string(),
@@ -1461,7 +1497,24 @@ async fn fetch_media(
         let _ = state.app_tx.send(AppEvent::MediaReady { hash: hash.0, path: dest }).await;
         return;
     }
-    let _ = state.node.fetch_blob(hash.0, from, dest).await;
+    let fallback = state.sync_client.server_endpoint_id();
+    let _ = state.node.fetch_blob(hash.0, from, fallback, dest.clone()).await;
+
+    let sync = state.sync_client.clone();
+    let app_tx = state.app_tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        if !dest.exists() {
+            if let Ok(Some(data)) = sync.fetch_blob(hash).await {
+                if let Some(parent) = dest.parent() {
+                    let _ = tokio::fs::create_dir_all(parent).await;
+                }
+                if tokio::fs::write(&dest, &data).await.is_ok() {
+                    let _ = app_tx.send(AppEvent::MediaReady { hash: hash.0, path: dest }).await;
+                }
+            }
+        }
+    });
 }
 
 fn media_path(data_dir: &Path, hash: [u8; 32]) -> PathBuf {
