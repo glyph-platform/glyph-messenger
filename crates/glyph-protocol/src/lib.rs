@@ -15,6 +15,10 @@ mod ids;
 mod ticket;
 mod types;
 
+pub use ticket::TICKET_PREFIX;
+
+pub const MAX_FRAME: usize = 16_777_216; // 16MB max frame/batch
+
 pub use codec::{
     decode_envelope, decode_payload, decode_ticket, encode_envelope, encode_payload, encode_ticket,
     envelope_sign_bytes, ticket_sign_bytes,
@@ -25,7 +29,10 @@ pub use ids::{
     MessageId, NONCE_LEN, SIGNATURE_LEN,
 };
 pub use types::{
-    ALPN, Attachment, CALL_ALPN, CallMedia, ChatCursor, ChatType, Envelope, InviteTicket,
-    KeyPackageUpload, PROTOCOL_VERSION, Payload, PresenceStatus, ReceiptKind, SECRET_ALPN,
-    ServerEnvelope, SyncRequest, SyncResponse, unix_now_ms,
+    ALPN, Attachment, AudioChannelsMode, AudioFilterItem, AudioQualityMode, BlobQuery,
+    BlobResponse, BlobUpload, CALL_ALPN, CallMedia, CallMediaStats, ChatCursor, ChatType,
+    Envelope, FfmpegFilterPipeline, FilterKind, InviteTicket, KeyPackageQuery, KeyPackageResponse,
+    KeyPackageUpload, MediaConfig, PROTOCOL_VERSION, Payload, PresenceStatus, ReceiptKind,
+    SECRET_ALPN, SYNC_ALPN, ServerEnvelope, ServerEnvelopeAck, SyncRequest, SyncResponse,
+    VideoQualityMode, unix_now_ms,
 };

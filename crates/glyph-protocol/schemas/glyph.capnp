@@ -38,6 +38,17 @@ struct Payload {
     callHangup @15 :CallHangup;
     mlsKeyPackage @16 :MlsKeyPackage;
     mls @17 :MlsBundle;
+    syncRequest @18 :SyncRequest;
+    syncResponse @19 :SyncResponse;
+    keyUpload @20 :KeyPackageUpload;
+    keyQuery @21 :KeyPackageQuery;
+    keyResponse @22 :KeyPackageResponse;
+    serverEnvelope @23 :ServerEnvelope;
+    serverEnvelopeAck @24 :ServerEnvelopeAck;
+    blobUpload @25 :BlobUpload;
+    blobUploadAck @26 :Data;
+    blobQuery @27 :BlobQuery;
+    blobResponse @28 :BlobResponse;
   }
 }
 
@@ -206,5 +217,33 @@ struct SyncResponse {
 struct KeyPackageUpload {
   endpointId @0 :Data;
   keyPackages @1 :List(Data);
+}
+
+struct KeyPackageQuery {
+  endpointId @0 :Data;
+}
+
+struct KeyPackageResponse {
+  endpointId @0 :Data;
+  keyPackage @1 :Data;
+}
+
+struct ServerEnvelopeAck {
+  chatId @0 :Data;
+  seqId @1 :UInt64;
+}
+
+struct BlobUpload {
+  hash @0 :Data;
+  data @1 :Data;
+}
+
+struct BlobQuery {
+  hash @0 :Data;
+}
+
+struct BlobResponse {
+  hash @0 :Data;
+  data @1 :Data;
 }
 

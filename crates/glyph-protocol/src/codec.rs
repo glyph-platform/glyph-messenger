@@ -12,8 +12,9 @@ use crate::glyph_capnp::{
 };
 use crate::ids::{BlobHash, CallId, ChatId, EndpointId, MessageId};
 use crate::types::{
-    Attachment, CallMedia, Envelope, InviteTicket, PROTOCOL_VERSION, Payload, PresenceStatus,
-    ReceiptKind,
+    Attachment, BlobQuery, BlobResponse, BlobUpload, CallMedia, ChatCursor, Envelope, InviteTicket,
+    KeyPackageQuery, KeyPackageResponse, KeyPackageUpload, PROTOCOL_VERSION, Payload,
+    PresenceStatus, ReceiptKind, ServerEnvelope, ServerEnvelopeAck, SyncRequest, SyncResponse,
 };
 
 const SIGN_DOMAIN: &[u8] = b"glyph-envelope-v1";
@@ -144,7 +145,7 @@ pub fn decode_ticket(bytes: &[u8]) -> Result<InviteTicket> {
     })
 }
 
-fn fill_payload(root: payload_capnp::Builder<'_>, payload: &Payload) -> Result<()> {
+fn fill_payload(mut root: payload_capnp::Builder<'_>, payload: &Payload) -> Result<()> {
     match payload {
         Payload::Handshake { display_name, protocol_version, avatar_hash } => {
             let mut hs = root.init_handshake();
@@ -251,6 +252,77 @@ fn fill_payload(root: payload_capnp::Builder<'_>, payload: &Payload) -> Result<(
             m.set_chat_id(&chat_id.0);
             m.set_wire(wire);
             m.set_ratchet_tree(ratchet_tree);
+        }
+        Payload::SyncRequest(req) => {
+            let mut r = root.init_sync_request();
+            r.set_device_id(&req.device_id.0);
+            r.set_limit(req.limit);
+            let mut list = r.init_cursors(req.cursors.len() as u32);
+            for (i, c) in req.cursors.iter().enumerate() {
+                let mut cur = list.reborrow().get(i as u32);
+                cur.set_chat_id(&c.chat_id.0);
+                cur.set_last_seq_id(c.last_seq_id);
+            }
+        }
+        Payload::SyncResponse(resp) => {
+            let mut r = root.init_sync_response();
+            r.set_has_more(resp.has_more);
+            let mut list = r.init_envelopes(resp.envelopes.len() as u32);
+            for (i, env) in resp.envelopes.iter().enumerate() {
+                let mut e = list.reborrow().get(i as u32);
+                e.set_seq_id(env.seq_id);
+                e.set_chat_id(&env.chat_id.0);
+                e.set_sender(&env.sender.0);
+                e.set_timestamp_ms(env.timestamp_ms);
+                e.set_ciphertext(&env.ciphertext);
+            }
+        }
+        Payload::KeyUpload(upload) => {
+            let mut k = root.init_key_upload();
+            k.set_endpoint_id(&upload.endpoint_id.0);
+            let mut list = k.init_key_packages(upload.key_packages.len() as u32);
+            for (i, pkg) in upload.key_packages.iter().enumerate() {
+                list.set(i as u32, pkg);
+            }
+        }
+        Payload::KeyQuery(q) => {
+            let mut k = root.init_key_query();
+            k.set_endpoint_id(&q.endpoint_id.0);
+        }
+        Payload::KeyResponse(res) => {
+            let mut k = root.init_key_response();
+            k.set_endpoint_id(&res.endpoint_id.0);
+            k.set_key_package(res.key_package.as_deref().unwrap_or(&[]));
+        }
+        Payload::ServerEnvelope(env) => {
+            let mut e = root.init_server_envelope();
+            e.set_seq_id(env.seq_id);
+            e.set_chat_id(&env.chat_id.0);
+            e.set_sender(&env.sender.0);
+            e.set_timestamp_ms(env.timestamp_ms);
+            e.set_ciphertext(&env.ciphertext);
+        }
+        Payload::ServerEnvelopeAck(ack) => {
+            let mut a = root.init_server_envelope_ack();
+            a.set_chat_id(&ack.chat_id.0);
+            a.set_seq_id(ack.seq_id);
+        }
+        Payload::BlobUpload(upload) => {
+            let mut u = root.init_blob_upload();
+            u.set_hash(&upload.hash.0);
+            u.set_data(&upload.data);
+        }
+        Payload::BlobUploadAck(hash) => {
+            root.set_blob_upload_ack(&hash.0);
+        }
+        Payload::BlobQuery(q) => {
+            let mut b = root.init_blob_query();
+            b.set_hash(&q.hash.0);
+        }
+        Payload::BlobResponse(res) => {
+            let mut b = root.init_blob_response();
+            b.set_hash(&res.hash.0);
+            b.set_data(res.data.as_deref().unwrap_or(&[]));
         }
     }
     Ok(())
@@ -380,6 +452,104 @@ fn read_payload(root: payload_capnp::Reader<'_>) -> Result<Payload> {
                 ratchet_tree: m.get_ratchet_tree()?.to_vec(),
             }
         }
+        Which::SyncRequest(r) => {
+            let r = r?;
+            let mut cursors = Vec::new();
+            for c in r.get_cursors()?.iter() {
+                cursors.push(ChatCursor {
+                    chat_id: ChatId::from_slice(c.get_chat_id()?)?,
+                    last_seq_id: c.get_last_seq_id(),
+                });
+            }
+            Payload::SyncRequest(SyncRequest {
+                device_id: EndpointId::from_slice(r.get_device_id()?)?,
+                cursors,
+                limit: r.get_limit(),
+            })
+        }
+        Which::SyncResponse(r) => {
+            let r = r?;
+            let mut envelopes = Vec::new();
+            for e in r.get_envelopes()?.iter() {
+                envelopes.push(ServerEnvelope {
+                    seq_id: e.get_seq_id(),
+                    chat_id: ChatId::from_slice(e.get_chat_id()?)?,
+                    sender: EndpointId::from_slice(e.get_sender()?)?,
+                    timestamp_ms: e.get_timestamp_ms(),
+                    ciphertext: e.get_ciphertext()?.to_vec(),
+                });
+            }
+            Payload::SyncResponse(SyncResponse {
+                envelopes,
+                has_more: r.get_has_more(),
+            })
+        }
+        Which::KeyUpload(k) => {
+            let k = k?;
+            let mut key_packages = Vec::new();
+            for p in k.get_key_packages()?.iter() {
+                key_packages.push(p?.to_vec());
+            }
+            Payload::KeyUpload(KeyPackageUpload {
+                endpoint_id: EndpointId::from_slice(k.get_endpoint_id()?)?,
+                key_packages,
+            })
+        }
+        Which::KeyQuery(k) => {
+            let k = k?;
+            Payload::KeyQuery(KeyPackageQuery {
+                endpoint_id: EndpointId::from_slice(k.get_endpoint_id()?)?,
+            })
+        }
+        Which::KeyResponse(k) => {
+            let k = k?;
+            let pkg = k.get_key_package()?;
+            Payload::KeyResponse(KeyPackageResponse {
+                endpoint_id: EndpointId::from_slice(k.get_endpoint_id()?)?,
+                key_package: if pkg.is_empty() { None } else { Some(pkg.to_vec()) },
+            })
+        }
+        Which::ServerEnvelope(e) => {
+            let e = e?;
+            Payload::ServerEnvelope(ServerEnvelope {
+                seq_id: e.get_seq_id(),
+                chat_id: ChatId::from_slice(e.get_chat_id()?)?,
+                sender: EndpointId::from_slice(e.get_sender()?)?,
+                timestamp_ms: e.get_timestamp_ms(),
+                ciphertext: e.get_ciphertext()?.to_vec(),
+            })
+        }
+        Which::ServerEnvelopeAck(a) => {
+            let a = a?;
+            Payload::ServerEnvelopeAck(ServerEnvelopeAck {
+                chat_id: ChatId::from_slice(a.get_chat_id()?)?,
+                seq_id: a.get_seq_id(),
+            })
+        }
+        Which::BlobUpload(u) => {
+            let u = u?;
+            Payload::BlobUpload(BlobUpload {
+                hash: BlobHash::from_slice(u.get_hash()?)?,
+                data: u.get_data()?.to_vec(),
+            })
+        }
+        Which::BlobUploadAck(h) => {
+            Payload::BlobUploadAck(BlobHash::from_slice(h?)?)
+        }
+        Which::BlobQuery(q) => {
+            let q = q?;
+            Payload::BlobQuery(BlobQuery {
+                hash: BlobHash::from_slice(q.get_hash()?)?,
+            })
+        }
+        Which::BlobResponse(r) => {
+            let r = r?;
+            let data = r.get_data()?;
+            Payload::BlobResponse(BlobResponse {
+                hash: BlobHash::from_slice(r.get_hash()?)?,
+                data: if data.is_empty() { None } else { Some(data.to_vec()) },
+            })
+        }
     })
 }
 
@@ -488,5 +658,81 @@ mod tests {
         };
         let bytes = encode_payload(&call).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), call);
+
+        // Test C2S sync payloads
+        let device_id = EndpointId([5u8; 32]);
+        let chat_id = ChatId([9u8; 32]);
+
+        let sync_req = Payload::SyncRequest(SyncRequest {
+            device_id,
+            cursors: vec![ChatCursor { chat_id, last_seq_id: 42 }],
+            limit: 50,
+        });
+        let bytes = encode_payload(&sync_req).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), sync_req);
+
+        let sync_resp = Payload::SyncResponse(SyncResponse {
+            envelopes: vec![ServerEnvelope {
+                seq_id: 1,
+                chat_id,
+                sender: device_id,
+                timestamp_ms: 12345,
+                ciphertext: vec![1, 2, 3, 4],
+            }],
+            has_more: true,
+        });
+        let bytes = encode_payload(&sync_resp).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), sync_resp);
+
+        let key_upload = Payload::KeyUpload(KeyPackageUpload {
+            endpoint_id: device_id,
+            key_packages: vec![vec![10, 20], vec![30, 40]],
+        });
+        let bytes = encode_payload(&key_upload).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), key_upload);
+
+        let key_query = Payload::KeyQuery(KeyPackageQuery {
+            endpoint_id: device_id,
+        });
+        let bytes = encode_payload(&key_query).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), key_query);
+
+        let key_resp = Payload::KeyResponse(KeyPackageResponse {
+            endpoint_id: device_id,
+            key_package: Some(vec![10, 20]),
+        });
+        let bytes = encode_payload(&key_resp).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), key_resp);
+
+        let env_ack = Payload::ServerEnvelopeAck(ServerEnvelopeAck {
+            chat_id,
+            seq_id: 100,
+        });
+        let bytes = encode_payload(&env_ack).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), env_ack);
+
+        let blob_upload = Payload::BlobUpload(crate::types::BlobUpload {
+            hash: BlobHash([7u8; 32]),
+            data: vec![9, 8, 7, 6],
+        });
+        let bytes = encode_payload(&blob_upload).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), blob_upload);
+
+        let blob_ack = Payload::BlobUploadAck(BlobHash([7u8; 32]));
+        let bytes = encode_payload(&blob_ack).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), blob_ack);
+
+        let blob_query = Payload::BlobQuery(crate::types::BlobQuery {
+            hash: BlobHash([7u8; 32]),
+        });
+        let bytes = encode_payload(&blob_query).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), blob_query);
+
+        let blob_resp = Payload::BlobResponse(crate::types::BlobResponse {
+            hash: BlobHash([7u8; 32]),
+            data: Some(vec![9, 8, 7, 6]),
+        });
+        let bytes = encode_payload(&blob_resp).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), blob_resp);
     }
 }
