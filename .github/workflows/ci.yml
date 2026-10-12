@@ -16,6 +16,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y capnproto clang libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libdbus-1-dev libfontconfig1-dev libswresample-dev libswscale-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          MULTIARCH=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "x86_64-linux-gnu")
+          for d in /usr/include/${MULTIARCH}/libav* /usr/include/${MULTIARCH}/libsw*; do
+            [ -e "$d" ] && sudo ln -sfn "$d" "/usr/include/$(basename "$d")"
+          done
+          echo "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1" >> $GITHUB_ENV
+
       - uses: Swatinem/rust-cache@v2
       - name: Test workspace
         run: cargo test --workspace
