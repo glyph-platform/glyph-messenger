@@ -30,7 +30,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto clang libasound2-dev libdav1d-dev libdbus-1-dev libfontconfig1-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          sudo apt-get install -y capnproto clang libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libdbus-1-dev libfontconfig1-dev libswresample-dev libswscale-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
 
       - uses: Swatinem/rust-cache@v2
 
@@ -70,11 +70,17 @@ jobs:
       - name: Install pkg-config
         run: choco install pkgconfiglite -y
 
-      - name: Install dav1d via vcpkg
+      - name: Install FFmpeg shared binaries
+        shell: pwsh
         run: |
-          vcpkg install dav1d:x64-windows-static
-          echo "PKG_CONFIG_PATH=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static\lib\pkgconfig" >> $env:GITHUB_ENV
-          echo "PKG_CONFIG_ALL_STATIC=1" >> $env:GITHUB_ENV
+          $zipUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
+          $destDir = "$env:RUNNER_TEMP\ffmpeg"
+          New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+          Invoke-WebRequest -Uri $zipUrl -OutFile "$destDir\ffmpeg.zip"
+          Expand-Archive -Path "$destDir\ffmpeg.zip" -DestinationPath $destDir -Force
+          $ffmpegDir = (Get-ChildItem -Path $destDir -Directory | Where-Object { $_.Name -like "ffmpeg-*" })[0].FullName
+          echo "FFMPEG_DIR=$ffmpegDir" >> $env:GITHUB_ENV
+          echo "$ffmpegDir\bin" >> $env:GITHUB_PATH
 
       - uses: Swatinem/rust-cache@v2
 
@@ -91,7 +97,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item target/release/glyph.exe -Destination dist/glyph.exe
-          Compress-Archive -Path dist/glyph.exe -DestinationPath dist/glyph-windows-x86_64.zip
+          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination dist/
+          Compress-Archive -Path dist/* -DestinationPath dist/glyph-windows-x86_64.zip
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4

@@ -11,6 +11,7 @@ pub enum NetEvent {
     BlobReady { hash: [u8; 32], path: std::path::PathBuf },
     CallConnected { peer: EndpointId },
     CallEnded { peer: EndpointId },
+    CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
     VideoFrameReceived { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     Error { message: String },
 }
@@ -43,6 +44,7 @@ pub enum NetCommand {
     FetchBlob {
         hash: [u8; 32],
         from: EndpointId,
+        fallback: Option<EndpointId>,
         dest: std::path::PathBuf,
     },
     DialCall {
@@ -55,6 +57,9 @@ pub enum NetCommand {
     SetAudioDevices {
         input: Option<String>,
         output: Option<String>,
+    },
+    SetMediaConfig {
+        config: glyph_protocol::MediaConfig,
     },
     Shutdown,
 }

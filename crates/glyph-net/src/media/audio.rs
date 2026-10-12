@@ -5,22 +5,51 @@ use audiopus::{Application, Channels, Error as OpusError, MutSignals, SampleRate
 pub const OPUS_SAMPLE_RATE: u32 = 16_000;
 pub const OPUS_FRAME_SAMPLES: usize = 320; // 20ms at 16kHz
 
-/// High-performance Opus Audio Encoder for voice calls.
-/// Compresses 16 kHz raw PCM16 samples (640 bytes) down to ~24-32 kbps (~60-80 bytes).
+/// High-performance Opus Audio Encoder for voice and audio calls.
+/// Compresses 16 kHz raw PCM16 samples down to configurable bitrates (16k..128k bps).
 pub struct AudioEncoder {
     encoder: Encoder,
+    channels: Channels,
+    bitrate_bps: i32,
     out_buf: [u8; 1024],
 }
 
 impl AudioEncoder {
     pub fn new() -> Result<Self, OpusError> {
-        let mut encoder = Encoder::new(SampleRate::Hz16000, Channels::Mono, Application::Voip)?;
-        // Set bit rate to 24 kbps for crisp voice compression
-        encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(24_000))?;
-        Ok(Self { encoder, out_buf: [0u8; 1024] })
+        Self::with_config(Channels::Mono, 24_000)
     }
 
-    /// Encode a 20 ms frame of 320 PCM16 samples into an Opus packet.
+    pub fn with_config(channels: Channels, bitrate_bps: i32) -> Result<Self, OpusError> {
+        let app = if channels == Channels::Stereo {
+            Application::Audio
+        } else {
+            Application::Voip
+        };
+        let mut encoder = Encoder::new(SampleRate::Hz16000, channels, app)?;
+        encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(bitrate_bps))?;
+        Ok(Self {
+            encoder,
+            channels,
+            bitrate_bps,
+            out_buf: [0u8; 1024],
+        })
+    }
+
+    pub fn set_bitrate(&mut self, bitrate_bps: i32) -> Result<(), OpusError> {
+        self.encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(bitrate_bps))?;
+        self.bitrate_bps = bitrate_bps;
+        Ok(())
+    }
+
+    pub fn channels(&self) -> Channels {
+        self.channels
+    }
+
+    pub fn bitrate_bps(&self) -> i32 {
+        self.bitrate_bps
+    }
+
+    /// Encode a 20 ms frame of PCM16 samples (320 samples for mono, 640 for stereo).
     pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, OpusError> {
         let len = self.encoder.encode(pcm, &mut self.out_buf)?;
         Ok(self.out_buf[..len].to_vec())
@@ -30,13 +59,30 @@ impl AudioEncoder {
 /// Opus Audio Decoder with Packet Loss Concealment (PLC).
 pub struct AudioDecoder {
     decoder: Decoder,
-    out_pcm: [i16; OPUS_FRAME_SAMPLES],
+    channels: Channels,
+    out_pcm: Vec<i16>,
 }
 
 impl AudioDecoder {
     pub fn new() -> Result<Self, OpusError> {
-        let decoder = Decoder::new(SampleRate::Hz16000, Channels::Mono)?;
-        Ok(Self { decoder, out_pcm: [0i16; OPUS_FRAME_SAMPLES] })
+        Self::with_channels(Channels::Mono)
+    }
+
+    pub fn with_channels(channels: Channels) -> Result<Self, OpusError> {
+        let decoder = Decoder::new(SampleRate::Hz16000, channels)?;
+        let count = match channels {
+            Channels::Stereo => OPUS_FRAME_SAMPLES * 2,
+            _ => OPUS_FRAME_SAMPLES,
+        };
+        Ok(Self {
+            decoder,
+            channels,
+            out_pcm: vec![0i16; count],
+        })
+    }
+
+    pub fn channels(&self) -> Channels {
+        self.channels
     }
 
     /// Decode an Opus packet into 20 ms of PCM16 samples.
@@ -44,14 +90,22 @@ impl AudioDecoder {
         let pkt = Packet::try_from(packet)?;
         let out = MutSignals::try_from(&mut self.out_pcm[..])?;
         let count = self.decoder.decode(Some(pkt), out, false)?;
-        Ok(self.out_pcm[..count].to_vec())
+        let ch_count = match self.channels {
+            Channels::Stereo => 2,
+            _ => 1,
+        };
+        Ok(self.out_pcm[..count * ch_count].to_vec())
     }
 
     /// Generate Packet Loss Concealment (PLC) audio when a packet was dropped in the network.
     pub fn decode_loss(&mut self) -> Result<Vec<i16>, OpusError> {
         let out = MutSignals::try_from(&mut self.out_pcm[..])?;
         let count = self.decoder.decode(None, out, false)?;
-        Ok(self.out_pcm[..count].to_vec())
+        let ch_count = match self.channels {
+            Channels::Stereo => 2,
+            _ => 1,
+        };
+        Ok(self.out_pcm[..count * ch_count].to_vec())
     }
 }
 
@@ -73,11 +127,38 @@ mod tests {
 
         let encoded = encoder.encode(&pcm).expect("opus encode");
         assert!(!encoded.is_empty());
-        // 640 bytes raw PCM compressed down to tiny Opus payload
         assert!(encoded.len() < 200, "encoded size: {} bytes", encoded.len());
 
         let decoded = decoder.decode(&encoded).expect("opus decode");
         assert_eq!(decoded.len(), OPUS_FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn test_opus_stereo_roundtrip_and_bitrate() {
+        let mut encoder = AudioEncoder::with_config(Channels::Stereo, 64_000).expect("stereo encoder init");
+        let mut decoder = AudioDecoder::with_channels(Channels::Stereo).expect("stereo decoder init");
+        assert_eq!(encoder.channels(), Channels::Stereo);
+        assert_eq!(encoder.bitrate_bps(), 64_000);
+
+        // Synthetic stereo sine wave (L: 440 Hz, R: 880 Hz)
+        let mut pcm = vec![0i16; OPUS_FRAME_SAMPLES * 2];
+        for i in 0..OPUS_FRAME_SAMPLES {
+            let t = i as f32 / OPUS_SAMPLE_RATE as f32;
+            pcm[i * 2] = (f32::sin(2.0 * std::f32::consts::PI * 440.0 * t) * 16000.0) as i16;
+            pcm[i * 2 + 1] = (f32::sin(2.0 * std::f32::consts::PI * 880.0 * t) * 16000.0) as i16;
+        }
+
+        let encoded = encoder.encode(&pcm).expect("opus stereo encode");
+        assert!(!encoded.is_empty());
+
+        let decoded = decoder.decode(&encoded).expect("opus stereo decode");
+        assert_eq!(decoded.len(), OPUS_FRAME_SAMPLES * 2);
+
+        // Change bitrate dynamically
+        encoder.set_bitrate(96_000).expect("set bitrate");
+        assert_eq!(encoder.bitrate_bps(), 96_000);
+        let encoded2 = encoder.encode(&pcm).expect("opus stereo encode 96k");
+        assert!(!encoded2.is_empty());
     }
 
     #[test]

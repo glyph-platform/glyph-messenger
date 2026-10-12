@@ -21,6 +21,7 @@ pub struct Node {
     pub events: async_channel::Receiver<NetEvent>,
     cmd_tx: mpsc::Sender<NetCommand>,
     pub endpoint_id: EndpointId,
+    pub endpoint: Endpoint,
 }
 
 pub struct NodeConfig {
@@ -89,7 +90,7 @@ impl Node {
             event_tx,
         ));
 
-        Ok(Self { events: event_rx, cmd_tx, endpoint_id })
+        Ok(Self { events: event_rx, cmd_tx, endpoint_id, endpoint })
     }
 
     pub fn commands(&self) -> mpsc::Sender<NetCommand> {
@@ -145,10 +146,11 @@ impl Node {
         &self,
         hash: [u8; 32],
         from: EndpointId,
+        fallback: Option<EndpointId>,
         dest: std::path::PathBuf,
     ) -> Result<()> {
         self.cmd_tx
-            .send(NetCommand::FetchBlob { hash, from, dest })
+            .send(NetCommand::FetchBlob { hash, from, fallback, dest })
             .await
             .map_err(|_| NetError::Closed)
     }
@@ -168,6 +170,13 @@ impl Node {
     pub async fn set_audio_devices(&self, input: Option<String>, output: Option<String>) -> Result<()> {
         self.cmd_tx
             .send(NetCommand::SetAudioDevices { input, output })
+            .await
+            .map_err(|_| NetError::Closed)
+    }
+
+    pub async fn set_media_config(&self, config: glyph_protocol::MediaConfig) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::SetMediaConfig { config })
             .await
             .map_err(|_| NetError::Closed)
     }
@@ -266,7 +275,7 @@ async fn command_loop(
                     }
                 });
             }
-            NetCommand::FetchBlob { hash, from, dest } => {
+            NetCommand::FetchBlob { hash, from, fallback, dest } => {
                 let blobs_cloned = blobs.clone();
                 let events_cloned = events.clone();
                 let endpoint_cloned = endpoint.clone();
@@ -276,7 +285,7 @@ async fn command_loop(
                     if let Some(parent) = dest.parent() {
                         let _ = tokio::fs::create_dir_all(parent).await;
                     }
-                    match blobs_cloned.fetch_to_file(hash, from, &endpoint_cloned, &dest).await {
+                    match blobs_cloned.fetch_to_file(hash, from, fallback, &endpoint_cloned, &dest).await {
                         Ok(_) => {
                             let _ =
                                 events_cloned.send(NetEvent::BlobReady { hash, path: dest }).await;
@@ -307,6 +316,9 @@ async fn command_loop(
             }
             NetCommand::SetAudioDevices { input, output } => {
                 calls.set_audio_devices(input, output);
+            }
+            NetCommand::SetMediaConfig { config } => {
+                calls.set_media_config(config);
             }
             NetCommand::Shutdown => {
                 let _ = router.shutdown().await;

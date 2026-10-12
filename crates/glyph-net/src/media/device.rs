@@ -205,6 +205,7 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
                     continue;
                 }
 
+                #[cfg(target_os = "linux")]
                 if d.default_input_config().is_err() {
                     continue;
                 }
@@ -278,6 +279,7 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
                     continue;
                 }
 
+                #[cfg(target_os = "linux")]
                 if d.default_output_config().is_err() {
                     continue;
                 }
@@ -364,36 +366,47 @@ pub fn find_output_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal:
     None
 }
 
-/// Synthesize a pleasant two-tone melodic chime (C5 523.25 Hz + E5 659.25 Hz)
+/// Synthesize a pleasant melodic chime (C5 523.25 Hz -> E5 659.25 Hz -> G5 783.99 Hz)
 /// with smooth attack and decay.
 pub fn generate_test_chime(sample_rate: u32) -> Vec<f32> {
-    let duration_secs = 0.9;
+    let duration_secs = 1.6;
     let total_samples = (sample_rate as f32 * duration_secs) as usize;
     let mut samples = Vec::with_capacity(total_samples);
 
     let f1 = 523.25_f32; // C5
     let f2 = 659.25_f32; // E5
+    let f3 = 783.99_f32; // G5
     let pi2 = 2.0 * std::f32::consts::PI;
 
     for i in 0..total_samples {
         let t = i as f32 / sample_rate as f32;
 
-        let tone1 = if t < 0.45 {
-            let env = (t / 0.05).min(1.0) * (1.0 - t / 0.45).powf(1.5);
+        let tone1 = if t < 0.50 {
+            let env = (t / 0.02).min(1.0) * (1.0 - t / 0.50).powf(1.6);
             (pi2 * f1 * t).sin() * env * 0.22
         } else {
             0.0
         };
 
-        let tone2 = if (0.20..0.85).contains(&t) {
-            let t_rel = t - 0.20;
-            let env = (t_rel / 0.05).min(1.0) * (1.0 - t_rel / 0.65).powf(1.8);
+        let tone2 = if (0.22..0.85).contains(&t) {
+            let t_rel = t - 0.22;
+            let env = (t_rel / 0.02).min(1.0) * (1.0 - t_rel / 0.63).powf(1.6);
             (pi2 * f2 * t_rel).sin() * env * 0.25
         } else {
             0.0
         };
 
-        samples.push((tone1 + tone2).clamp(-1.0, 1.0));
+        let tone3 = if (0.44..1.55).contains(&t) {
+            let t_rel = t - 0.44;
+            let env = (t_rel / 0.03).min(1.0) * (1.0 - t_rel / 1.11).powf(1.8);
+            let s_fund = (pi2 * f3 * t_rel).sin() * 0.26;
+            let s_shim = (pi2 * (f3 * 2.0) * t_rel).sin() * 0.04;
+            (s_fund + s_shim) * env
+        } else {
+            0.0
+        };
+
+        samples.push((tone1 + tone2 + tone3).clamp(-1.0, 1.0));
     }
 
     samples
@@ -458,6 +471,14 @@ impl AudioResampler {
         }
     }
 
+    pub fn update_rates(&mut self, in_rate: u32, out_rate: u32) {
+        if self.in_rate != in_rate || self.out_rate != out_rate {
+            self.in_rate = in_rate;
+            self.out_rate = out_rate;
+            self.phase = 0.0;
+        }
+    }
+
     pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
         if self.in_rate == self.out_rate {
             output.extend_from_slice(input);
@@ -507,6 +528,11 @@ impl LoopbackBuffer {
         }
     }
 
+    pub fn update_rate(&mut self, sample_rate: u32) {
+        self.prebuffer_target = (sample_rate as f32 * 0.06) as usize;
+        self.max_capacity = (sample_rate as f32 * 0.12) as usize;
+    }
+
     pub fn push_samples(&mut self, samples: &[f32]) {
         self.queue.extend(samples.iter().copied());
         if !self.prebuffered && self.queue.len() >= self.prebuffer_target {
@@ -536,7 +562,11 @@ impl LoopbackBuffer {
 
 /// Play a test sound through the designated output device.
 /// Runs synchronously in the calling thread until finished or `stop` is set.
-pub fn play_test_sound(output_device_name: Option<&str>, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn play_test_sound(
+    output_device_name: Option<&str>,
+    stop: Arc<AtomicBool>,
+    on_started: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<()> {
     let host = cpal::default_host();
     let device = find_output_device(&host, output_device_name)
         .ok_or_else(|| NetError::Other("no output device found".into()))?;
@@ -659,12 +689,121 @@ pub fn play_test_sound(output_device_name: Option<&str>, stop: Arc<AtomicBool>) 
         .play()
         .map_err(|e| NetError::Other(format!("failed to start playback: {e}")))?;
 
-    while !stop.load(Ordering::Relaxed) && play_pos.load(Ordering::Relaxed) < total_frames {
-        std::thread::sleep(Duration::from_millis(30));
+    if let Some(cb) = on_started {
+        cb();
     }
-    std::thread::sleep(Duration::from_millis(50));
+
+    while !stop.load(Ordering::Relaxed) && play_pos.load(Ordering::Relaxed) < total_frames {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // Give hardware DAC buffer enough time to drain the remaining audio frames
+    let drain_until = std::time::Instant::now() + Duration::from_millis(250);
+    while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < drain_until {
+        std::thread::sleep(Duration::from_millis(25));
+    }
     stop.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+fn create_loopback_stream(
+    host: &cpal::Host,
+    output_device_name: Option<&str>,
+    loopback_buf: Arc<Mutex<LoopbackBuffer>>,
+    loopback: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    out_rate_atomic: &std::sync::atomic::AtomicU32,
+) -> Option<cpal::Stream> {
+    let out_device = find_output_device(host, output_device_name)?;
+    let out_config = match out_device.default_output_config() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            warn!(%e, "could not get output config for loopback");
+            return None;
+        }
+    };
+    let out_rate = out_config.sample_rate().0;
+    out_rate_atomic.store(out_rate, Ordering::Relaxed);
+    loopback_buf.lock().update_rate(out_rate);
+
+    let out_channels = out_config.channels() as usize;
+    let out_stream_cfg: cpal::StreamConfig = out_config.clone().into();
+
+    let build_lb_f32 = |dev: &cpal::Device| {
+        let buf_clone = loopback_buf.clone();
+        let stop_out = stop.clone();
+        let loopback_out = loopback.clone();
+        dev.build_output_stream(
+            &out_stream_cfg,
+            move |data: &mut [f32], _| {
+                if stop_out.load(Ordering::Relaxed)
+                    || !loopback_out.load(Ordering::Relaxed)
+                {
+                    data.fill(0.0);
+                    return;
+                }
+                let mut buf = buf_clone.lock();
+                for frame in data.chunks_mut(out_channels) {
+                    let raw = buf.read_frame();
+                    // Comfort gain and soft limiting to eliminate distortion/screeching
+                    let s = (raw * 0.85).tanh();
+                    for ch in frame.iter_mut() {
+                        *ch = s;
+                    }
+                }
+            },
+            |err| debug!(%err, "loopback output error"),
+            None,
+        )
+    };
+
+    let build_lb_i16 = |dev: &cpal::Device| {
+        let buf_clone = loopback_buf.clone();
+        let stop_out = stop.clone();
+        let loopback_out = loopback.clone();
+        dev.build_output_stream(
+            &out_stream_cfg,
+            move |data: &mut [i16], _| {
+                if stop_out.load(Ordering::Relaxed)
+                    || !loopback_out.load(Ordering::Relaxed)
+                {
+                    data.fill(0);
+                    return;
+                }
+                let mut buf = buf_clone.lock();
+                for frame in data.chunks_mut(out_channels) {
+                    let raw = buf.read_frame();
+                    let s = (raw * 0.85).tanh();
+                    let i16_val = (s * 32767.0).clamp(-32768.0, 32767.0) as i16;
+                    for ch in frame.iter_mut() {
+                        *ch = i16_val;
+                    }
+                }
+            },
+            |err| debug!(%err, "loopback output error"),
+            None,
+        )
+    };
+
+    let res = match out_config.sample_format() {
+        cpal::SampleFormat::F32 => build_lb_f32(&out_device).or_else(|_| build_lb_i16(&out_device)),
+        cpal::SampleFormat::I16 => build_lb_i16(&out_device).or_else(|_| build_lb_f32(&out_device)),
+        _ => build_lb_f32(&out_device).or_else(|_| build_lb_i16(&out_device)),
+    };
+
+    match res {
+        Ok(stream) => {
+            if stream.play().is_ok() {
+                Some(stream)
+            } else {
+                warn!("failed to play loopback output stream");
+                None
+            }
+        }
+        Err(e) => {
+            warn!(%e, "could not start loopback output stream");
+            None
+        }
+    }
 }
 
 /// Start microphone test with live volume meter and optional audio loopback
@@ -695,104 +834,19 @@ where
     let in_rate = in_config.sample_rate().0;
     let in_channels = in_config.channels() as usize;
 
-    let target_out_device = find_output_device(&host, output_device_name);
-    let mut out_rate = in_rate;
-
+    let out_rate_atomic = Arc::new(std::sync::atomic::AtomicU32::new(in_rate));
     let loopback_buf = Arc::new(Mutex::new(LoopbackBuffer::new(in_rate)));
 
-    // Loopback output stream
-    let _out_stream = if let Some(ref out_device) = target_out_device {
-        match out_device.default_output_config() {
-            Ok(out_config) => {
-                out_rate = out_config.sample_rate().0;
-                let out_channels = out_config.channels() as usize;
-                let out_stream_cfg: cpal::StreamConfig = out_config.clone().into();
-                let buf_clone = loopback_buf.clone();
-                let stop_out = stop.clone();
-                let loopback_out = loopback.clone();
-
-                let build_lb_f32 = |dev: &cpal::Device| {
-                    let buf_clone = buf_clone.clone();
-                    let stop_out = stop_out.clone();
-                    let loopback_out = loopback_out.clone();
-                    dev.build_output_stream(
-                        &out_stream_cfg,
-                        move |data: &mut [f32], _| {
-                            if stop_out.load(Ordering::Relaxed)
-                                || !loopback_out.load(Ordering::Relaxed)
-                            {
-                                data.fill(0.0);
-                                return;
-                            }
-                            let mut buf = buf_clone.lock();
-                            for frame in data.chunks_mut(out_channels) {
-                                let raw = buf.read_frame();
-                                // Comfort gain and soft limiting to eliminate distortion/screeching
-                                let s = (raw * 0.85).tanh();
-                                for ch in frame.iter_mut() {
-                                    *ch = s;
-                                }
-                            }
-                        },
-                        |err| debug!(%err, "loopback output error"),
-                        None,
-                    )
-                };
-
-                let build_lb_i16 = |dev: &cpal::Device| {
-                    let buf_clone = buf_clone.clone();
-                    let stop_out = stop_out.clone();
-                    let loopback_out = loopback_out.clone();
-                    dev.build_output_stream(
-                        &out_stream_cfg,
-                        move |data: &mut [i16], _| {
-                            if stop_out.load(Ordering::Relaxed)
-                                || !loopback_out.load(Ordering::Relaxed)
-                            {
-                                data.fill(0);
-                                return;
-                            }
-                            let mut buf = buf_clone.lock();
-                            for frame in data.chunks_mut(out_channels) {
-                                let raw = buf.read_frame();
-                                let s = (raw * 0.85).tanh();
-                                let i16_val = (s * 32767.0).clamp(-32768.0, 32767.0) as i16;
-                                for ch in frame.iter_mut() {
-                                    *ch = i16_val;
-                                }
-                            }
-                        },
-                        |err| debug!(%err, "loopback output error"),
-                        None,
-                    )
-                };
-
-                let res = match out_config.sample_format() {
-                    cpal::SampleFormat::F32 => {
-                        build_lb_f32(out_device).or_else(|_| build_lb_i16(out_device))
-                    }
-                    cpal::SampleFormat::I16 => {
-                        build_lb_i16(out_device).or_else(|_| build_lb_f32(out_device))
-                    }
-                    _ => build_lb_f32(out_device).or_else(|_| build_lb_i16(out_device)),
-                };
-
-                match res {
-                    Ok(stream) => {
-                        let _ = stream.play();
-                        Some(stream)
-                    }
-                    Err(e) => {
-                        warn!(%e, "could not start loopback output stream");
-                        None
-                    }
-                }
-            }
-            Err(e) => {
-                warn!(%e, "could not get output config for loopback");
-                None
-            }
-        }
+    // Only initialize output stream if loopback is actively enabled at startup
+    let mut active_out_stream = if loopback.load(Ordering::Relaxed) {
+        create_loopback_stream(
+            &host,
+            output_device_name,
+            loopback_buf.clone(),
+            loopback.clone(),
+            stop.clone(),
+            &out_rate_atomic,
+        )
     } else {
         None
     };
@@ -802,14 +856,16 @@ where
     let on_level = Arc::new(on_level);
     let in_stream_cfg: cpal::StreamConfig = in_config.clone().into();
 
+    let out_rate_for_f32 = out_rate_atomic.clone();
     let build_in_f32 = |dev: &cpal::Device| {
         let on_lvl = on_level.clone();
         let loopback_f32 = loopback.clone();
         let buf_f32 = buf_for_in.clone();
         let stop_in = stop_in.clone();
         let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
-        let mut resampler = AudioResampler::new(in_rate, out_rate);
+        let mut resampler = AudioResampler::new(in_rate, in_rate);
         let mut resample_scratch = Vec::with_capacity(1024);
+        let out_rate_cb = out_rate_for_f32.clone();
 
         dev.build_input_stream(
             &in_stream_cfg,
@@ -819,10 +875,6 @@ where
                 }
                 let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
                 for chunk in data.chunks(in_channels.max(1)) {
-                    // For mono: take chunk[0]
-                    // For stereo or multi-channel arrays (e.g. 4-channel Realtek arrays on Windows),
-                    // take the average of the primary front stereo pair (channels 0 & 1).
-                    // Avoid summing additional channels which can carry inverted noise-cancellation signals!
                     let s = if chunk.len() >= 2 {
                         (chunk[0] + chunk[1]) * 0.5
                     } else if !chunk.is_empty() {
@@ -833,7 +885,6 @@ where
                     mono.push(s);
                 }
 
-                // High-pass filter at 80 Hz: removes 50/60 Hz mains hum, DC offset, fan rumble
                 for s in mono.iter_mut() {
                     *s = hpf.process(*s);
                 }
@@ -842,6 +893,8 @@ where
                 on_lvl(level);
 
                 if loopback_f32.load(Ordering::Relaxed) {
+                    let target_rate = out_rate_cb.load(Ordering::Relaxed);
+                    resampler.update_rates(in_rate, target_rate);
                     resample_scratch.clear();
                     resampler.process(&mono, &mut resample_scratch);
                     let mut buf = buf_f32.lock();
@@ -853,14 +906,16 @@ where
         )
     };
 
+    let out_rate_for_i16 = out_rate_atomic.clone();
     let build_in_i16 = |dev: &cpal::Device| {
         let on_lvl = on_level.clone();
         let loopback_i16 = loopback.clone();
         let buf_i16 = buf_for_in.clone();
         let stop_in = stop_in.clone();
         let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
-        let mut resampler = AudioResampler::new(in_rate, out_rate);
+        let mut resampler = AudioResampler::new(in_rate, in_rate);
         let mut resample_scratch = Vec::with_capacity(1024);
+        let out_rate_cb = out_rate_for_i16.clone();
 
         dev.build_input_stream(
             &in_stream_cfg,
@@ -888,6 +943,8 @@ where
                 on_lvl(level);
 
                 if loopback_i16.load(Ordering::Relaxed) {
+                    let target_rate = out_rate_cb.load(Ordering::Relaxed);
+                    resampler.update_rates(in_rate, target_rate);
                     resample_scratch.clear();
                     resampler.process(&mono, &mut resample_scratch);
                     let mut buf = buf_i16.lock();
@@ -899,14 +956,16 @@ where
         )
     };
 
+    let out_rate_for_i32 = out_rate_atomic.clone();
     let build_in_i32 = |dev: &cpal::Device| {
         let on_lvl = on_level.clone();
         let loopback_i32 = loopback.clone();
         let buf_i32 = buf_for_in.clone();
         let stop_in = stop_in.clone();
         let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
-        let mut resampler = AudioResampler::new(in_rate, out_rate);
+        let mut resampler = AudioResampler::new(in_rate, in_rate);
         let mut resample_scratch = Vec::with_capacity(1024);
+        let out_rate_cb = out_rate_for_i32.clone();
 
         dev.build_input_stream(
             &in_stream_cfg,
@@ -934,6 +993,8 @@ where
                 on_lvl(level);
 
                 if loopback_i32.load(Ordering::Relaxed) {
+                    let target_rate = out_rate_cb.load(Ordering::Relaxed);
+                    resampler.update_rates(in_rate, target_rate);
                     resample_scratch.clear();
                     resampler.process(&mono, &mut resample_scratch);
                     let mut buf = buf_i32.lock();
@@ -966,6 +1027,19 @@ where
         .map_err(|e| NetError::Other(format!("failed to start mic stream: {e}")))?;
 
     while !stop.load(Ordering::Relaxed) {
+        let should_loopback = loopback.load(Ordering::Relaxed);
+        if should_loopback && active_out_stream.is_none() {
+            active_out_stream = create_loopback_stream(
+                &host,
+                output_device_name,
+                loopback_buf.clone(),
+                loopback.clone(),
+                stop.clone(),
+                &out_rate_atomic,
+            );
+        } else if !should_loopback && active_out_stream.is_some() {
+            active_out_stream = None;
+        }
         std::thread::sleep(Duration::from_millis(40));
     }
 
@@ -979,7 +1053,7 @@ mod tests {
     #[test]
     fn test_chime_generation() {
         let samples = generate_test_chime(44100);
-        assert_eq!(samples.len(), (44100.0 * 0.9) as usize);
+        assert_eq!(samples.len(), (44100.0 * 1.6) as usize);
         // Check peak amplitude is safe
         let max_val = samples.iter().fold(0.0f32, |acc, &s| acc.max(s.abs()));
         assert!(max_val > 0.05, "chime should produce audible signal");

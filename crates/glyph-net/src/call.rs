@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use glyph_protocol::{CALL_ALPN, EndpointId};
+use glyph_protocol::{AudioChannelsMode, CALL_ALPN, CallMediaStats, EndpointId, MediaConfig};
 use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -21,13 +21,14 @@ use crate::error::{NetError, Result};
 use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
 use crate::media::{
-    AudioDecoder, AudioEncoder, Av1Decoder, JitterBuffer, JitterOutput, spawn_video_pipeline,
+    AudioDecoder, AudioEncoder, AudioFilterProcessor, JitterBuffer, JitterOutput, VideoDecoder,
+    detect_hardware_encoder_name, spawn_video_pipeline,
 };
 
 pub const SAMPLE_RATE: u32 = 16_000;
 pub const FRAME_SAMPLES: usize = 320; // 20 ms
 const TAG_AUDIO_OPUS: u8 = 0x01;
-const TAG_VIDEO_AV1: u8 = 0x02;
+const TAG_VIDEO_FRAME: u8 = 0x02;
 const TAG_VIDEO_PLI: u8 = 0x03;
 
 #[derive(Clone)]
@@ -41,6 +42,7 @@ struct CallInner {
     session: Mutex<Option<LiveCall>>,
     muted: Arc<AtomicBool>,
     audio_devices: Arc<parking_lot::RwLock<(Option<String>, Option<String>)>>,
+    media_config: Arc<parking_lot::RwLock<MediaConfig>>,
 }
 
 struct LiveCall {
@@ -63,12 +65,22 @@ impl CallProtocol {
                 session: Mutex::new(None),
                 muted: Arc::new(AtomicBool::new(false)),
                 audio_devices: Arc::new(parking_lot::RwLock::new((None, None))),
+                media_config: Arc::new(parking_lot::RwLock::new(MediaConfig::default())),
             }),
         }
     }
 
     pub fn set_audio_devices(&self, input: Option<String>, output: Option<String>) {
         *self.inner.audio_devices.write() = (input, output);
+    }
+
+    pub fn set_media_config(&self, config: MediaConfig) {
+        *self.inner.media_config.write() = config;
+    }
+
+    #[allow(dead_code)]
+    pub fn media_config(&self) -> MediaConfig {
+        self.inner.media_config.read().clone()
     }
 
     pub async fn set_muted(&self, muted: bool) {
@@ -115,11 +127,12 @@ impl CallProtocol {
         let events = self.inner.events.clone();
         let session = self.inner.clone();
         let (in_dev, out_dev) = self.inner.audio_devices.read().clone();
+        let media_config = self.inner.media_config.clone();
 
         tokio::spawn(async move {
             let _ = events.send(NetEvent::CallConnected { peer }).await;
             if let Err(err) =
-                pump_media(peer, send, recv, stop.clone(), muted, events.clone(), in_dev, out_dev).await
+                pump_media(peer, send, recv, stop.clone(), muted, events.clone(), in_dev, out_dev, media_config).await
             {
                 debug!(%peer, %err, "call media ended");
             }
@@ -157,18 +170,41 @@ async fn pump_media(
     events: async_channel::Sender<NetEvent>,
     in_device: Option<String>,
     out_device: Option<String>,
+    media_config: Arc<parking_lot::RwLock<MediaConfig>>,
 ) -> Result<()> {
+    let media_cfg = media_config.read().clone();
+    let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
+    let opus_channels = if is_stereo { audiopus::Channels::Stereo } else { audiopus::Channels::Mono };
+    let channels_u16: u16 = if is_stereo { 2 } else { 1 };
+    let frame_samples = FRAME_SAMPLES * (channels_u16 as usize);
+    let target_bitrate = media_cfg.audio_quality.bitrate_bps(channels_u16);
+
     let (capture_rx, playback_tx, _audio) = spawn_audio(stop.clone(), muted, in_device, out_device);
-    let mut audio_enc = AudioEncoder::new().ok();
-    let mut audio_dec = AudioDecoder::new().ok();
-    let mut av1_dec = Av1Decoder::new().ok();
+    let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
+    let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
+    let mut video_dec = VideoDecoder::new().ok();
+    let mut filter_proc = AudioFilterProcessor::new(media_cfg.ffmpeg_filters.clone(), SAMPLE_RATE as f32);
 
     let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
 
-    let (mut video_rx, pli_signal) = spawn_video_pipeline(stop.clone(), 640, 480);
+    let (video_w, video_h) = media_cfg.video_quality.dimensions();
+    let (mut video_rx, pli_signal) = spawn_video_pipeline(stop.clone(), video_w, video_h);
 
     let mut audio_ticker = interval(Duration::from_millis(20));
+    let mut stats_ticker = interval(Duration::from_millis(1000));
     let mut audio_seq = 0u32;
+
+    let mut sec_audio_tx_bytes: u32 = 0;
+    let mut sec_audio_tx_packets: u32 = 0;
+    let mut sec_audio_rx_bytes: u32 = 0;
+    let mut sec_audio_rx_packets: u32 = 0;
+    let mut sec_audio_rx_loss: u32 = 0;
+    let mut sec_video_tx_bytes: u32 = 0;
+    let mut sec_video_tx_frames: u32 = 0;
+    let mut sec_video_rx_bytes: u32 = 0;
+    let mut sec_video_rx_frames: u32 = 0;
+    let mut last_rx_w: u32 = 0;
+    let mut last_rx_h: u32 = 0;
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -176,12 +212,67 @@ async fn pump_media(
         }
 
         tokio::select! {
+            // Periodic 1-second call statistics emission
+            _ = stats_ticker.tick() => {
+                let total_rx = sec_audio_rx_packets + sec_audio_rx_loss;
+                let loss_pct = if total_rx > 0 {
+                    (sec_audio_rx_loss as f32 / total_rx as f32) * 100.0
+                } else {
+                    0.0
+                };
+
+                let stats = CallMediaStats {
+                    audio_tx_bitrate_kbps: (sec_audio_tx_bytes * 8) / 1000,
+                    audio_tx_channels: channels_u16 as u8,
+                    audio_tx_sample_rate: SAMPLE_RATE,
+                    audio_tx_packets_per_sec: sec_audio_tx_packets,
+                    audio_rx_bitrate_kbps: (sec_audio_rx_bytes * 8) / 1000,
+                    audio_rx_channels: channels_u16 as u8,
+                    audio_rx_packets_per_sec: sec_audio_rx_packets,
+                    audio_rx_loss_percent: loss_pct,
+                    audio_jitter_ms: 40,
+                    video_tx_enabled: sec_video_tx_frames > 0,
+                    video_tx_width: video_w as u32,
+                    video_tx_height: video_h as u32,
+                    video_tx_fps: sec_video_tx_frames,
+                    video_tx_bitrate_kbps: (sec_video_tx_bytes * 8) / 1000,
+                    video_tx_encoder: detect_hardware_encoder_name(),
+                    video_rx_enabled: sec_video_rx_frames > 0,
+                    video_rx_width: last_rx_w,
+                    video_rx_height: last_rx_h,
+                    video_rx_fps: sec_video_rx_frames,
+                    video_rx_bitrate_kbps: (sec_video_rx_bytes * 8) / 1000,
+                };
+                let _ = events.send(NetEvent::CallStats { peer, stats }).await;
+
+                sec_audio_tx_bytes = 0;
+                sec_audio_tx_packets = 0;
+                sec_audio_rx_bytes = 0;
+                sec_audio_rx_packets = 0;
+                sec_audio_rx_loss = 0;
+                sec_video_tx_bytes = 0;
+                sec_video_tx_frames = 0;
+                sec_video_rx_bytes = 0;
+                sec_video_rx_frames = 0;
+
+                // Sync dynamic audio bitrate and ffmpeg filters if modified during call
+                let live_cfg = media_config.read().clone();
+                let live_bitrate = live_cfg.audio_quality.bitrate_bps(channels_u16);
+                if let Some(enc) = audio_enc.as_mut()
+                    && enc.bitrate_bps() != live_bitrate
+                {
+                    let _ = enc.set_bitrate(live_bitrate);
+                }
+                filter_proc.update_pipeline(live_cfg.ffmpeg_filters);
+            }
+
             // Audio transmit tick (every 20ms)
             _ = audio_ticker.tick() => {
-                let pcm = match capture_rx.try_recv() {
+                let raw_pcm = match capture_rx.try_recv() {
                     Ok(frame) => frame,
-                    Err(_) => vec![0i16; FRAME_SAMPLES],
+                    Err(_) => vec![0i16; frame_samples],
                 };
+                let pcm = filter_proc.process(&raw_pcm);
 
                 if let Some(enc) = audio_enc.as_mut() {
                     if let Ok(opus_bytes) = enc.encode(&pcm) {
@@ -190,6 +281,8 @@ async fn pump_media(
                         packet.extend_from_slice(&audio_seq.to_le_bytes());
                         packet.extend_from_slice(&opus_bytes);
                         audio_seq = audio_seq.wrapping_add(1);
+                        sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
+                        sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
                         if let Err(err) = write_frame(&mut send, &packet).await {
                             debug!(%err, "audio send error");
                             break;
@@ -203,6 +296,8 @@ async fn pump_media(
                         packet.extend_from_slice(&s.to_le_bytes());
                     }
                     audio_seq = audio_seq.wrapping_add(1);
+                    sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
+                    sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
                     if let Err(err) = write_frame(&mut send, &packet).await {
                         debug!(%err, "audio send error");
                         break;
@@ -219,6 +314,7 @@ async fn pump_media(
                         }
                     }
                     JitterOutput::Loss => {
+                        sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(plc_pcm) = dec.decode_loss()
                         {
@@ -229,14 +325,16 @@ async fn pump_media(
                 }
             }
 
-            // Video transmit (as soon as AV1 encoder finishes a frame)
+            // Video transmit (as soon as video encoder finishes a frame)
             video_pkt = video_rx.recv() => {
                 if let Some(pkt) = video_pkt {
                     let mut packet = Vec::with_capacity(1 + 4 + 1 + pkt.data.len());
-                    packet.push(TAG_VIDEO_AV1);
+                    packet.push(TAG_VIDEO_FRAME);
                     packet.extend_from_slice(&pkt.seq.to_le_bytes());
                     packet.push(if pkt.is_keyframe { 1 } else { 0 });
                     packet.extend_from_slice(&pkt.data);
+                    sec_video_tx_bytes = sec_video_tx_bytes.saturating_add(packet.len() as u32);
+                    sec_video_tx_frames = sec_video_tx_frames.saturating_add(1);
                     if let Err(err) = write_frame(&mut send, &packet).await {
                         debug!(%err, "video send error");
                         break;
@@ -255,15 +353,21 @@ async fn pump_media(
                             TAG_AUDIO_OPUS if bytes.len() >= 5 => {
                                 let seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
                                 let payload = bytes[5..].to_vec();
+                                sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
+                                sec_audio_rx_packets = sec_audio_rx_packets.saturating_add(1);
                                 audio_jitter.push(seq, payload);
                             }
-                            TAG_VIDEO_AV1 if bytes.len() >= 6 => {
+                            TAG_VIDEO_FRAME if bytes.len() >= 6 => {
                                 let _seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
                                 let _is_keyframe = bytes[5] == 1;
-                                let av1_data = &bytes[6..];
-                                if let Some(dec) = av1_dec.as_mut() {
-                                    match dec.decode(av1_data) {
+                                let video_data = &bytes[6..];
+                                sec_video_rx_bytes = sec_video_rx_bytes.saturating_add(bytes.len() as u32);
+                                sec_video_rx_frames = sec_video_rx_frames.saturating_add(1);
+                                if let Some(dec) = video_dec.as_mut() {
+                                    match dec.decode(video_data) {
                                         Ok(Some(video_frame)) => {
+                                            last_rx_w = video_frame.width;
+                                            last_rx_h = video_frame.height;
                                             let _ = events.send(NetEvent::VideoFrameReceived {
                                                 peer,
                                                 width: video_frame.width,
@@ -273,7 +377,7 @@ async fn pump_media(
                                         }
                                         Ok(None) => {}
                                         Err(err) => {
-                                            debug!(%err, "av1 decode error, requesting keyframe");
+                                            debug!(%err, "video decode error, requesting keyframe");
                                             let pli_packet = vec![TAG_VIDEO_PLI];
                                             let _ = write_frame(&mut send, &pli_packet).await;
                                         }
@@ -287,6 +391,8 @@ async fn pump_media(
                             _ => {
                                 // Legacy raw PCM compatibility
                                 if bytes.len() >= 4 {
+                                    sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
+                                    sec_audio_rx_packets = sec_audio_rx_packets.saturating_add(1);
                                     let mut pcm = Vec::with_capacity((bytes.len() - 4) / 2);
                                     let mut i = 4;
                                     while i + 1 < bytes.len() {

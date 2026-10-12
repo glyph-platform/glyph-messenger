@@ -12,7 +12,7 @@ mod call;
 mod dm;
 mod error;
 mod events;
-mod framing;
+pub mod framing;
 mod gossip;
 pub mod media;
 mod node;
@@ -25,7 +25,7 @@ pub use error::{NetError, Result};
 pub use events::{NetCommand, NetEvent};
 pub use media::{
     AudioDecoder, AudioEncoder, Av1Decoder, Av1Encoder, DecodedVideoFrame, EncodedVideoPacket,
-    JitterBuffer, JitterOutput,
+    H264Decoder, H264Encoder, JitterBuffer, JitterOutput, VideoDecoder, VideoEncoder,
 };
 pub use node::default_data_dir;
 pub use node::{Node, NodeConfig};

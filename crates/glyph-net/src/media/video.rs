@@ -1,12 +1,25 @@
 use std::sync::Arc;
+use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use dav1d::{Decoder as Dav1dDecoder, PlanarImageComponent, Settings as Dav1dSettings};
-use rav1e::prelude::*;
+use ffmpeg_next::codec::{Context as CodecContext, Id as CodecId, packet::Borrow as PacketBorrow};
+use ffmpeg_next::ffi::*;
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::frame::Video as VideoFrame;
+use ffmpeg_next::software::scaling::{Context as SwsContext, Flags as SwsFlags};
+use ffmpeg_next::{Dictionary, Error as FfmpegError, Packet, Rational};
 use tracing::{debug, info, warn};
 
-/// Encoded AV1 packet ready for network transmission.
+static INIT_FFMPEG: Once = Once::new();
+
+fn ensure_ffmpeg_init() {
+    INIT_FFMPEG.call_once(|| {
+        let _ = ffmpeg_next::init();
+    });
+}
+
+/// Encoded video packet ready for network transmission.
 #[derive(Debug, Clone)]
 pub struct EncodedVideoPacket {
     pub seq: u32,
@@ -22,50 +35,122 @@ pub struct DecodedVideoFrame {
     pub rgba: Vec<u8>,
 }
 
-/// High-speed real-time AV1 Video Encoder using `rav1e`.
-/// Optimized for ultra-low latency peer-to-peer video calls (Speed 10, 0 lookahead, 1 ref).
-pub struct Av1Encoder {
+#[cfg(target_os = "windows")]
+const ENCODER_CANDIDATES: &[&str] = &[
+    "h264_nvenc",
+    "h264_mf",
+    "h264_amf",
+    "h264_qsv",
+    "libx264",
+    "libopenh264",
+];
+
+#[cfg(target_os = "macos")]
+const ENCODER_CANDIDATES: &[&str] = &[
+    "h264_videotoolbox",
+    "libx264",
+    "libopenh264",
+];
+
+#[cfg(target_os = "linux")]
+const ENCODER_CANDIDATES: &[&str] = &[
+    "h264_vaapi",
+    "h264_nvenc",
+    "libx264",
+    "libopenh264",
+];
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+const ENCODER_CANDIDATES: &[&str] = &["libx264", "libopenh264"];
+
+/// Detect the active hardware or software H.264 video encoder on this system.
+pub fn detect_hardware_encoder_name() -> String {
+    ensure_ffmpeg_init();
+    for name in ENCODER_CANDIDATES {
+        if ffmpeg_next::encoder::find_by_name(name).is_some() {
+            let label = match *name {
+                "h264_nvenc" => "NVIDIA NVENC (Hardware)",
+                "h264_mf" => "Windows Media Foundation (Hardware)",
+                "h264_amf" => "AMD AMF (Hardware)",
+                "h264_qsv" => "Intel QuickSync (Hardware)",
+                "h264_videotoolbox" => "Apple VideoToolbox (Hardware)",
+                "h264_vaapi" => "Linux VAAPI (Hardware)",
+                "libx264" => "x264 (Software CPU)",
+                "libopenh264" => "Cisco OpenH264 (Software CPU)",
+                _ => name,
+            };
+            return label.to_string();
+        }
+    }
+    "H.264 (Default)".to_string()
+}
+
+/// Hardware-accelerated real-time H.264 video encoder with automatic GPU detection
+/// and CPU software fallback (`libx264`/`libopenh264`).
+pub struct VideoEncoder {
     width: usize,
     height: usize,
-    ctx: Context<u8>,
+    encoder: ffmpeg_next::codec::encoder::video::Encoder,
+    rgba_scaler: SwsContext,
     seq: u32,
+    pts: i64,
     force_keyframe: bool,
 }
 
-impl Av1Encoder {
+unsafe impl Send for VideoEncoder {}
+unsafe impl Sync for VideoEncoder {}
+
+impl VideoEncoder {
     pub fn new(width: usize, height: usize) -> Result<Self, String> {
-        // Enforce even dimensions for YUV420p chroma subsampling
+        ensure_ffmpeg_init();
+
         let width = (width / 2) * 2;
         let height = (height / 2) * 2;
 
-        let mut speed_settings = SpeedSettings::from_preset(10);
-        speed_settings.rdo_lookahead_frames = 1;
-        speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
+        let mut opened_encoder = None;
 
-        let enc_cfg = EncoderConfig {
-            width,
-            height,
-            speed_settings,
-            tune: Tune::Psychovisual,
-            low_latency: true,
-            bit_depth: 8,
-            chroma_sampling: ChromaSampling::Cs420,
-            error_resilient: true,
-            min_key_frame_interval: 15,
-            max_key_frame_interval: 60, // Periodic keyframe every 2 seconds at 30 fps
-            ..Default::default()
+        for name in ENCODER_CANDIDATES {
+            if let Some(codec) = ffmpeg_next::encoder::find_by_name(name) {
+                match try_open_encoder(codec, name, width, height) {
+                    Ok(pair) => {
+                        opened_encoder = Some(pair);
+                        break;
+                    }
+                    Err(e) => {
+                        debug!(encoder = %name, error = %e, "Failed to initialize candidate encoder");
+                    }
+                }
+            }
+        }
+
+        let (encoder, enc_pixel_fmt) = match opened_encoder {
+            Some(pair) => pair,
+            None => {
+                let codec = ffmpeg_next::encoder::find(CodecId::H264)
+                    .ok_or_else(|| "No H.264 encoder found in FFmpeg".to_string())?;
+                try_open_encoder(codec, "h264", width, height)?
+            }
         };
 
-        let cfg = Config::new().with_encoder_config(enc_cfg).with_threads(2);
-
-        let ctx = cfg.new_context().map_err(|e| format!("rav1e context error: {e:?}"))?;
+        let rgba_scaler = SwsContext::get(
+            Pixel::RGBA,
+            width as u32,
+            height as u32,
+            enc_pixel_fmt,
+            width as u32,
+            height as u32,
+            SwsFlags::BILINEAR,
+        )
+        .map_err(|e| format!("Failed to create RGBA-to-encoder scaler: {e:?}"))?;
 
         Ok(Self {
             width,
             height,
-            ctx,
+            encoder,
+            rgba_scaler,
             seq: 0,
-            force_keyframe: true, // First frame is always a keyframe
+            pts: 0,
+            force_keyframe: true,
         })
     }
 
@@ -74,203 +159,377 @@ impl Av1Encoder {
         self.force_keyframe = true;
     }
 
-    /// Encode an RGBA buffer (width * height * 4) into an AV1 packet.
+    /// Encode an RGBA buffer (width * height * 4) into an H.264 packet.
     pub fn encode_rgba(&mut self, rgba: &[u8]) -> Result<Option<EncodedVideoPacket>, String> {
-        let mut frame = self.ctx.new_frame();
-
-        // Convert RGBA to YUV420p
-        rgba_to_yuv420p(rgba, self.width, self.height, &mut frame);
-
-        let frame_params = if self.force_keyframe {
-            self.force_keyframe = false;
-            Some(FrameParameters {
-                frame_type_override: FrameTypeOverride::Key,
-                opaque: None,
-                t35_metadata: Box::new([]),
-            })
+        let mut rgba_frame = VideoFrame::new(Pixel::RGBA, self.width as u32, self.height as u32);
+        let stride = rgba_frame.stride(0);
+        let row_bytes = self.width * 4;
+        let data = rgba_frame.data_mut(0);
+        let copy_len = rgba.len().min(data.len());
+        if stride == row_bytes {
+            data[..copy_len].copy_from_slice(&rgba[..copy_len]);
         } else {
-            None
-        };
-
-        if let Some(params) = frame_params {
-            self.ctx
-                .send_frame(Arc::new(frame.clone()))
-                .map_err(|e| format!("rav1e send_frame error: {e:?}"))?;
-            drop(params);
-        } else {
-            self.ctx.send_frame(frame).map_err(|e| format!("rav1e send_frame error: {e:?}"))?;
+            for y in 0..self.height {
+                let src_start = y * row_bytes;
+                let src_end = src_start + row_bytes;
+                if src_end <= rgba.len() {
+                    let src = &rgba[src_start..src_end];
+                    let dst = &mut data[y * stride..y * stride + row_bytes];
+                    dst.copy_from_slice(src);
+                }
+            }
         }
 
-        match self.ctx.receive_packet() {
-            Ok(pkt) => {
-                let is_keyframe = pkt.frame_type == FrameType::KEY;
+        let mut enc_frame = VideoFrame::empty();
+        self.rgba_scaler
+            .run(&rgba_frame, &mut enc_frame)
+            .map_err(|e| format!("scaler run error: {e:?}"))?;
+
+        enc_frame.set_pts(Some(self.pts));
+        self.pts = self.pts.wrapping_add(1);
+
+        if self.force_keyframe {
+            self.force_keyframe = false;
+            enc_frame.set_kind(ffmpeg_next::picture::Type::I);
+            unsafe {
+                (*enc_frame.as_mut_ptr()).pict_type = AVPictureType::AV_PICTURE_TYPE_I;
+            }
+        }
+
+        if let Err(e) = self.encoder.send_frame(&enc_frame) {
+            return Err(format!("encoder send_frame error: {e}"));
+        }
+
+        let mut pkt = Packet::empty();
+        match self.encoder.receive_packet(&mut pkt) {
+            Ok(()) => {
+                let is_keyframe = pkt.is_key();
                 let seq = self.seq;
                 self.seq = self.seq.wrapping_add(1);
-                Ok(Some(EncodedVideoPacket { seq, is_keyframe, data: pkt.data }))
+                let data = pkt.data().map(|d| d.to_vec()).unwrap_or_default();
+                Ok(Some(EncodedVideoPacket { seq, is_keyframe, data }))
             }
-            Err(EncoderStatus::Encoded) | Err(EncoderStatus::NeedMoreData) => Ok(None),
-            Err(e) => Err(format!("rav1e receive_packet error: {e:?}")),
+            Err(e) => match e {
+                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => Ok(None),
+                _ => Err(format!("encoder receive_packet error: {e}")),
+            },
         }
     }
 
     /// Flush the encoder pipeline and retrieve any remaining packets.
     pub fn flush(&mut self) -> Result<Option<EncodedVideoPacket>, String> {
-        self.ctx.flush();
-        match self.ctx.receive_packet() {
-            Ok(pkt) => {
-                let is_keyframe = pkt.frame_type == FrameType::KEY;
+        let _ = self.encoder.send_eof();
+        let mut pkt = Packet::empty();
+        match self.encoder.receive_packet(&mut pkt) {
+            Ok(()) => {
+                let is_keyframe = pkt.is_key();
                 let seq = self.seq;
                 self.seq = self.seq.wrapping_add(1);
-                Ok(Some(EncodedVideoPacket { seq, is_keyframe, data: pkt.data }))
+                let data = pkt.data().map(|d| d.to_vec()).unwrap_or_default();
+                Ok(Some(EncodedVideoPacket { seq, is_keyframe, data }))
             }
-            Err(EncoderStatus::Encoded)
-            | Err(EncoderStatus::NeedMoreData)
-            | Err(EncoderStatus::LimitReached) => Ok(None),
-            Err(e) => Err(format!("rav1e flush receive_packet error: {e:?}")),
+            Err(_) => Ok(None),
         }
     }
 }
 
-/// Fast multi-threaded AV1 Video Decoder using `dav1d`.
-pub struct Av1Decoder {
-    decoder: Dav1dDecoder,
+fn try_open_encoder(
+    codec: ffmpeg_next::Codec,
+    name: &str,
+    width: usize,
+    height: usize,
+) -> Result<(ffmpeg_next::codec::encoder::video::Encoder, Pixel), String> {
+    let supported: Vec<Pixel> = codec
+        .video()
+        .ok()
+        .and_then(|v| v.formats())
+        .map(|f| f.collect())
+        .unwrap_or_default();
+
+    let enc_pixel_fmt = if supported.contains(&Pixel::NV12) {
+        Pixel::NV12
+    } else if supported.contains(&Pixel::YUV420P) {
+        Pixel::YUV420P
+    } else if !supported.is_empty() {
+        supported[0]
+    } else {
+        Pixel::YUV420P
+    };
+
+    let mut ctx = CodecContext::new_with_codec(codec)
+        .encoder()
+        .video()
+        .map_err(|e| format!("encoder video context error: {e:?}"))?;
+
+    ctx.set_width(width as u32);
+    ctx.set_height(height as u32);
+    ctx.set_format(enc_pixel_fmt);
+    ctx.set_time_base(Rational::new(1, 30));
+    ctx.set_frame_rate(Some(Rational::new(30, 1)));
+    ctx.set_bit_rate(1_500_000);
+    ctx.set_gop(60);
+    ctx.set_max_b_frames(0);
+
+    let mut opts = Dictionary::new();
+    if name.contains("nvenc") {
+        opts.set("preset", "p1");
+        opts.set("tune", "ull");
+        opts.set("zerolatency", "1");
+        opts.set("delay", "0");
+    } else if name.contains("mf") {
+        opts.set("scenario", "video_conference");
+        opts.set("rate_control", "ld_vbr");
+    } else if name.contains("amf") {
+        opts.set("usage", "ultralowlatency");
+    } else if name.contains("qsv") {
+        opts.set("preset", "veryfast");
+    } else if name.contains("videotoolbox") {
+        opts.set("realtime", "1");
+    } else {
+        opts.set("preset", "ultrafast");
+        opts.set("tune", "zerolatency");
+    }
+
+    let opened = ctx.open_with(opts).map_err(|e| format!("open_with error: {e:?}"))?;
+    info!(encoder = %name, format = ?enc_pixel_fmt, "Video encoder initialized");
+    Ok((opened, enc_pixel_fmt))
 }
 
-impl Av1Decoder {
+struct HwDevice {
+    ctx: *mut AVBufferRef,
+    pix_fmt: Pixel,
+}
+
+unsafe impl Send for HwDevice {}
+unsafe impl Sync for HwDevice {}
+
+impl Drop for HwDevice {
+    fn drop(&mut self) {
+        if !self.ctx.is_null() {
+            unsafe {
+                av_buffer_unref(&mut self.ctx);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[
+    ("d3d11va", Pixel::D3D11),
+    ("dxva2", Pixel::DXVA2_VLD),
+    ("cuda", Pixel::CUDA),
+];
+
+#[cfg(target_os = "macos")]
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[
+    ("videotoolbox", Pixel::VIDEOTOOLBOX),
+];
+
+#[cfg(target_os = "linux")]
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[
+    ("vaapi", Pixel::VAAPI),
+    ("cuda", Pixel::CUDA),
+];
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[];
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe extern "C" fn get_hw_format_callback(
+    ctx: *mut AVCodecContext,
+    pix_fmts: *const AVPixelFormat,
+) -> AVPixelFormat {
+    if ctx.is_null() || pix_fmts.is_null() {
+        return Pixel::None.into();
+    }
+    let target = (*ctx).opaque as isize as i32;
+    let none_fmt: AVPixelFormat = Pixel::None.into();
+    let mut p = pix_fmts;
+    while *p != none_fmt {
+        if *p as i32 == target {
+            return *p;
+        }
+        p = p.add(1);
+    }
+    *pix_fmts
+}
+
+fn try_create_hw_device() -> Option<HwDevice> {
+    for (name, pix_fmt) in HW_DECODER_CANDIDATES {
+        if let Ok(c_name) = std::ffi::CString::new(*name) {
+            unsafe {
+                let hw_type = av_hwdevice_find_type_by_name(c_name.as_ptr());
+                if hw_type == AVHWDeviceType::AV_HWDEVICE_TYPE_NONE {
+                    continue;
+                }
+
+                let mut ctx: *mut AVBufferRef = std::ptr::null_mut();
+                let ret = av_hwdevice_ctx_create(
+                    &mut ctx,
+                    hw_type,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    0,
+                );
+                if ret == 0 && !ctx.is_null() {
+                    info!(backend = %name, "Hardware video decoding acceleration initialized");
+                    return Some(HwDevice {
+                        ctx,
+                        pix_fmt: *pix_fmt,
+                    });
+                }
+            }
+        }
+    }
+    info!("No hardware decoding backend found, using CPU software decoder");
+    None
+}
+
+/// Hardware-accelerated real-time H.264 video decoder with automatic GPU detection
+/// and CPU software fallback.
+pub struct VideoDecoder {
+    decoder: ffmpeg_next::codec::decoder::Video,
+    hw_device: Option<HwDevice>,
+    scaler: Option<SwsContext>,
+}
+
+unsafe impl Send for VideoDecoder {}
+unsafe impl Sync for VideoDecoder {}
+
+impl VideoDecoder {
     pub fn new() -> Result<Self, String> {
-        let mut settings = Dav1dSettings::default();
-        settings.set_n_threads(2);
-        let decoder = Dav1dDecoder::with_settings(&settings)
-            .map_err(|e| format!("dav1d decoder error: {e}"))?;
-        Ok(Self { decoder })
-    }
+        ensure_ffmpeg_init();
 
-    /// Decode an incoming AV1 packet into an RGBA frame.
-    pub fn decode(&mut self, data: &[u8]) -> Result<Option<DecodedVideoFrame>, String> {
-        let data_box = data.to_vec().into_boxed_slice();
-        if let Err(err) = self.decoder.send_data(data_box, None, None, None)
-            && !err.is_again()
-        {
-            return Err(format!("dav1d send_data error: {err}"));
+        let codec = ffmpeg_next::decoder::find(CodecId::H264)
+            .ok_or_else(|| "FFmpeg H.264 decoder not found".to_string())?;
+
+        let mut ctx = CodecContext::new_with_codec(codec).decoder();
+
+        let hw_device = try_create_hw_device();
+        if let Some(ref hw) = hw_device {
+            unsafe {
+                let av_pix: AVPixelFormat = hw.pix_fmt.into();
+                (*ctx.as_mut_ptr()).hw_device_ctx = av_buffer_ref(hw.ctx);
+                (*ctx.as_mut_ptr()).opaque = (av_pix as i32) as isize as *mut std::ffi::c_void;
+                (*ctx.as_mut_ptr()).get_format = Some(get_hw_format_callback);
+            }
         }
 
-        match self.decoder.get_picture() {
-            Ok(pic) => {
-                let width = pic.width();
-                let height = pic.height();
-                let y_plane = pic.plane(PlanarImageComponent::Y);
-                let u_plane = pic.plane(PlanarImageComponent::U);
-                let v_plane = pic.plane(PlanarImageComponent::V);
-                let y_stride = pic.stride(PlanarImageComponent::Y) as usize;
-                let u_stride = pic.stride(PlanarImageComponent::U) as usize;
-                let v_stride = pic.stride(PlanarImageComponent::V) as usize;
+        let opened = ctx.open().map_err(|e| format!("decoder open error: {e:?}"))?;
+        let decoder = opened.video().map_err(|e| format!("video decoder error: {e:?}"))?;
 
-                let mut rgba = vec![255u8; (width * height * 4) as usize];
-                let planes = YuvPlanes {
-                    y: &y_plane,
-                    u: &u_plane,
-                    v: &v_plane,
-                    y_stride,
-                    u_stride,
-                    v_stride,
+        Ok(Self {
+            decoder,
+            hw_device,
+            scaler: None,
+        })
+    }
+
+    /// Decode an incoming H.264 packet into an RGBA frame.
+    pub fn decode(&mut self, data: &[u8]) -> Result<Option<DecodedVideoFrame>, String> {
+        let packet = PacketBorrow::new(data);
+        if let Err(e) = self.decoder.send_packet(&packet) {
+            match e {
+                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => {}
+                _ => return Err(format!("decoder send_packet error: {e}")),
+            }
+        }
+
+        let mut frame = VideoFrame::empty();
+        match self.decoder.receive_frame(&mut frame) {
+            Ok(()) => {
+                let mut sw_frame = VideoFrame::empty();
+                let frame_to_scale = unsafe {
+                    let raw = frame.as_ptr();
+                    let is_hw = !(*raw).hw_frames_ctx.is_null()
+                        || self.hw_device.as_ref().is_some_and(|hw| {
+                            let av_pix: AVPixelFormat = hw.pix_fmt.into();
+                            (*raw).format == av_pix as i32
+                        });
+                    if is_hw {
+                        let ret = av_hwframe_transfer_data(
+                            sw_frame.as_mut_ptr(),
+                            raw,
+                            0,
+                        );
+                        if ret == 0 {
+                            &sw_frame
+                        } else {
+                            &frame
+                        }
+                    } else {
+                        &frame
+                    }
                 };
-                yuv420p_to_rgba(&planes, width as usize, height as usize, &mut rgba);
+
+                let width = frame_to_scale.width();
+                let height = frame_to_scale.height();
+                let src_fmt = frame_to_scale.format();
+
+                if width == 0 || height == 0 {
+                    return Ok(None);
+                }
+
+                let need_new_scaler = match self.scaler.as_ref() {
+                    Some(s) => {
+                        s.input().width != width
+                            || s.input().height != height
+                            || s.input().format != src_fmt
+                    }
+                    None => true,
+                };
+
+                if need_new_scaler {
+                    self.scaler = SwsContext::get(
+                        src_fmt,
+                        width,
+                        height,
+                        Pixel::RGBA,
+                        width,
+                        height,
+                        SwsFlags::BILINEAR,
+                    )
+                    .ok();
+                }
+
+                let scaler = self.scaler.as_mut().ok_or("failed to create RGBA scaler")?;
+                let mut rgba_frame = VideoFrame::empty();
+                scaler
+                    .run(frame_to_scale, &mut rgba_frame)
+                    .map_err(|e| format!("scaler run error: {e:?}"))?;
+
+                let w = width as usize;
+                let h = height as usize;
+                let stride = rgba_frame.stride(0);
+                let row_bytes = w * 4;
+                let mut rgba = vec![0u8; w * h * 4];
+                let data = rgba_frame.data(0);
+
+                if stride == row_bytes {
+                    rgba.copy_from_slice(&data[..w * h * 4]);
+                } else {
+                    for y in 0..h {
+                        let src = &data[y * stride..y * stride + row_bytes];
+                        let dst = &mut rgba[y * row_bytes..(y + 1) * row_bytes];
+                        dst.copy_from_slice(src);
+                    }
+                }
 
                 Ok(Some(DecodedVideoFrame { width, height, rgba }))
             }
-            Err(err) => {
-                if err.is_again() {
-                    Ok(None)
-                } else {
-                    Err(format!("dav1d get_picture error: {err}"))
-                }
-            }
+            Err(e) => match e {
+                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => Ok(None),
+                _ => Err(format!("decoder receive_frame error: {e}")),
+            },
         }
     }
 }
 
-/// Convert packed RGBA buffer into planar YUV420p frame.
-fn rgba_to_yuv420p(rgba: &[u8], width: usize, height: usize, frame: &mut Frame<u8>) {
-    let (first, rest) = frame.planes.split_at_mut(1);
-    let y_plane = &mut first[0];
-    let (u_slice, v_slice) = rest.split_at_mut(1);
-    let u_plane = &mut u_slice[0];
-    let v_plane = &mut v_slice[0];
-
-    let y_stride = y_plane.cfg.stride;
-    let u_stride = u_plane.cfg.stride;
-    let v_stride = v_plane.cfg.stride;
-
-    let y_data = y_plane.data_origin_mut();
-    let u_data = u_plane.data_origin_mut();
-    let v_data = v_plane.data_origin_mut();
-
-    for y in 0..height {
-        let rgba_row = &rgba[y * width * 4..(y + 1) * width * 4];
-        let y_row = &mut y_data[y * y_stride..y * y_stride + width];
-
-        for x in 0..width {
-            let r = rgba_row[x * 4] as i32;
-            let g = rgba_row[x * 4 + 1] as i32;
-            let b = rgba_row[x * 4 + 2] as i32;
-
-            // Rec.601 coefficients
-            let y_val = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
-            y_row[x] = y_val.clamp(16, 235) as u8;
-
-            if y % 2 == 0 && x % 2 == 0 {
-                let u_val = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-                let v_val = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-
-                let uv_x = x / 2;
-                let uv_y = y / 2;
-                if uv_y * u_stride + uv_x < u_data.len() {
-                    u_data[uv_y * u_stride + uv_x] = u_val.clamp(16, 240) as u8;
-                }
-                if uv_y * v_stride + uv_x < v_data.len() {
-                    v_data[uv_y * v_stride + uv_x] = v_val.clamp(16, 240) as u8;
-                }
-            }
-        }
-    }
-}
-
-struct YuvPlanes<'a> {
-    y: &'a [u8],
-    u: &'a [u8],
-    v: &'a [u8],
-    y_stride: usize,
-    u_stride: usize,
-    v_stride: usize,
-}
-
-/// Convert planar YUV420p to RGBA32.
-fn yuv420p_to_rgba(planes: &YuvPlanes<'_>, width: usize, height: usize, rgba: &mut [u8]) {
-    for y in 0..height {
-        let y_offset = y * planes.y_stride;
-        let uv_offset_row = (y / 2) * planes.u_stride;
-        let v_offset_row = (y / 2) * planes.v_stride;
-        let rgba_row = &mut rgba[y * width * 4..(y + 1) * width * 4];
-
-        for x in 0..width {
-            let y_val = planes.y[y_offset + x] as i32 - 16;
-            let uv_x = x / 2;
-            let u_val = planes.u[uv_offset_row + uv_x] as i32 - 128;
-            let v_val = planes.v[v_offset_row + uv_x] as i32 - 128;
-
-            let c = 298 * y_val;
-            let r = (c + 409 * v_val + 128) >> 8;
-            let g = (c - 100 * u_val - 208 * v_val + 128) >> 8;
-            let b = (c + 516 * u_val + 128) >> 8;
-
-            let px = x * 4;
-            rgba_row[px] = r.clamp(0, 255) as u8;
-            rgba_row[px + 1] = g.clamp(0, 255) as u8;
-            rgba_row[px + 2] = b.clamp(0, 255) as u8;
-            rgba_row[px + 3] = 255;
-        }
-    }
-}
+// Compatibility aliases
+pub type H264Encoder = VideoEncoder;
+pub type H264Decoder = VideoDecoder;
+pub type Av1Encoder = VideoEncoder;
+pub type Av1Decoder = VideoDecoder;
 
 /// Cross-platform Camera Capture source with synthetic test pattern fallback.
 pub struct CameraSource {
@@ -308,7 +567,7 @@ impl CameraSource {
     }
 }
 
-/// Spawns the background video capture and AV1 encoding pipeline.
+/// Spawns the background video capture and encoding pipeline.
 pub fn spawn_video_pipeline(
     stop: Arc<AtomicBool>,
     width: usize,
@@ -320,10 +579,10 @@ pub fn spawn_video_pipeline(
 
     std::thread::spawn(move || {
         let mut camera = CameraSource::new(width, height);
-        let mut encoder = match Av1Encoder::new(width, height) {
+        let mut encoder = match VideoEncoder::new(width, height) {
             Ok(enc) => enc,
             Err(e) => {
-                warn!(%e, "failed to initialize AV1 encoder");
+                warn!(%e, "failed to initialize video encoder");
                 return;
             }
         };
@@ -345,7 +604,7 @@ pub fn spawn_video_pipeline(
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    debug!(%err, "av1 encode frame error");
+                    debug!(%err, "video encode frame error");
                 }
             }
 
@@ -365,24 +624,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_av1_encoder_decoder_roundtrip() {
+    fn test_video_encoder_decoder_roundtrip() {
         let width = 64;
         let height = 64;
 
-        let mut encoder = Av1Encoder::new(width, height).expect("av1 encoder init");
-        let mut decoder = Av1Decoder::new().expect("av1 decoder init");
+        let mut encoder = VideoEncoder::new(width, height).expect("encoder init");
+        let mut decoder = VideoDecoder::new().expect("decoder init");
 
-        // Generate synthetic test frame
         let mut camera = CameraSource::new(width, height);
         let rgba = camera.next_frame();
 
-        let _ = encoder.encode_rgba(&rgba).expect("av1 encode");
-        let packet = encoder.flush().expect("av1 flush");
-        assert!(packet.is_some(), "flushed frame should produce an encoded packet");
-        let packet = packet.unwrap();
-        assert!(!packet.data.is_empty());
+        let packet = encoder.encode_rgba(&rgba).expect("video encode");
+        let packet = match packet {
+            Some(pkt) => pkt,
+            None => encoder.flush().expect("video flush").expect("packet should be produced"),
+        };
+        assert!(!packet.data.is_empty(), "packet data should not be empty");
 
-        let decoded = decoder.decode(&packet.data).expect("av1 decode");
+        let decoded = decoder.decode(&packet.data).expect("video decode");
         if let Some(frame) = decoded {
             assert_eq!(frame.width, width as u32);
             assert_eq!(frame.height, height as u32);

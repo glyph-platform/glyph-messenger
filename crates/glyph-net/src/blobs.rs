@@ -114,10 +114,12 @@ impl BlobStore {
     }
 
     /// Download a blob directly to a destination path on disk without buffering in RAM.
+    /// If fetching from `from` fails and `fallback` is specified, attempts downloading from `fallback`.
     pub async fn fetch_to_file(
         &self,
         hash: [u8; 32],
         from: EndpointId,
+        fallback: Option<EndpointId>,
         endpoint: &Endpoint,
         dest: &Path,
     ) -> Result<u64> {
@@ -127,7 +129,18 @@ impl BlobStore {
             Self::Fs(store) => store.downloader(endpoint),
             Self::Mem(store) => store.downloader(endpoint),
         };
-        downloader.download(h, Some(peer)).await.map_err(|e| NetError::Other(e.to_string()))?;
+        let mut download_res = downloader.download(h, Some(peer)).await;
+        if download_res.is_err() {
+            if let Some(fb) = fallback {
+                if let Ok(server_peer) = iroh_id(fb) {
+                    if server_peer != peer {
+                        info!(%from, %fb, "peer blob fetch failed; falling back to server blob provider");
+                        download_res = downloader.download(h, Some(server_peer)).await;
+                    }
+                }
+            }
+        }
+        download_res.map_err(|e| NetError::Other(e.to_string()))?;
         self.export_file(hash, dest).await
     }
 }
