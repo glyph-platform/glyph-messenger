@@ -234,8 +234,12 @@ impl GlyphApp {
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.82))
                 .tooltip(|window, cx| Tooltip::new("Закрыть").build(window, cx))
-                .on_click(cx.listener(|_, _, window, _| {
-                    window.minimize_window();
+                .on_click(cx.listener(|this, _, window, _| {
+                    if this.has_tray() {
+                        crate::app::hide_window(window);
+                    } else {
+                        window.minimize_window();
+                    }
                 }));
 
             let min_btn = div()
@@ -299,9 +303,7 @@ impl GlyphApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                 .tooltip(|window, cx| Tooltip::new("Свернуть").build(window, cx))
-                .when(is_windows, |this| {
-                    this.window_control_area(WindowControlArea::Min)
-                })
+                .when(is_windows, |this| this.window_control_area(WindowControlArea::Min))
                 .on_click(cx.listener(|_, _, window, _| {
                     window.minimize_window();
                 }))
@@ -325,9 +327,7 @@ impl GlyphApp {
                     })
                     .build(window, cx)
                 })
-                .when(is_windows, |this| {
-                    this.window_control_area(WindowControlArea::Max)
-                })
+                .when(is_windows, |this| this.window_control_area(WindowControlArea::Max))
                 .on_click(cx.listener(|_, _, window, _| {
                     window.zoom_window();
                 }))
@@ -352,11 +352,13 @@ impl GlyphApp {
                 .hover(|s| s.bg(cx.theme().danger).text_color(cx.theme().danger_foreground))
                 .active(|s| s.bg(cx.theme().danger_active))
                 .tooltip(|window, cx| Tooltip::new("Закрыть").build(window, cx))
-                .when(is_windows, |this| {
-                    this.window_control_area(WindowControlArea::Close)
-                })
-                .on_click(cx.listener(|_, _, window, _| {
-                    window.minimize_window();
+                .when(is_windows, |this| this.window_control_area(WindowControlArea::Close))
+                .on_click(cx.listener(|this, _, window, _| {
+                    if this.has_tray() {
+                        crate::app::hide_window(window);
+                    } else {
+                        window.minimize_window();
+                    }
                 }))
                 .child(Icon::new(IconName::WindowClose).xsmall());
 
@@ -387,9 +389,7 @@ impl GlyphApp {
             .on_double_click(|_, window, _| {
                 window.zoom_window();
             })
-            .when(is_windows, |this| {
-                this.window_control_area(WindowControlArea::Drag)
-            })
+            .when(is_windows, |this| this.window_control_area(WindowControlArea::Drag))
             .child(brand_element);
 
         let center_drag_area = h_flex()
@@ -401,9 +401,7 @@ impl GlyphApp {
             .on_double_click(|_, window, _| {
                 window.zoom_window();
             })
-            .when(is_windows, |this| {
-                this.window_control_area(WindowControlArea::Drag)
-            });
+            .when(is_windows, |this| this.window_control_area(WindowControlArea::Drag));
 
         let right_area = h_flex()
             .id("titlebar-right-area")

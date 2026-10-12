@@ -165,6 +165,10 @@ impl GlyphApp {
         }
     }
 
+    pub fn has_tray(&self) -> bool {
+        self._tray.is_some()
+    }
+
     pub fn subscribe_events(
         &mut self,
         events: async_channel::Receiver<AppEvent>,

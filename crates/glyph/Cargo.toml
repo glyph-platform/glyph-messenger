@@ -42,3 +42,12 @@ zip.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-item = { version = "0.10", features = ["ksni"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Gdi",
+] }
+raw-window-handle = "0.6"
+

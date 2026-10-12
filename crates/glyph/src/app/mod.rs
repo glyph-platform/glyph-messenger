@@ -24,19 +24,78 @@ use gpui_kit::{
 };
 use tray_item::{IconSource, TrayItem};
 
+pub fn hide_window(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+                let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd,
+                        windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                    );
+                }
+                return;
+            }
+        }
+    }
+
+    window.minimize_window();
+}
+
+pub fn restore_window(window: &mut Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+                let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+                unsafe {
+                    if windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) != 0 {
+                        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            hwnd,
+                            windows_sys::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                        );
+                    } else {
+                        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            hwnd,
+                            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW,
+                        );
+                    }
+                    windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                }
+            }
+        }
+    }
+
+    window.activate_window();
+}
+
 pub fn start(cx: &mut App, session: Session) {
     register_keybindings(cx);
 
     let (tray_tx, tray_rx) = async_channel::unbounded::<TrayAction>();
-    let mut tray = TrayItem::new("Glyph", IconSource::Resource("applications-internet")).ok();
+    #[cfg(target_os = "windows")]
+    let icon_source = {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_APPLICATION};
+        let hicon = unsafe { LoadIconW(0, IDI_APPLICATION) };
+        IconSource::RawIcon(hicon)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let icon_source = IconSource::Resource("applications-internet");
+
+    let tray_res = TrayItem::new("Glyph", icon_source);
+    let mut tray = tray_res.ok();
     if let Some(t) = tray.as_mut() {
         let _ = t.add_label("Glyph");
         let tx_show = tray_tx.clone();
-        let _ = t.add_menu_item("Show Glyph", move || {
+        let _ = t.add_menu_item("Открыть Glyph", move || {
             let _ = tx_show.try_send(TrayAction::Show);
         });
         let tx_quit = tray_tx.clone();
-        let _ = t.add_menu_item("Quit", move || {
+        let _ = t.add_menu_item("Выход", move || {
             let _ = tx_quit.try_send(TrayAction::Quit);
         });
     }
@@ -52,8 +111,13 @@ pub fn start(cx: &mut App, session: Session) {
                 ..TitleBar::window_options()
             },
             |window, cx| {
-                window.on_window_should_close(cx, |window, _| {
-                    window.minimize_window();
+                let has_tray = tray.is_some();
+                window.on_window_should_close(cx, move |window, _| {
+                    if has_tray {
+                        hide_window(window);
+                    } else {
+                        window.minimize_window();
+                    }
                     false
                 });
                 let view = cx.new(|cx| {
@@ -79,7 +143,7 @@ pub fn start(cx: &mut App, session: Session) {
                 TrayAction::Show => {
                     cx.update(|cx| {
                         let _ = any_window.update(cx, |_view, window, _| {
-                            window.activate_window();
+                            restore_window(window);
                         });
                         cx.activate(true);
                     });

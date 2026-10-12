@@ -3208,6 +3208,7 @@ dependencies = [
  "image",
  "iroh",
  "open",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "self-replace",
@@ -3220,6 +3221,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-item",
+ "windows-sys 0.52.0",
  "zip",
 ]
 
