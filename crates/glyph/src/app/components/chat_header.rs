@@ -77,6 +77,7 @@ impl GlyphApp {
         let security_badge = if is_secret {
             h_flex()
                 .id("security-badge-p2p")
+                .flex_shrink_0()
                 .gap_1()
                 .items_center()
                 .px_2()
@@ -97,6 +98,7 @@ impl GlyphApp {
         } else {
             h_flex()
                 .id("security-badge-mls")
+                .flex_shrink_0()
                 .gap_1()
                 .items_center()
                 .px_2()
@@ -120,6 +122,8 @@ impl GlyphApp {
         let maybe_peer = active_chat.peer;
 
         h_flex()
+            .w_full()
+            .min_w_0()
             .h(px(56.))
             .px_4()
             .items_center()
@@ -130,6 +134,8 @@ impl GlyphApp {
             .child(
                 h_flex()
                     .id("chat-header-user-clickable")
+                    .min_w_0()
+                    .flex_1()
                     .gap_3()
                     .items_center()
                     .cursor_pointer()
@@ -146,6 +152,7 @@ impl GlyphApp {
                     }))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .size(px(38.))
                             .child(if let Some(path) = peer_avatar {
                                 div()
@@ -162,11 +169,20 @@ impl GlyphApp {
                     )
                     .child(
                         v_flex()
+                            .min_w_0()
+                            .flex_1()
                             .child(
                                 h_flex()
+                                    .min_w_0()
                                     .gap_2()
                                     .items_center()
-                                    .child(div().text_sm().font_semibold().child(title))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .truncate()
+                                            .child(title),
+                                    )
                                     .child(security_badge),
                             )
                             .child(subtitle_el),
@@ -174,6 +190,7 @@ impl GlyphApp {
             )
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1_5()
                     .items_center()
                     .when(is_direct, |el| {

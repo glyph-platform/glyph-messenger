@@ -16,6 +16,7 @@ impl GlyphApp {
 
         v_flex()
             .w_full()
+            .flex_shrink_0()
             .border_t_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().background)
@@ -93,7 +94,7 @@ impl GlyphApp {
                             .tooltip("Прикрепить файл (Ctrl+U)")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_media(cx))),
                     )
-                    .child(div().flex_1().child(Textarea::new(&self.composer)))
+                    .child(div().flex_1().min_w_0().child(Textarea::new(&self.composer)))
                     .child(
                         Button::new("send")
                             .when(can_send, |b| b.primary())

@@ -420,20 +420,23 @@ impl GlyphApp {
             .child(
                 div()
                     .w_full()
-                    .p_2p5()
+                    .flex_shrink_0()
+                    .px_2()
+                    .py_2()
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.5))
+                    .bg(cx.theme().tokens.sidebar)
                     .child(
                         h_flex()
                             .w_full()
-                            .gap_2()
+                            .gap_1_5()
                             .items_center()
                             .justify_between()
                             // User Profile Card
                             .child(
                                 h_flex()
                                     .id("user-nav-card")
-                                    .gap_2_5()
+                                    .gap_2()
                                     .items_center()
                                     .min_w_0()
                                     .flex_1()
@@ -453,6 +456,7 @@ impl GlyphApp {
                                         v_flex()
                                             .min_w_0()
                                             .flex_1()
+                                            .gap_0p5()
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -466,10 +470,6 @@ impl GlyphApp {
                                                     .id("sidebar-status-pill")
                                                     .gap_1_5()
                                                     .items_center()
-                                                    .px_1()
-                                                    .py_0p5()
-                                                    .rounded(cx.theme().radius)
-                                                    .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
                                                     .cursor_pointer()
                                                     .tooltip(|window, cx| {
                                                         Tooltip::new("Сменить статус (Онлайн / Занят / Не в сети)").build(window, cx)

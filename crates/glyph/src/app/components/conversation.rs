@@ -134,10 +134,12 @@ impl GlyphApp {
         div()
             .relative()
             .flex_1()
+            .min_w_0()
             .h_full()
             .child(
                 v_flex()
                     .size_full()
+                    .min_w_0()
                     .bg(cx.theme().background)
                     .child(self.render_chat_header(cx))
                     .child(
