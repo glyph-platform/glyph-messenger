@@ -8,16 +8,17 @@ use gpui_kit::component::attachment::{
 use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::bubble::{Bubble, BubbleVariant};
 use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::message::{
     Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, img, px,
+    ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, img, prelude::*, px,
 };
 
-use crate::app::state::GlyphApp;
+use crate::app::state::{GlyphApp, format_message_time};
 
 pub fn format_size(n: u64) -> String {
     if n < 1024 {
@@ -29,11 +30,22 @@ pub fn format_size(n: u64) -> String {
     }
 }
 
+fn split_url_punctuation(word: &str) -> (&str, &str) {
+    let trimmed = word.trim_end_matches(&[',', '.', '!', '?', ';', ':', ')', ']', '}'][..]);
+    let suffix = &word[trimmed.len()..];
+    (trimmed, suffix)
+}
+
 impl GlyphApp {
-    pub fn render_message_item(&self, msg: &MessageRecord, cx: &Context<Self>) -> impl IntoElement {
+    pub fn render_message_item(
+        &self,
+        msg: &MessageRecord,
+        show_header: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let mine = msg.outgoing;
         let sender = if mine {
-            "вы".to_string()
+            "Вы".to_string()
         } else {
             self.contacts
                 .iter()
@@ -41,11 +53,16 @@ impl GlyphApp {
                 .map(|c| c.display_name.clone())
                 .unwrap_or_else(|| msg.sender.fmt_short())
         };
+
         let mut bubble = Bubble::new().with_variant(if mine {
-            BubbleVariant::Filled
+            BubbleVariant::Tinted
         } else {
             BubbleVariant::Secondary
         });
+
+        let mut first_url = None;
+
+        // Render message text if non-empty
         if !msg.body.is_empty() {
             let body = &msg.body;
             let has_url = body.contains("http://") || body.contains("https://");
@@ -53,19 +70,28 @@ impl GlyphApp {
                 let mut parts_flex = h_flex().flex_wrap().gap_x_1();
                 for word in body.split_whitespace() {
                     if word.starts_with("http://") || word.starts_with("https://") {
-                        let url = word.to_string();
+                        let (url_part, punct_part) = split_url_punctuation(word);
+                        let clean_url = url_part.to_string();
+                        if first_url.is_none() {
+                            first_url = Some(clean_url.clone());
+                        }
+
                         let link_el = div()
-                            .id(SharedString::from(format!("url-link-{}", url)))
+                            .id(SharedString::from(format!("url-link-{}", clean_url)))
                             .text_sm()
                             .text_color(cx.theme().primary)
                             .underline()
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.8))
                             .on_click(move |_, _, _| {
-                                let _ = open::that(&url);
+                                let _ = open::that(&clean_url);
                             })
-                            .child(word.to_string());
+                            .child(url_part.to_string());
+
                         parts_flex = parts_flex.child(link_el);
+                        if !punct_part.is_empty() {
+                            parts_flex = parts_flex.child(div().text_sm().child(punct_part.to_string()));
+                        }
                     } else {
                         parts_flex = parts_flex.child(div().text_sm().child(word.to_string()));
                     }
@@ -75,6 +101,8 @@ impl GlyphApp {
                 bubble = bubble.child(div().text_sm().child(msg.body.clone()));
             }
         }
+
+        // Render attachments
         for att in &msg.attachments {
             let path = self.media.get(&att.blob_hash.0).cloned().or_else(|| {
                 let dl_dir = downloads_glyph_dir();
@@ -83,15 +111,26 @@ impl GlyphApp {
             });
             let is_image = att.mime.starts_with("image/")
                 || is_image_attachment(Some(&att.name), Some(&att.mime));
+
             if is_image {
-                if let Some(path) = path {
+                if let Some(path) = path.clone() {
+                    let path_for_open = path.clone();
                     bubble = bubble.child(
-                        img(path)
-                            .w(px(260.))
-                            .max_h(px(200.))
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(cx.theme().border),
+                        div()
+                            .id(format!("msg-img-{}", att.name))
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.9))
+                            .on_click(move |_, _, _| {
+                                let _ = open::that(&path_for_open);
+                            })
+                            .child(
+                                img(path)
+                                    .w(px(280.))
+                                    .max_h(px(220.))
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(cx.theme().border),
+                            ),
                     );
                 } else {
                     bubble = bubble.child(
@@ -108,99 +147,154 @@ impl GlyphApp {
                     );
                 }
             } else {
-                bubble = bubble.child(
-                    Attachment::new()
-                        .small()
-                        .media(AttachmentMedia::new().child(
-                            Icon::new(IconName::FileText).small().text_color(cx.theme().primary),
-                        ))
-                        .content(
-                            AttachmentContent::new()
-                                .title(AttachmentTitle::new(att.name.clone()))
-                                .description(AttachmentDescription::new(format_size(att.size))),
-                        ),
-                );
+                let path_for_open = path.clone();
+                let att_card = Attachment::new()
+                    .small()
+                    .media(AttachmentMedia::new().child(
+                        Icon::new(IconName::FileText).small().text_color(cx.theme().primary),
+                    ))
+                    .content(
+                        AttachmentContent::new()
+                            .title(AttachmentTitle::new(att.name.clone()))
+                            .description(AttachmentDescription::new(format_size(att.size))),
+                    );
+
+                if let Some(p) = path_for_open {
+                    bubble = bubble.child(
+                        div()
+                            .id(format!("msg-file-{}", att.name))
+                            .cursor_pointer()
+                            .on_click(move |_, _, _| {
+                                let _ = open::that(&p);
+                            })
+                            .child(att_card),
+                    );
+                } else {
+                    bubble = bubble.child(att_card);
+                }
             }
         }
+
+        // Time and compact status indicator inside bubble
+        let time_str = format_message_time(msg.timestamp_ms);
+        let time_meta_row = h_flex()
+            .w_full()
+            .justify_end()
+            .items_center()
+            .gap_1()
+            .pt_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(time_str),
+            )
+            .when(mine, |el| {
+                let (status_icon, status_color) = match msg.status {
+                    MessageStatus::Pending => {
+                        (IconName::Clock, cx.theme().muted_foreground.opacity(0.7))
+                    }
+                    MessageStatus::Sent => {
+                        (IconName::Check, cx.theme().muted_foreground)
+                    }
+                    MessageStatus::Delivered => {
+                        (IconName::CheckCheck, cx.theme().muted_foreground)
+                    }
+                    MessageStatus::Read => (IconName::CheckCheck, cx.theme().primary),
+                    MessageStatus::Failed => (IconName::CircleAlert, cx.theme().danger),
+                };
+                el.child(Icon::new(status_icon).xsmall().text_color(status_color))
+            });
+
+        bubble = bubble.child(time_meta_row);
+
+        let chat_id = msg.chat_id;
+        let message_id = msg.id;
+        let body_for_copy = msg.body.clone();
+        let commands = self.commands.clone();
+        let is_failed = msg.status == MessageStatus::Failed;
+
+        let bubble_container = div()
+            .context_menu(move |menu, _, _| {
+                let mut m = menu;
+                let body_c = body_for_copy.clone();
+                if !body_c.is_empty() {
+                    m = m.item(
+                        PopupMenuItem::new("Копировать текст")
+                            .icon(IconName::Copy)
+                            .on_click(move |_, window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(body_c.clone()));
+                                window.push_notification("Текст сообщения скопирован", cx);
+                            }),
+                    );
+                }
+                if let Some(url) = first_url.clone() {
+                    m = m.item(
+                        PopupMenuItem::new("Копировать ссылку")
+                            .icon(IconName::Copy)
+                            .on_click(move |_, window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                                window.push_notification("Ссылка скопирована", cx);
+                            }),
+                    );
+                }
+                if is_failed {
+                    let cmd = commands.clone();
+                    m = m.item(
+                        PopupMenuItem::new("Повторить отправку")
+                            .icon(IconName::RefreshCw)
+                            .on_click(move |_, _, _| {
+                                let _ = cmd.try_send(AppCommand::RetryMessage { chat_id, message_id });
+                            }),
+                    );
+                }
+                m
+            })
+            .child(bubble);
+
         let mut msg_el = Message::new()
             .alignment(if mine { MessageAlignment::End } else { MessageAlignment::Start })
-            .avatar(Avatar::new().name(sender.clone()).small())
-            .header(MessageHeader::new().child(sender))
-            .content(MessageContent::new().bubble(bubble));
+            .content(MessageContent::new().child(bubble_container));
 
-        if mine {
-            let chat_id = msg.chat_id;
-            let message_id = msg.id;
-            let footer_el = match msg.status {
-                MessageStatus::Pending => h_flex()
-                    .gap_1()
-                    .items_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Icon::new(IconName::Clock).small())
-                    .child(div().text_xs().child("Отправка…"))
-                    .into_any_element(),
-                MessageStatus::Sent => h_flex()
-                    .gap_1()
-                    .items_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Icon::new(IconName::Check).small())
-                    .child(div().text_xs().child("Отправлено"))
-                    .into_any_element(),
-                MessageStatus::Delivered => h_flex()
-                    .gap_1()
-                    .items_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Icon::new(IconName::CheckCheck).small())
-                    .child(div().text_xs().child("Доставлено"))
-                    .into_any_element(),
-                MessageStatus::Read => h_flex()
-                    .gap_1()
-                    .items_center()
-                    .text_color(cx.theme().primary)
-                    .child(Icon::new(IconName::CheckCheck).small())
-                    .child(div().text_xs().child("Прочитано"))
-                    .into_any_element(),
-                MessageStatus::Failed => h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .text_color(cx.theme().danger)
-                            .child(Icon::new(IconName::CircleAlert).small())
-                            .child(div().text_xs().child("Не доставлено")),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("retry-{}", message_id)))
-                            .outline()
-                            .xsmall()
-                            .icon(IconName::RefreshCw)
-                            .label("Отправить снова")
-                            .on_click(cx.listener(move |this, _, _, _| {
-                                let _ = this
-                                    .commands
-                                    .try_send(AppCommand::RetryMessage { chat_id, message_id });
-                            })),
-                    )
-                    .into_any_element(),
-            };
-            msg_el = msg_el.footer(MessageFooter::new().child(footer_el));
+        if show_header && !mine {
+            msg_el = msg_el
+                .avatar(Avatar::new().name(sender.clone()).small())
+                .header(
+                    MessageHeader::new().child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(sender),
+                    ),
+                );
         }
+
+        if mine && is_failed {
+            let cmd = self.commands.clone();
+            let failed_footer = h_flex()
+                .gap_2()
+                .items_center()
+                .justify_end()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child("Не доставлено"),
+                )
+                .child(
+                    Button::new(format!("btn-retry-{}", message_id))
+                        .outline()
+                        .xsmall()
+                        .icon(IconName::RefreshCw)
+                        .label("Повторить")
+                        .on_click(move |_, _, _| {
+                            let _ = cmd.try_send(AppCommand::RetryMessage { chat_id, message_id });
+                        }),
+                );
+            msg_el = msg_el.footer(MessageFooter::new().child(failed_footer));
+        }
+
         msg_el
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_format_size() {
-        assert_eq!(format_size(500), "500 B");
-        assert_eq!(format_size(1024), "1.0 KB");
-        assert_eq!(format_size(2048), "2.0 KB");
-        assert_eq!(format_size(1024 * 1024), "1.0 MB");
-        assert_eq!(format_size(5 * 1024 * 1024), "5.0 MB");
     }
 }

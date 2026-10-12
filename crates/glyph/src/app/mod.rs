@@ -150,6 +150,15 @@ impl GlyphApp {
                 .child(self.render_conversation(window, cx))
         };
 
+        if self.sidebar_collapsed {
+            let outer = div().flex_1().size_full();
+            return if is_card {
+                outer.px_2().pb_2().child(conversation_content)
+            } else {
+                outer.child(conversation_content)
+            };
+        }
+
         let handle_appearance: ResizeHandleRenderer = Rc::new(move |cx_handle, _, cx| {
             let active = cx_handle.is_active();
             if is_card {
@@ -262,17 +271,48 @@ impl Render for GlyphApp {
                 cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &CloseSettings, _, cx| this.close_settings(cx)),
+                cx.listener(|this, _: &CloseSettings, _, cx| {
+                    if this.current_page == AppPage::FfmpegFilters {
+                        this.close_ffmpeg_filters(cx);
+                    } else {
+                        this.close_settings(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &OpenFfmpegFilters, window, cx| {
+                    this.open_ffmpeg_filters(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &CloseFfmpegFilters, _, cx| {
+                    this.close_ffmpeg_filters(cx);
+                }),
             )
             .on_action(cx.listener(|this, _: &AttachFile, _, cx| this.pick_media(cx)))
             .on_action(cx.listener(|this, _: &StartCall, _, cx| this.start_call(false, cx)))
             .on_action(
                 cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
             )
-            .child(self.render_title_bar(cx))
+            .on_action(
+                cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NavigateBack, window, cx| this.navigate_back(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NavigateForward, window, cx| {
+                    this.navigate_forward(window, cx)
+                }),
+            )
+            .child(self.render_title_bar(window, cx))
             .child(match self.current_page {
                 AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
                 AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
+                AppPage::FfmpegFilters => self.render_ffmpeg_filters_page(window, cx).into_any_element(),
             })
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))

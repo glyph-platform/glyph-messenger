@@ -26,6 +26,7 @@ pub struct CallViewModel {
     pub ended_message: Option<String>,
     pub commands: mpsc::Sender<AppCommand>,
     pub remote_video: Option<Arc<RenderImage>>,
+    pub stats: Option<glyph_protocol::CallMediaStats>,
 }
 
 impl CallViewModel {
@@ -233,8 +234,9 @@ impl CallView {
         } else if is_active {
             let cmd_mute = model.commands.clone();
             let cmd_hangup = model.commands.clone();
+            let cmd_filters = model.commands.clone();
             h_flex()
-                .gap_4()
+                .gap_3()
                 .items_center()
                 .justify_center()
                 .child(
@@ -248,6 +250,20 @@ impl CallView {
                         })
                         .on_click(move |_, _, _| {
                             let _ = cmd_mute.try_send(AppCommand::MuteCall { muted: !muted });
+                        }),
+                )
+                .child(
+                    Button::new("call-filters")
+                        .outline()
+                        .icon(IconName::SlidersHorizontal)
+                        .label("Фильтры")
+                        .tooltip("Настройка аудио-фильтров FFmpeg")
+                        .on_click(move |_, window, cx| {
+                            crate::app::dialogs::ffmpeg_filters::open_ffmpeg_filters_dialog(
+                                cmd_filters.clone(),
+                                window,
+                                cx,
+                            );
                         }),
                 )
                 .child(
@@ -268,6 +284,88 @@ impl CallView {
                     window.remove_window();
                 }))
                 .into_any_element()
+        };
+
+        let stats_hud = if is_active {
+            let prefs = crate::prefs::Preferences::global(cx);
+            let channels_mode = prefs.audio_channels;
+            let filter_desc = prefs.ffmpeg_filters.to_filtergraph_desc();
+
+            let (tx_kbps, loss_pct, jitter_ms) = if let Some(st) = &model.stats {
+                (
+                    st.audio_tx_bitrate_kbps,
+                    st.audio_rx_loss_percent,
+                    st.audio_jitter_ms,
+                )
+            } else {
+                let default_kbps = (prefs.audio_quality.bitrate_bps(channels_mode.channels()) / 1000) as u32;
+                (default_kbps, 0.0, 40)
+            };
+
+            let channels_label = match channels_mode {
+                glyph_protocol::AudioChannelsMode::Stereo => "Стерео (2 кан.)",
+                _ => "Моно (1 кан.)",
+            };
+
+            v_flex()
+                .gap_1()
+                .px_3()
+                .py_1_5()
+                .rounded_lg()
+                .bg(cx.theme().muted.opacity(0.35))
+                .border_1()
+                .border_color(cx.theme().border)
+                .items_center()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(div().size(px(6.)).rounded_full().bg(cx.theme().chart_bullish))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(format!("TX {tx_kbps} кбит/с")),
+                                ),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(channels_label),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(if loss_pct > 2.0 { cx.theme().warning } else { cx.theme().muted_foreground })
+                                .child(format!("Потери: {loss_pct:.1}%")),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{jitter_ms} мс")),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if prefs.ffmpeg_filters.enabled { cx.theme().primary } else { cx.theme().muted_foreground })
+                        .child(format!("FFmpeg: {filter_desc}")),
+                )
+        } else {
+            v_flex()
         };
 
         v_flex()
@@ -297,7 +395,14 @@ impl CallView {
                     )
                     .child(status_badge),
             )
-            .child(v_flex().gap_2().items_center().child(duration_text).child(soundwave))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(duration_text)
+                    .child(soundwave)
+                    .when(is_active, |el| el.child(stats_hud)),
+            )
             .child(controls)
     }
 
@@ -465,6 +570,20 @@ impl CallView {
                             .child(model.peer_name),
                     )
                     .when(is_active, |el| {
+                        let stats_summary = if let Some(st) = &model.stats {
+                            let w = st.video_rx_width.max(st.video_tx_width);
+                            let h = st.video_rx_height.max(st.video_tx_height);
+                            let fps = st.video_rx_fps.max(st.video_tx_fps);
+                            let total_kbps = st.video_tx_bitrate_kbps + st.audio_tx_bitrate_kbps;
+                            if w > 0 && h > 0 {
+                                format!("· {w}x{h} @ {fps} FPS · {total_kbps} кбит/с")
+                            } else {
+                                format!("· {total_kbps} кбит/с")
+                            }
+                        } else {
+                            String::new()
+                        };
+
                         el.child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
                             .child(
                                 div()
@@ -473,6 +592,15 @@ impl CallView {
                                     .text_color(cx.theme().primary)
                                     .child(format_duration(model.elapsed_seconds)),
                             )
+                            .when(!stats_summary.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(stats_summary),
+                                )
+                            })
                     }),
             )
             .child(pip_box);
@@ -556,6 +684,23 @@ impl CallView {
                                 m.local_camera_enabled = !m.local_camera_enabled;
                                 cx.notify();
                             });
+                        }),
+                )
+                .child(
+                    Button::new("video-call-filters")
+                        .outline()
+                        .icon(IconName::SlidersHorizontal)
+                        .label("Фильтры")
+                        .tooltip("Настройка аудио-фильтров FFmpeg")
+                        .on_click({
+                            let cmd = model.commands.clone();
+                            move |_, window, cx| {
+                                crate::app::dialogs::ffmpeg_filters::open_ffmpeg_filters_dialog(
+                                    cmd.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }
                         }),
                 )
                 .child(

@@ -103,21 +103,14 @@ pub fn trigger_check(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
                 Err(_) => Err("Служба проверки обновлений была прервана".to_string()),
             };
 
-            let _ = cx.update(|window, cx| {
+            let _ = cx.update(|_window, cx| {
                 match result {
                     Ok(status) => {
-                        if let UpdateStatus::Available { ref target_version, .. } = status {
-                            window.push_notification(
-                                format!("Доступна новая версия Glyph {target_version}!"),
-                                cx,
-                            );
-                        }
                         UpdaterState::global_mut(cx).status = status;
                     }
                     Err(err) => {
                         UpdaterState::global_mut(cx).status =
                             UpdateStatus::Error { message: err.clone() };
-                        window.push_notification(format!("Ошибка проверки обновлений: {err}"), cx);
                     }
                 }
                 cx.refresh_windows();
@@ -836,6 +829,12 @@ mod tests {
                     name: "glyph-linux-x86_64.tar.gz".into(),
                     size: 100,
                     browser_download_url: "https://example.com/file.tar.gz".into(),
+                },
+                ReleaseAsset {
+                    id: 3,
+                    name: "glyph-windows-x86_64.zip".into(),
+                    size: 100,
+                    browser_download_url: "https://example.com/file.zip".into(),
                 },
                 // Intentionally omitting SHA256SUMS.txt
             ],

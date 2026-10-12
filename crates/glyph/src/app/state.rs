@@ -12,7 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Window,
+    AnyWindowHandle, App, Context, Entity, Focusable, Pixels, ScrollHandle, SharedString, Subscription, Window,
     prelude::*, px,
 };
 use tokio::sync::mpsc;
@@ -25,6 +25,7 @@ use crate::call_window::{CallViewModel, open_call_window};
 pub struct GlyphApp {
     pub(crate) commands: mpsc::Sender<AppCommand>,
     pub(crate) current_page: AppPage,
+    pub(crate) previous_page: Option<AppPage>,
     pub(crate) ticket: String,
     pub(crate) display_name: String,
     pub(crate) endpoint_short: String,
@@ -47,7 +48,11 @@ pub struct GlyphApp {
     pub(crate) profile: Profile,
     pub(crate) data_dir: PathBuf,
     pub(crate) media: HashMap<[u8; 32], PathBuf>,
+    pub(crate) pending_attachment: Option<PathBuf>,
     pub(crate) sidebar_width: Pixels,
+    pub(crate) sidebar_collapsed: bool,
+    pub(crate) navigation_history: Vec<ChatId>,
+    pub(crate) navigation_index: usize,
     pub(crate) call: CallPhase,
     pub(crate) call_model: Entity<CallViewModel>,
     pub(crate) call_window: Option<AnyWindowHandle>,
@@ -98,6 +103,7 @@ impl GlyphApp {
             ended_message: None,
             commands: commands.clone(),
             remote_video: None,
+            stats: None,
         });
 
         let prefs = crate::prefs::Preferences::global(cx);
@@ -117,10 +123,12 @@ impl GlyphApp {
             input: in_dev,
             output: out_dev,
         });
+        let _ = commands.try_send(AppCommand::SetMediaConfig(prefs.media_config()));
 
         Self {
             commands,
             current_page: AppPage::Chats,
+            previous_page: None,
             ticket: String::new(),
             display_name: "anon".into(),
             endpoint_short: String::new(),
@@ -143,7 +151,11 @@ impl GlyphApp {
             profile: Profile::default(),
             data_dir: PathBuf::new(),
             media: HashMap::new(),
+            pending_attachment: None,
             sidebar_width,
+            sidebar_collapsed: false,
+            navigation_history: Vec::new(),
+            navigation_index: 0,
             call: CallPhase::Idle,
             call_model,
             call_window: None,
@@ -193,6 +205,10 @@ impl GlyphApp {
                     }
                 } else if let Some(first) = self.chats.first() {
                     self.active = Some(first.id);
+                    if self.navigation_history.is_empty() {
+                        self.navigation_history.push(first.id);
+                        self.navigation_index = 0;
+                    }
                     let _ = self.commands.try_send(AppCommand::OpenChat(first.id));
                 }
             }
@@ -267,6 +283,16 @@ impl GlyphApp {
             AppEvent::Call(phase) => {
                 self.handle_call_phase(phase, cx);
             }
+            AppEvent::CallStats { peer, stats } => {
+                if let Some(active_peer) = self.call.peer()
+                    && active_peer == peer
+                {
+                    self.call_model.update(cx, |m, cx| {
+                        m.stats = Some(stats);
+                        cx.notify();
+                    });
+                }
+            }
             AppEvent::VideoFrame { peer, width, height, rgba } => {
                 if let Some(active_peer) = self.call.peer()
                     && active_peer == peer
@@ -292,23 +318,95 @@ impl GlyphApp {
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.composer.read(cx).value().to_string();
         let body = body.trim().to_string();
-        if body.is_empty() {
+        let has_text = !body.is_empty();
+        let has_attachment = self.pending_attachment.is_some();
+        if !has_text && !has_attachment {
             return;
         }
         let Some(chat_id) = self.active else { return };
-        let _ = self.commands.try_send(AppCommand::SendText { chat_id, body });
-        self.composer.update(cx, |state, cx| {
-            state.set_value("", window, cx);
-        });
+        if let Some(path) = self.pending_attachment.take() {
+            let _ = self.commands.try_send(AppCommand::SendMedia { chat_id, path });
+        }
+        if has_text {
+            let _ = self.commands.try_send(AppCommand::SendText { chat_id, body });
+            self.composer.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+            });
+        }
         if !self.messages.is_empty() {
             self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
         }
         cx.notify();
     }
 
-    pub fn select_chat(&mut self, id: ChatId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current_page != AppPage::Chats {
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        cx.notify();
+    }
+
+    pub fn can_navigate_back(&self) -> bool {
+        self.current_page == AppPage::Settings
+            || self.current_page == AppPage::FfmpegFilters
+            || self.navigation_index > 0
+    }
+
+    pub fn can_navigate_forward(&self) -> bool {
+        self.current_page != AppPage::Settings
+            && self.current_page != AppPage::FfmpegFilters
+            && self.navigation_index + 1 < self.navigation_history.len()
+    }
+
+    pub fn navigate_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current_page == AppPage::FfmpegFilters {
+            self.close_ffmpeg_filters(cx);
+            return;
+        }
+        if self.current_page == AppPage::Settings {
             self.close_settings(cx);
+            return;
+        }
+        if self.navigation_index > 0 {
+            self.navigation_index -= 1;
+            let id = self.navigation_history[self.navigation_index];
+            self.select_chat_internal(id, false, window, cx);
+        }
+    }
+
+    pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current_page != AppPage::Settings
+            && self.current_page != AppPage::FfmpegFilters
+            && self.navigation_index + 1 < self.navigation_history.len()
+        {
+            self.navigation_index += 1;
+            let id = self.navigation_history[self.navigation_index];
+            self.select_chat_internal(id, false, window, cx);
+        }
+    }
+
+    pub fn select_chat(&mut self, id: ChatId, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_chat_internal(id, true, window, cx);
+    }
+
+    fn select_chat_internal(
+        &mut self,
+        id: ChatId,
+        push_history: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_page != AppPage::Chats {
+            if self.current_page == AppPage::FfmpegFilters {
+                self.close_ffmpeg_filters(cx);
+            } else {
+                self.close_settings(cx);
+            }
+        }
+        if push_history && self.active != Some(id) {
+            if !self.navigation_history.is_empty() {
+                self.navigation_history.truncate(self.navigation_index + 1);
+            }
+            self.navigation_history.push(id);
+            self.navigation_index = self.navigation_history.len().saturating_sub(1);
         }
         self.active = Some(id);
         self.messages.clear();
@@ -327,9 +425,10 @@ impl GlyphApp {
     }
 
     pub fn pick_media(&mut self, cx: &mut Context<Self>) {
-        let Some(chat_id) = self.active else { return };
-        let commands = self.commands.clone();
-        cx.spawn(async move |_, cx| {
+        if self.active.is_none() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
             let path = cx
                 .background_spawn(async {
                     rfd::FileDialog::new()
@@ -337,17 +436,30 @@ impl GlyphApp {
                             "media",
                             &[
                                 "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mp3", "wav",
-                                "pdf",
+                                "pdf", "zip", "txt", "tar", "gz",
                             ],
                         )
                         .pick_file()
                 })
                 .await;
             if let Some(path) = path {
-                let _ = commands.try_send(AppCommand::SendMedia { chat_id, path });
+                let _ = this.update(cx, |this, cx| {
+                    this.pending_attachment = Some(path);
+                    cx.notify();
+                });
             }
         })
         .detach();
+    }
+
+    pub fn clear_pending_attachment(&mut self, cx: &mut Context<Self>) {
+        self.pending_attachment = None;
+        cx.notify();
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.search.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
     }
 
     pub fn resolve_peer_info(&self, peer: EndpointId) -> (String, String, Option<PathBuf>) {
@@ -472,6 +584,7 @@ impl GlyphApp {
         }
     }
 
+    #[allow(dead_code)]
     pub fn sidebar_side(&self, cx: &App) -> Side {
         crate::prefs::Preferences::global(cx).sidebar_side
     }
@@ -584,5 +697,96 @@ impl GlyphApp {
         let _ = self.commands.try_send(glyph_core::AppCommand::SetPresence(presence));
         window.push_notification(format!("Статус: {}", status.as_str()), cx);
         cx.notify();
+    }
+}
+
+pub fn format_message_time(ms: u64) -> String {
+    use chrono::{DateTime, Local};
+    if ms == 0 {
+        return String::new();
+    }
+    let dt = match DateTime::from_timestamp_millis(ms as i64) {
+        Some(d) => d.with_timezone(&Local),
+        None => return String::new(),
+    };
+    dt.format("%H:%M").to_string()
+}
+
+pub fn format_chat_list_time(ms: u64) -> String {
+    use chrono::{DateTime, Datelike, Local};
+    if ms == 0 {
+        return String::new();
+    }
+    let dt = match DateTime::from_timestamp_millis(ms as i64) {
+        Some(d) => d.with_timezone(&Local),
+        None => return String::new(),
+    };
+    let now = Local::now();
+    let today = now.date_naive();
+    let msg_date = dt.date_naive();
+
+    if msg_date == today {
+        dt.format("%H:%M").to_string()
+    } else if msg_date == today.pred_opt().unwrap_or(today) {
+        "Вчера".to_string()
+    } else if msg_date.year() == today.year() {
+        match msg_date.month() {
+            1 => format!("{} янв", msg_date.day()),
+            2 => format!("{} фев", msg_date.day()),
+            3 => format!("{} мар", msg_date.day()),
+            4 => format!("{} апр", msg_date.day()),
+            5 => format!("{} мая", msg_date.day()),
+            6 => format!("{} июн", msg_date.day()),
+            7 => format!("{} июл", msg_date.day()),
+            8 => format!("{} авг", msg_date.day()),
+            9 => format!("{} сен", msg_date.day()),
+            10 => format!("{} окт", msg_date.day()),
+            11 => format!("{} ноя", msg_date.day()),
+            12 => format!("{} дек", msg_date.day()),
+            _ => format!("{}.{:02}", msg_date.day(), msg_date.month()),
+        }
+    } else {
+        format!("{}.{:02}.{}", msg_date.day(), msg_date.month(), msg_date.year())
+    }
+}
+
+pub fn format_date_separator(ms: u64) -> String {
+    use chrono::{DateTime, Datelike, Local};
+    if ms == 0 {
+        return String::new();
+    }
+    let dt = match DateTime::from_timestamp_millis(ms as i64) {
+        Some(d) => d.with_timezone(&Local),
+        None => return String::new(),
+    };
+    let now = Local::now();
+    let today = now.date_naive();
+    let msg_date = dt.date_naive();
+
+    if msg_date == today {
+        "Сегодня".to_string()
+    } else if msg_date == today.pred_opt().unwrap_or(today) {
+        "Вчера".to_string()
+    } else {
+        let month_str = match msg_date.month() {
+            1 => "января",
+            2 => "февраля",
+            3 => "марта",
+            4 => "апреля",
+            5 => "мая",
+            6 => "июня",
+            7 => "июля",
+            8 => "августа",
+            9 => "сентября",
+            10 => "октября",
+            11 => "ноября",
+            12 => "декабря",
+            _ => "",
+        };
+        if msg_date.year() == today.year() {
+            format!("{} {}", msg_date.day(), month_str)
+        } else {
+            format!("{} {} {}", msg_date.day(), month_str, msg_date.year())
+        }
     }
 }

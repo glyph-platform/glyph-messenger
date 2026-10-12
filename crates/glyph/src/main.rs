@@ -84,6 +84,12 @@ fn main() {
         updater::init(handle.clone());
         gpui_kit::init(cx);
         prefs::Preferences::init(cx);
+        let ticket = prefs::Preferences::global(cx).server_ticket.clone();
+        if !ticket.trim().is_empty() && std::env::var("GLYPH_SERVER_TICKET").is_err() {
+            unsafe {
+                std::env::set_var("GLYPH_SERVER_TICKET", &ticket);
+            }
+        }
         cx.set_global(updater::UpdaterState::default());
         cx.set_global(prefs::AudioTestState::default());
         let session = match handle.block_on(glyph_core::Session::start(None)) {

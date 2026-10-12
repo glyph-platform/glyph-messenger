@@ -7,10 +7,14 @@ use glyph_core::{
     AppCommand, BlobHash, ChatId, ChatKind, ChatRecord, ContactRecord, EndpointId, MessageId,
     MessageRecord, MessageStatus, PresenceStatus, Profile, StoreBackupData, unix_now_ms,
 };
+use glyph_protocol::{
+    AudioChannelsMode, AudioQualityMode, FfmpegFilterPipeline, MediaConfig, VideoQualityMode,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
@@ -91,6 +95,41 @@ impl LayoutStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowControlsStyle {
+    #[default]
+    System,
+    Windows,
+    Macos,
+}
+
+impl WindowControlsStyle {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Windows => "windows",
+            Self::Macos => "macos",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "windows" => Self::Windows,
+            "macos" => Self::Macos,
+            _ => Self::System,
+        }
+    }
+
+    pub fn is_macos(self) -> bool {
+        match self {
+            Self::Macos => true,
+            Self::Windows => false,
+            Self::System => cfg!(target_os = "macos"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -103,9 +142,15 @@ pub struct Preferences {
     pub sidebar_width: f32,
     pub sidebar_side: Side,
     pub layout_style: LayoutStyle,
+    pub window_controls_style: WindowControlsStyle,
     pub audio_input_device: String,
     pub audio_output_device: String,
-    pub server_url: String,
+    pub audio_channels: AudioChannelsMode,
+    pub audio_quality: AudioQualityMode,
+    pub video_quality: VideoQualityMode,
+    pub ffmpeg_filters: FfmpegFilterPipeline,
+    #[serde(alias = "server_url", default)]
+    pub server_ticket: String,
 }
 
 impl Default for Preferences {
@@ -120,9 +165,14 @@ impl Default for Preferences {
             sidebar_width: 280.0,
             sidebar_side: Side::Left,
             layout_style: LayoutStyle::Seamless,
+            window_controls_style: WindowControlsStyle::System,
             audio_input_device: "default".to_string(),
             audio_output_device: "default".to_string(),
-            server_url: "http://127.0.0.1:8080".to_string(),
+            audio_channels: AudioChannelsMode::Auto,
+            audio_quality: AudioQualityMode::Auto,
+            video_quality: VideoQualityMode::Auto,
+            ffmpeg_filters: FfmpegFilterPipeline::default(),
+            server_ticket: String::new(),
         }
     }
 }
@@ -130,6 +180,15 @@ impl Default for Preferences {
 impl Global for Preferences {}
 
 impl Preferences {
+    pub fn media_config(&self) -> MediaConfig {
+        MediaConfig {
+            audio_channels: self.audio_channels,
+            audio_quality: self.audio_quality,
+            video_quality: self.video_quality,
+            ffmpeg_filters: self.ffmpeg_filters.clone(),
+        }
+    }
+
     pub fn path() -> PathBuf {
         glyph_core::data_dir().join("settings.json")
     }
@@ -296,6 +355,7 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
 
 pub struct MicMeterView {
     pub level: f32,
+    pub is_ready: bool,
 }
 
 impl Render for MicMeterView {
@@ -303,6 +363,7 @@ impl Render for MicMeterView {
         let level = self.level.clamp(0.0, 1.0);
         let theme = cx.theme();
         let is_testing = AudioTestState::global(cx).is_testing_mic;
+        let is_ready = self.is_ready && is_testing;
 
         v_flex()
             .gap_1()
@@ -319,24 +380,32 @@ impl Render for MicMeterView {
                             } else {
                                 theme.muted_foreground
                             })
-                            .child(if is_testing {
+                            .child(if !is_testing {
+                                "Уровень сигнала:"
+                            } else if is_ready {
                                 "Говорите в микрофон:"
                             } else {
-                                "Уровень сигнала:"
+                                "Подключение микрофона…"
                             }),
                     )
                     .child(
                         div()
                             .text_xs()
                             .font_medium()
-                            .text_color(if level > 0.85 {
+                            .text_color(if !is_testing || !is_ready {
+                                theme.muted_foreground
+                            } else if level > 0.85 {
                                 theme.danger
                             } else if level > 0.05 {
                                 theme.chart_bullish
                             } else {
                                 theme.muted_foreground
                             })
-                            .child(format!("{:.0}%", level * 100.0)),
+                            .child(if is_testing && !is_ready {
+                                "⋯".to_string()
+                            } else {
+                                format!("{:.0}%", level * 100.0)
+                            }),
                     ),
             )
             .child(
@@ -350,8 +419,12 @@ impl Render for MicMeterView {
                         div()
                             .h_full()
                             .rounded_full()
-                            .w(gpui_kit::relative(level))
-                            .bg(if level > 0.85 {
+                            .w(gpui_kit::relative(if is_testing && !is_ready { 0.05 } else { level }))
+                            .bg(if !is_testing {
+                                theme.muted.opacity(0.3)
+                            } else if !is_ready {
+                                theme.primary.opacity(0.5)
+                            } else if level > 0.85 {
                                 theme.danger
                             } else if level > 0.60 {
                                 theme.chart_bullish
@@ -366,6 +439,7 @@ impl Render for MicMeterView {
 #[derive(Clone)]
 pub struct AudioTestState {
     pub is_testing_output: bool,
+    pub is_output_playing: bool,
     pub is_testing_mic: bool,
     pub mic_level: f32,
     pub mic_loopback: bool,
@@ -379,9 +453,10 @@ impl Default for AudioTestState {
     fn default() -> Self {
         Self {
             is_testing_output: false,
+            is_output_playing: false,
             is_testing_mic: false,
             mic_level: 0.0,
-            mic_loopback: true,
+            mic_loopback: false,
             stop_output: None,
             stop_mic: None,
             loopback_flag: None,
@@ -412,32 +487,86 @@ pub fn set_mic_loopback(enabled: bool, cx: &mut App) {
 }
 
 pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
-    let state = AudioTestState::global_mut(cx);
-    if state.is_testing_output {
-        if let Some(stop) = state.stop_output.take() {
-            stop.store(true, Ordering::Relaxed);
+    let (should_return, meter_to_reset) = {
+        let state = AudioTestState::global_mut(cx);
+        if state.is_testing_output {
+            if let Some(stop) = state.stop_output.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            state.is_testing_output = false;
+            state.is_output_playing = false;
+            (true, None)
+        } else {
+            let m = if state.is_testing_mic {
+                if let Some(stop) = state.stop_mic.take() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                state.is_testing_mic = false;
+                state.mic_level = 0.0;
+                state.loopback_flag = None;
+                state.mic_meter.clone()
+            } else {
+                None
+            };
+            (false, m)
         }
-        state.is_testing_output = false;
+    };
+
+    if let Some(meter) = meter_to_reset {
+        meter.update(cx, |this, cx| {
+            this.level = 0.0;
+            this.is_ready = false;
+            cx.notify();
+        });
+    }
+
+    if should_return {
         cx.refresh_windows();
         return;
     }
 
     let stop = Arc::new(AtomicBool::new(false));
-    state.is_testing_output = true;
-    state.stop_output = Some(stop.clone());
+    {
+        let state = AudioTestState::global_mut(cx);
+        state.is_testing_output = true;
+        state.is_output_playing = false;
+        state.stop_output = Some(stop.clone());
+    }
     cx.refresh_windows();
 
     let output_dev = Preferences::global(cx).audio_output_device.clone();
     let dev_name = if output_dev == "default" { None } else { Some(output_dev) };
 
     let stop_thread = stop.clone();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let on_started = move || {
+        let _ = started_tx.send(());
+    };
+
     window
         .spawn(cx, async move |cx| {
+            let mut cx_started = cx.clone();
+            let _started_watcher = cx.spawn(async move |_| {
+                if started_rx.await.is_ok() {
+                    let _ = cx_started.update(|_window, cx| {
+                        let state = AudioTestState::global_mut(cx);
+                        if state.is_testing_output {
+                            state.is_output_playing = true;
+                            cx.refresh_windows();
+                        }
+                    });
+                }
+            });
+
             let (done_tx, done_rx) = tokio::sync::oneshot::channel();
             std::thread::Builder::new()
                 .name("glyph-test-tone".into())
                 .spawn(move || {
-                    let res = glyph_net::media::play_test_sound(dev_name.as_deref(), stop_thread);
+                    let res = glyph_net::media::play_test_sound(
+                        dev_name.as_deref(),
+                        stop_thread,
+                        Some(Box::new(on_started)),
+                    );
                     let _ = done_tx.send(res);
                 })
                 .ok();
@@ -446,6 +575,7 @@ pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
             let _ = cx.update(|window, cx| {
                 let state = AudioTestState::global_mut(cx);
                 state.is_testing_output = false;
+                state.is_output_playing = false;
                 state.stop_output = None;
                 if let Ok(Err(err)) = res {
                     window.push_notification(format!("Ошибка динамиков: {err}"), cx);
@@ -457,25 +587,51 @@ pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
 }
 
 pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
-    let state = AudioTestState::global_mut(cx);
-    if state.is_testing_mic {
-        if let Some(stop) = state.stop_mic.take() {
-            stop.store(true, Ordering::Relaxed);
+    let (should_return, meter_to_update, stop_and_loopback) = {
+        let state = AudioTestState::global_mut(cx);
+        if state.is_testing_mic {
+            if let Some(stop) = state.stop_mic.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            state.is_testing_mic = false;
+            state.mic_level = 0.0;
+            state.loopback_flag = None;
+            (true, state.mic_meter.clone(), None)
+        } else {
+            if state.is_testing_output {
+                if let Some(stop) = state.stop_output.take() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                state.is_testing_output = false;
+                state.is_output_playing = false;
+            }
+
+            let stop = Arc::new(AtomicBool::new(false));
+            let loopback_flag = Arc::new(AtomicBool::new(state.mic_loopback));
+            state.is_testing_mic = true;
+            state.mic_level = 0.0;
+            state.stop_mic = Some(stop.clone());
+            state.loopback_flag = Some(loopback_flag.clone());
+
+            (false, state.mic_meter.clone(), Some((stop, loopback_flag)))
         }
-        state.is_testing_mic = false;
-        state.mic_level = 0.0;
-        state.loopback_flag = None;
-        cx.refresh_windows();
+    };
+
+    if let Some(meter) = meter_to_update {
+        meter.update(cx, |this, cx| {
+            this.level = 0.0;
+            this.is_ready = false;
+            cx.notify();
+        });
+    }
+
+    cx.refresh_windows();
+
+    if should_return {
         return;
     }
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let loopback_flag = Arc::new(AtomicBool::new(state.mic_loopback));
-    state.is_testing_mic = true;
-    state.mic_level = 0.0;
-    state.stop_mic = Some(stop.clone());
-    state.loopback_flag = Some(loopback_flag.clone());
-    cx.refresh_windows();
+    let (stop, loopback_flag) = stop_and_loopback.unwrap();
 
     let input_dev = Preferences::global(cx).audio_input_device.clone();
     let output_dev = Preferences::global(cx).audio_output_device.clone();
@@ -490,9 +646,12 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
             let mut cx_listener = cx.clone();
             let _rx_task = cx.spawn(async move |_| {
                 let mut last_update = std::time::Instant::now();
+                let mut first_received = false;
                 while let Ok(level) = level_rx.recv().await {
-                    if last_update.elapsed() >= Duration::from_millis(35) {
-                        last_update = std::time::Instant::now();
+                    let now = std::time::Instant::now();
+                    if !first_received || now.duration_since(last_update) >= Duration::from_millis(35) {
+                        first_received = true;
+                        last_update = now;
                         let _ = cx_listener.update(|_window, cx| {
                             let meter = AudioTestState::global(cx).mic_meter.clone();
                             if AudioTestState::global(cx).is_testing_mic {
@@ -500,6 +659,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                                 if let Some(meter) = meter {
                                     meter.update(cx, |this, cx| {
                                         this.level = level;
+                                        this.is_ready = true;
                                         cx.notify();
                                     });
                                 }
@@ -539,6 +699,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                 if let Some(meter) = meter {
                     meter.update(cx, |this, cx| {
                         this.level = 0.0;
+                        this.is_ready = false;
                         cx.notify();
                     });
                 }
@@ -561,6 +722,7 @@ pub fn stop_all_audio_tests(cx: &mut App) {
             stop.store(true, Ordering::Relaxed);
         }
         state.is_testing_output = false;
+        state.is_output_playing = false;
         state.is_testing_mic = false;
         state.mic_level = 0.0;
         state.loopback_flag = None;
@@ -569,6 +731,7 @@ pub fn stop_all_audio_tests(cx: &mut App) {
     if let Some(meter) = meter {
         meter.update(cx, |this, cx| {
             this.level = 0.0;
+            this.is_ready = false;
             cx.notify();
         });
     }
@@ -576,14 +739,15 @@ pub fn stop_all_audio_tests(cx: &mut App) {
 
 fn render_output_test_field(cx: &App) -> AnyElement {
     let state = AudioTestState::global(cx);
-    let is_playing = state.is_testing_output;
+    let is_testing = state.is_testing_output;
+    let is_playing = state.is_output_playing;
     let theme = cx.theme();
 
     h_flex()
         .gap_3()
         .items_center()
         .child(
-            if is_playing {
+            if is_testing {
                 Button::new("btn-stop-audio-test")
                     .danger()
                     .icon(IconName::VolumeX)
@@ -601,13 +765,22 @@ fn render_output_test_field(cx: &App) -> AnyElement {
                     })
             },
         )
-        .when(is_playing, |this| {
-            this.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.primary)
-                    .child("Воспроизведение…"),
-            )
+        .when(is_testing, |this| {
+            if is_playing {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.primary)
+                        .child("Воспроизведение…"),
+                )
+            } else {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("Подключение динамиков…"),
+                )
+            }
         })
         .into_any_element()
 }
@@ -626,7 +799,7 @@ fn render_mic_test_field(cx: &mut App) -> AnyElement {
     let meter = if let Some(existing) = existing_meter {
         existing
     } else {
-        let m = cx.new(|_| MicMeterView { level });
+        let m = cx.new(|_| MicMeterView { level, is_ready: false });
         AudioTestState::global_mut(cx).mic_meter = Some(m.clone());
         m
     };
@@ -680,6 +853,859 @@ fn render_mic_test_field(cx: &mut App) -> AnyElement {
                 ),
         )
         .child(meter)
+        .into_any_element()
+}
+
+fn render_media_telemetry_field(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let prefs = Preferences::global(cx);
+    let channels_mode = prefs.audio_channels;
+    let quality_mode = prefs.audio_quality;
+    let video_mode = prefs.video_quality;
+    let pipeline = &prefs.ffmpeg_filters;
+    let is_ref = pipeline.is_reference();
+
+    let channels_count = channels_mode.channels();
+    let audio_bitrate = quality_mode.bitrate_bps(channels_count) / 1000;
+    let (video_w, video_h) = video_mode.dimensions();
+    let video_bitrate = video_mode.target_bitrate_kbps();
+
+    v_flex()
+        .w_full()
+        .gap_2_5()
+        .child(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .child(
+                    // Audio telemetry card
+                    v_flex()
+                        .flex_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .bg(theme.muted.opacity(0.35))
+                        .border_1()
+                        .border_color(theme.border)
+                        .gap_1_5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(theme.foreground)
+                                        .child("Исходящее аудио"),
+                                )
+                                .child(
+                                    div()
+                                        .px_1_5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(theme.primary.opacity(0.12))
+                                        .text_xs()
+                                        .text_color(theme.primary)
+                                        .child(format!("{audio_bitrate} кбит/с")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "Каналы: {} · Дискретизация: 48 кГц",
+                                    if channels_count >= 2 { "Стерео (2 кан.)" } else { "Моно (1 кан.)" }
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Кодек: Opus (RFC 6716 · 20 мс)"),
+                        ),
+                )
+                .child(
+                    // Video telemetry card
+                    v_flex()
+                        .flex_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .bg(theme.muted.opacity(0.35))
+                        .border_1()
+                        .border_color(theme.border)
+                        .gap_1_5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(theme.foreground)
+                                        .child("Исходящее видео"),
+                                )
+                                .child(
+                                    div()
+                                        .px_1_5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(theme.chart_bullish.opacity(0.12))
+                                        .text_xs()
+                                        .text_color(theme.chart_bullish)
+                                        .child(format!("{video_w}x{video_h}")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("Кадры: 30 FPS · Битрейт: до {video_bitrate} кбит/с")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Кодек: OpenH264 / VP8 (Hardware)"),
+                        ),
+                ),
+        )
+        .child(
+            // Filtergraph bar
+            h_flex()
+                .w_full()
+                .p_2_5()
+                .rounded(theme.radius)
+                .bg(theme.background)
+                .border_1()
+                .border_color(theme.border)
+                .items_center()
+                .justify_between()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(theme.muted_foreground)
+                                .child("FFmpeg цепочка:"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if pipeline.enabled { theme.foreground } else { theme.muted_foreground })
+                                .child(pipeline.to_filtergraph_desc()),
+                        ),
+                )
+                .child(
+                    if is_ref {
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(theme.chart_bullish.opacity(0.12))
+                            .text_xs()
+                            .font_medium()
+                            .text_color(theme.chart_bullish)
+                            .child("Эталонный профиль")
+                    } else {
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(theme.primary.opacity(0.12))
+                            .text_xs()
+                            .font_medium()
+                            .text_color(theme.primary)
+                            .child("Пользовательский")
+                    },
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_ffmpeg_controls_field(
+    commands: mpsc::Sender<AppCommand>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let prefs = Preferences::global(cx);
+    let pipeline = prefs.ffmpeg_filters.clone();
+    let enabled = pipeline.enabled;
+    let is_ref = pipeline.is_reference();
+
+    v_flex()
+        .w_full()
+        .gap_2_5()
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            Switch::new("switch-ffmpeg-master-toggle")
+                                .checked(enabled)
+                                .on_click({
+                                    let commands = commands.clone();
+                                    move |checked, _, cx| {
+                                        Preferences::update(cx, |p| {
+                                            p.ffmpeg_filters.enabled = *checked;
+                                        });
+                                        let cfg = Preferences::global(cx).media_config();
+                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                    }
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .text_color(theme.foreground)
+                                .child(if enabled {
+                                    "Фильтры активны"
+                                } else {
+                                    "Фильтры отключены (Bypass)"
+                                }),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("btn-open-ffmpeg-filters-tab")
+                                .outline()
+                                .small()
+                                .icon(IconName::SlidersHorizontal)
+                                .label("Настройка фильтров в отдельной вкладке →")
+                                .tooltip("Перейти в отдельную вкладку настройки цепочки фильтров FFmpeg")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(crate::app::actions::OpenFfmpegFilters),
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            Button::new("btn-reset-filters-quick")
+                                .ghost()
+                                .small()
+                                .icon(IconName::RotateCw)
+                                .label("Сбросить к эталону")
+                                .tooltip("Восстановить эталонный вариант обработки (Шумоподавление → HighPass → Компрессор → Лимитер)")
+                                .on_click({
+                                    let commands = commands.clone();
+                                    move |_, window, cx| {
+                                        Preferences::update(cx, |p| {
+                                            p.ffmpeg_filters.reset_to_reference();
+                                        });
+                                        let cfg = Preferences::global(cx).media_config();
+                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                        window.push_notification("Фильтры сброшены к эталонной калибровке", cx);
+                                    }
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_1_5()
+                .items_center()
+                .flex_wrap()
+                .children(pipeline.filters.iter().map(|f| {
+                    let active = enabled && f.enabled;
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child(
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded(theme.radius)
+                                .border_1()
+                                .border_color(if active { theme.primary.opacity(0.4) } else { theme.border })
+                                .bg(if active { theme.primary.opacity(0.10) } else { theme.muted.opacity(0.25) })
+                                .text_xs()
+                                .font_medium()
+                                .text_color(if active { theme.foreground } else { theme.muted_foreground })
+                                .child(format!("{} ({}%)", f.name, (f.intensity * 100.0).round() as u32)),
+                        )
+                }))
+                .child(
+                    if is_ref {
+                        div()
+                            .text_xs()
+                            .text_color(theme.chart_bullish)
+                            .child("· Эталонный вариант")
+                    } else {
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("· Пользовательская настройка")
+                    },
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_ffmpeg_full_settings_panel(
+    commands: mpsc::Sender<AppCommand>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let prefs = Preferences::global(cx);
+    let pipeline = prefs.ffmpeg_filters.clone();
+    let is_ref = pipeline.is_reference();
+    let pipeline_enabled = pipeline.enabled;
+    let filters_len = pipeline.filters.len();
+
+    // 1. Pipeline flow diagram
+    let flow_diagram = h_flex()
+        .id("settings-filter-flow-diagram")
+        .w_full()
+        .px_4()
+        .py_3()
+        .rounded(theme.radius)
+        .bg(theme.muted.opacity(0.35))
+        .border_1()
+        .border_color(theme.border)
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(theme.muted_foreground)
+                        .child("Микрофон"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("➔"),
+                )
+                .children(pipeline.filters.iter().enumerate().map(|(ix, f)| {
+                    let active = pipeline_enabled && f.enabled;
+                    h_flex()
+                        .gap_1_5()
+                        .items_center()
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .px_2()
+                                .py_0p5()
+                                .rounded(theme.radius)
+                                .bg(if active {
+                                    theme.primary.opacity(0.18)
+                                } else {
+                                    theme.muted.opacity(0.4)
+                                })
+                                .border_1()
+                                .border_color(if active {
+                                    theme.primary.opacity(0.5)
+                                } else {
+                                    theme.border
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(if active {
+                                            theme.primary
+                                        } else {
+                                            theme.muted_foreground
+                                        })
+                                        .child(format!("{}. {}", ix + 1, f.ffmpeg_name)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("➔"),
+                        )
+                }))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(theme.muted_foreground)
+                        .child("Opus-кодек"),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_1_5()
+                .items_center()
+                .px_2()
+                .py_0p5()
+                .rounded(theme.radius)
+                .bg(if is_ref {
+                    theme.chart_bullish.opacity(0.15)
+                } else {
+                    theme.muted.opacity(0.4)
+                })
+                .border_1()
+                .border_color(if is_ref {
+                    theme.chart_bullish.opacity(0.4)
+                } else {
+                    theme.border
+                })
+                .child(
+                    div().size(px(6.)).rounded_full().bg(if is_ref {
+                        theme.chart_bullish
+                    } else {
+                        theme.muted_foreground
+                    }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(if is_ref {
+                            theme.chart_bullish
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(if is_ref {
+                            "Эталонный вариант"
+                        } else {
+                            "Пользовательская конфигурация"
+                        }),
+                ),
+        );
+
+    // 2. Control bar
+    let control_bar = h_flex()
+        .id("settings-filter-control-bar")
+        .w_full()
+        .p_3()
+        .rounded(theme.radius)
+        .bg(theme.background)
+        .border_1()
+        .border_color(theme.border)
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    Switch::new("master-switch-settings-tab")
+                        .checked(pipeline_enabled)
+                        .on_click({
+                            let commands = commands.clone();
+                            move |checked, _, cx| {
+                                Preferences::update(cx, |p| {
+                                    p.ffmpeg_filters.enabled = *checked;
+                                });
+                                let cfg = Preferences::global(cx).media_config();
+                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                            }
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .text_color(theme.foreground)
+                                .child("Главный переключатель FFmpeg обработки"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(if pipeline_enabled {
+                                    "Аудио-тракт активен: фильтрация и нормализация применяются к микрофону"
+                                } else {
+                                    "Фильтрация отключена: микрофон передаётся без постобработки (Bypass)"
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            Button::new("btn-reset-to-ref-settings-tab")
+                .outline()
+                .small()
+                .icon(IconName::RotateCw)
+                .label("Сбросить к эталону")
+                .tooltip("Восстановить эталонный тракт обработки сигналов")
+                .on_click({
+                    let commands = commands.clone();
+                    move |_, window, cx| {
+                        Preferences::update(cx, |p| {
+                            p.ffmpeg_filters.reset_to_reference();
+                        });
+                        let cfg = Preferences::global(cx).media_config();
+                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                        window.push_notification("Тракт фильтров сброшен к эталонной калибровке", cx);
+                    }
+                }),
+        );
+
+    // 3. Filter cards list
+    let filters_list = v_flex()
+        .id("settings-filter-cards-list")
+        .w_full()
+        .gap_2p5()
+        .children(pipeline.filters.iter().enumerate().map(|(ix, filter)| {
+            let f_enabled = filter.enabled;
+            let active = pipeline_enabled && f_enabled;
+            let tag = filter.ffmpeg_name.clone();
+            let title = filter.name.clone();
+            let desc = filter.description.clone();
+            let pct = (filter.intensity * 100.0).round() as u32;
+
+            h_flex()
+                .id(format!("settings-filter-card-{}", ix))
+                .w_full()
+                .p_3()
+                .rounded(theme.radius)
+                .bg(if active {
+                    theme.background
+                } else {
+                    theme.muted.opacity(0.2)
+                })
+                .border_1()
+                .border_color(if active {
+                    theme.border
+                } else {
+                    theme.border.opacity(0.5)
+                })
+                .items_center()
+                .justify_between()
+                .gap_3()
+                // Left reorder tools
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .cursor_grab()
+                                .child(IconName::GripVertical),
+                        )
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .text_center()
+                                .text_xs()
+                                .font_bold()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("#{}", ix + 1)),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    Button::new(format!("set-btn-up-{}", ix))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::ChevronUp)
+                                        .tooltip("Переместить выше в тракте обработки")
+                                        .disabled(ix == 0)
+                                        .on_click({
+                                            let commands = commands.clone();
+                                            move |_, _, cx| {
+                                                Preferences::update(cx, |p| {
+                                                    p.ffmpeg_filters.move_up(ix);
+                                                });
+                                                let cfg = Preferences::global(cx).media_config();
+                                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    Button::new(format!("set-btn-down-{}", ix))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::ChevronDown)
+                                        .tooltip("Переместить ниже в тракте обработки")
+                                        .disabled(ix + 1 >= filters_len)
+                                        .on_click({
+                                            let commands = commands.clone();
+                                            move |_, _, cx| {
+                                                Preferences::update(cx, |p| {
+                                                    p.ffmpeg_filters.move_down(ix);
+                                                });
+                                                let cfg = Preferences::global(cx).media_config();
+                                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                            }
+                                        }),
+                                ),
+                        ),
+                )
+                // Center description
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(if active {
+                                            theme.foreground
+                                        } else {
+                                            theme.muted_foreground
+                                        })
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .px_1_5()
+                                        .py_0p5()
+                                        .rounded(theme.radius)
+                                        .bg(theme.muted.opacity(0.6))
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(tag),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(desc),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground.opacity(0.8))
+                                .child(match filter.kind {
+                                    glyph_protocol::FilterKind::NoiseReduction => {
+                                        format!("Шумоподавление: {} dB · Порог: -50 dB", (filter.intensity * 20.0).round() as u32)
+                                    }
+                                    glyph_protocol::FilterKind::HighPass => {
+                                        format!("Частота среза: {} Гц (Roll-off: 12 dB/oct)", (filter.intensity * 160.0).round() as u32)
+                                    }
+                                    glyph_protocol::FilterKind::Compressor => {
+                                        format!("Сжатие динамики: Ratio {}:1 · Attack: 20ms · Release: 250ms", (2.0 + filter.intensity * 6.0).round() as u32)
+                                    }
+                                    glyph_protocol::FilterKind::Limiter => {
+                                        format!("Ограничение пиков: Threshold {:.2} · Out 0.95", 0.8 + filter.intensity * 0.19)
+                                    }
+                                }),
+                        ),
+                )
+                // Right controls
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .items_end()
+                                .child(
+                                    h_flex()
+                                        .gap_1_5()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground)
+                                                .child("Сила:"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_bold()
+                                                .text_color(if active {
+                                                    theme.foreground
+                                                } else {
+                                                    theme.muted_foreground
+                                                })
+                                                .child(format!("{}%", pct)),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(
+                                            Button::new(format!("set-sub10-{}", ix))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("-10%")
+                                                .disabled(!f_enabled)
+                                                .on_click({
+                                                    let commands = commands.clone();
+                                                    move |_, _, cx| {
+                                                        Preferences::update(cx, |p| {
+                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
+                                                                f.intensity = (f.intensity - 0.1).clamp(0.05, 1.0);
+                                                            }
+                                                        });
+                                                        let cfg = Preferences::global(cx).media_config();
+                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("set-add10-{}", ix))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("+10%")
+                                                .disabled(!f_enabled)
+                                                .on_click({
+                                                    let commands = commands.clone();
+                                                    move |_, _, cx| {
+                                                        Preferences::update(cx, |p| {
+                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
+                                                                f.intensity = (f.intensity + 0.1).clamp(0.05, 1.0);
+                                                            }
+                                                        });
+                                                        let cfg = Preferences::global(cx).media_config();
+                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("set-set50-{}", ix))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("50%")
+                                                .disabled(!f_enabled)
+                                                .on_click({
+                                                    let commands = commands.clone();
+                                                    move |_, _, cx| {
+                                                        Preferences::update(cx, |p| {
+                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
+                                                                f.intensity = 0.5;
+                                                            }
+                                                        });
+                                                        let cfg = Preferences::global(cx).media_config();
+                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("set-set75-{}", ix))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("75%")
+                                                .disabled(!f_enabled)
+                                                .on_click({
+                                                    let commands = commands.clone();
+                                                    move |_, _, cx| {
+                                                        Preferences::update(cx, |p| {
+                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
+                                                                f.intensity = 0.75;
+                                                            }
+                                                        });
+                                                        let cfg = Preferences::global(cx).media_config();
+                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                                    }
+                                                }),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            Switch::new(format!("set-switch-filter-{}", ix))
+                                .checked(f_enabled)
+                                .on_click({
+                                    let commands = commands.clone();
+                                    move |checked, _, cx| {
+                                        Preferences::update(cx, |p| {
+                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
+                                                f.enabled = *checked;
+                                            }
+                                        });
+                                        let cfg = Preferences::global(cx).media_config();
+                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                    }
+                                }),
+                        ),
+                )
+        }));
+
+    // 4. Formula preview bar
+    let formula_desc = pipeline.to_filtergraph_desc();
+    let formula_bar = h_flex()
+        .id("settings-filter-formula-bar")
+        .w_full()
+        .px_3()
+        .py_2()
+        .rounded(theme.radius)
+        .bg(theme.muted.opacity(0.3))
+        .border_1()
+        .border_color(theme.border)
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(theme.muted_foreground)
+                        .child("Filtergraph:"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.foreground)
+                        .child(if formula_desc.is_empty() {
+                            "anull (bypass)".to_string()
+                        } else {
+                            formula_desc.clone()
+                        }),
+                ),
+        )
+        .child(
+            Button::new("set-btn-copy-formula")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Copy)
+                .label("Копировать")
+                .tooltip("Скопировать строку filtergraph в буфер обмена")
+                .on_click(move |_, window, cx| {
+                    let text = if formula_desc.is_empty() {
+                        "anull".to_string()
+                    } else {
+                        formula_desc.clone()
+                    };
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                    window.push_notification("Строка filtergraph скопирована", cx);
+                }),
+        );
+
+    v_flex()
+        .w_full()
+        .gap_3p5()
+        .child(flow_diagram)
+        .child(control_bar)
+        .child(filters_list)
+        .child(formula_bar)
         .into_any_element()
 }
 
@@ -884,6 +1910,42 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                 "sidebar",
                                 "layout",
                             ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Стиль кнопок окна",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("system".into(), "Системный (по умолчанию)".into()),
+                                        ("windows".into(), "Windows".into()),
+                                        ("macos".into(), "macOS (светофор)".into()),
+                                    ],
+                                    |cx| {
+                                        SharedString::from(
+                                            Preferences::global(cx).window_controls_style.as_key(),
+                                        )
+                                    },
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.window_controls_style =
+                                                WindowControlsStyle::from_key(&value);
+                                        });
+                                    },
+                                )
+                                .default_value(SharedString::from(
+                                    WindowControlsStyle::System.as_key(),
+                                )),
+                            )
+                            .description("Вид кнопок управления окном в плавающем тулбаре.")
+                            .keywords([
+                                "кнопки",
+                                "окно",
+                                "светофор",
+                                "macos",
+                                "windows",
+                                "тулбар",
+                                "controls",
+                            ]),
                         ),
                 ),
         )
@@ -1053,6 +2115,201 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                 "level",
                             ]),
                         ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Качество звука и видео")
+                        .item(
+                            SettingItem::new(
+                                "Каналы звука",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("auto".into(), AudioChannelsMode::Auto.label().into()),
+                                        ("mono".into(), AudioChannelsMode::Mono.label().into()),
+                                        ("stereo".into(), AudioChannelsMode::Stereo.label().into()),
+                                    ],
+                                    |cx| {
+                                        SharedString::from(
+                                            Preferences::global(cx).audio_channels.as_key(),
+                                        )
+                                    },
+                                    {
+                                        let commands = commands.clone();
+                                        move |value, cx| {
+                                            Preferences::update(cx, |prefs| {
+                                                prefs.audio_channels =
+                                                    AudioChannelsMode::from_key(&value);
+                                            });
+                                            let cfg = Preferences::global(cx).media_config();
+                                            let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                        }
+                                    },
+                                )
+                                .default_value(SharedString::from(AudioChannelsMode::Auto.as_key())),
+                            )
+                            .description(
+                                "Моно для чистой речи без посторонних шумов или Стерео для трансляции музыки.",
+                            )
+                            .keywords(["моно", "стерео", "каналы", "звук", "mono", "stereo", "channels"]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Качество кодирования звука",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("auto".into(), AudioQualityMode::Auto.label().into()),
+                                        ("low".into(), AudioQualityMode::Low.label().into()),
+                                        ("standard".into(), AudioQualityMode::Standard.label().into()),
+                                        ("high".into(), AudioQualityMode::High.label().into()),
+                                        ("studio".into(), AudioQualityMode::Studio.label().into()),
+                                        ("ultra".into(), AudioQualityMode::Ultra.label().into()),
+                                    ],
+                                    |cx| {
+                                        SharedString::from(
+                                            Preferences::global(cx).audio_quality.as_key(),
+                                        )
+                                    },
+                                    {
+                                        let commands = commands.clone();
+                                        move |value, cx| {
+                                            Preferences::update(cx, |prefs| {
+                                                prefs.audio_quality =
+                                                    AudioQualityMode::from_key(&value);
+                                            });
+                                            let cfg = Preferences::global(cx).media_config();
+                                            let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                        }
+                                    },
+                                )
+                                .default_value(SharedString::from(AudioQualityMode::Auto.as_key())),
+                            )
+                            .description(
+                                "Битрейт голосового кодека Opus: от экономного до Hi-Fi 128 кбит/с.",
+                            )
+                            .keywords([
+                                "качество",
+                                "битрейт",
+                                "opus",
+                                "кодирование",
+                                "авто",
+                                "bitrate",
+                                "quality",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Качество видеопотока",
+                                SettingField::dropdown(
+                                    vec![
+                                        ("auto".into(), VideoQualityMode::Auto.label().into()),
+                                        ("sd480p".into(), VideoQualityMode::Sd480p.label().into()),
+                                        ("hd720p".into(), VideoQualityMode::Hd720p.label().into()),
+                                        ("fhd1080p".into(), VideoQualityMode::Fhd1080p.label().into()),
+                                    ],
+                                    |cx| {
+                                        SharedString::from(
+                                            Preferences::global(cx).video_quality.as_key(),
+                                        )
+                                    },
+                                    {
+                                        let commands = commands.clone();
+                                        move |value, cx| {
+                                            Preferences::update(cx, |prefs| {
+                                                prefs.video_quality =
+                                                    VideoQualityMode::from_key(&value);
+                                            });
+                                            let cfg = Preferences::global(cx).media_config();
+                                            let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                        }
+                                    },
+                                )
+                                .default_value(SharedString::from(VideoQualityMode::Auto.as_key())),
+                            )
+                            .description(
+                                "Разрешение камеры и битрейт видео при видеозвонках.",
+                            )
+                            .keywords([
+                                "видео",
+                                "разрешение",
+                                "fps",
+                                "камера",
+                                "hd",
+                                "1080p",
+                                "720p",
+                                "video",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Монитор качества и потоков",
+                                SettingField::render(|_, _, cx| render_media_telemetry_field(cx)),
+                            )
+                            .description(
+                                "Сводные параметры исходящего аудио/видео сигнала и статус кодеков.",
+                            )
+                            .keywords(["монитор", "параметры", "битрейт", "качество", "stats"]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("FFmpeg фильтры и обработка звука")
+                        .item(
+                            SettingItem::new(
+                                "Аудио-фильтры FFmpeg",
+                                SettingField::render({
+                                    let commands = commands.clone();
+                                    move |_, window, cx| {
+                                        render_ffmpeg_controls_field(commands.clone(), window, cx)
+                                    }
+                                }),
+                            )
+                            .description(
+                                "Включение фильтрации и расширенная настройка цепочки (шумоподавление, срезы, компрессия, лимитер).",
+                            )
+                            .keywords([
+                                "фильтры",
+                                "ffmpeg",
+                                "шумоподавление",
+                                "компрессор",
+                                "лимитер",
+                                "эталон",
+                                "afftdn",
+                                "highpass",
+                                "filters",
+                            ]),
+                        ),
+                ),
+        )
+        .page(
+            SettingPage::new("Фильтры FFmpeg")
+                .icon(IconName::SlidersHorizontal)
+                .description("Цепочка обработки звука FFmpeg, порядок звеньев и эталонная калибровка.")
+                .group(
+                    SettingGroup::new()
+                        .title("Управление цепочкой фильтрации")
+                        .item(
+                            SettingItem::new(
+                                "Параметры фильтров FFmpeg",
+                                SettingField::render({
+                                    let commands = commands.clone();
+                                    move |_, window, cx| {
+                                        render_ffmpeg_full_settings_panel(commands.clone(), window, cx)
+                                    }
+                                }),
+                            )
+                            .description("Интерактивная настройка порядка фильтров, параметров и эталона.")
+                            .keywords([
+                                "фильтры",
+                                "ffmpeg",
+                                "шумоподавление",
+                                "компрессор",
+                                "лимитер",
+                                "эталон",
+                                "afftdn",
+                                "highpass",
+                                "filters",
+                            ]),
+                        ),
                 ),
         )
         .page(
@@ -1064,26 +2321,27 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                         .title("Облачный сервер")
                         .item(
                             SettingItem::new(
-                                "URL сервера",
+                                "Тикет / ID сервера",
                                 SettingField::input(
-                                    |cx| Preferences::global(cx).server_url.clone().into(),
+                                    |cx| Preferences::global(cx).server_ticket.clone().into(),
                                     |value, cx| {
                                         Preferences::update(cx, |prefs| {
-                                            prefs.server_url = value.to_string();
+                                            prefs.server_ticket = value.to_string();
                                         });
                                     },
                                 )
-                                .default_value(SharedString::from("http://127.0.0.1:8080")),
+                                .default_value(SharedString::from("")),
                             )
-                            .description("Адрес сервера Glyph для доставки сообщений офлайн-пользователям и синхронизации истории.")
+                            .description("Инвайт-тикет (glyph1:...) или Endpoint ID сервера Glyph для синхронизации и доставки через iroh.")
                             .keywords([
                                 "сервер",
                                 "облако",
-                                "url",
+                                "тикет",
+                                "ticket",
                                 "server",
                                 "sync",
                                 "cloud",
-                                "хост",
+                                "iroh",
                             ]),
                         )
                         .item(
@@ -1095,22 +2353,35 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                         .icon(IconName::Globe)
                                         .label("Проверить сервер")
                                         .on_click(|_, window, cx| {
-                                            let url = Preferences::global(cx).server_url.clone();
-                                            window.push_notification(format!("Проверка соединения с {url}…"), cx);
+                                            let ticket = Preferences::global(cx).server_ticket.clone();
+                                            if ticket.trim().is_empty() {
+                                                window.push_notification("Укажите тикет или ID сервера", cx);
+                                                return;
+                                            }
+                                            window.push_notification("Проверка соединения с сервером через iroh…", cx);
                                             let handle = crate::updater::tokio_handle();
                                             window
                                                 .spawn(cx, async move |cx| {
                                                     let (tx, rx) = tokio::sync::oneshot::channel();
                                                     handle.spawn(async move {
-                                                        let health_url = format!("{url}/api/health");
-                                                        let client = reqwest::Client::builder()
-                                                            .timeout(std::time::Duration::from_secs(3))
-                                                            .build();
-                                                        let ok = match client {
-                                                            Ok(c) => match c.get(&health_url).send().await {
-                                                                Ok(resp) => resp.status().is_success(),
-                                                                Err(_) => false,
-                                                            },
+                                                        let ok = match glyph_sync::parse_server_addr(&ticket) {
+                                                            Ok(addr) => {
+                                                                match iroh::Endpoint::builder(iroh::endpoint::presets::N0).bind().await {
+                                                                    Ok(ep) => {
+                                                                        match tokio::time::timeout(
+                                                                            std::time::Duration::from_secs(5),
+                                                                            ep.connect(addr, glyph_protocol::SYNC_ALPN),
+                                                                        ).await {
+                                                                            Ok(Ok(conn)) => {
+                                                                                conn.close(0u32.into(), b"ping");
+                                                                                true
+                                                                            }
+                                                                            _ => false,
+                                                                        }
+                                                                    }
+                                                                    Err(_) => false,
+                                                                }
+                                                            }
                                                             Err(_) => false,
                                                         };
                                                         let _ = tx.send(ok);
@@ -1119,9 +2390,9 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                                     let ok = rx.await.unwrap_or(false);
                                                     let _ = cx.update(|window, cx| {
                                                         if ok {
-                                                            window.push_notification("Сервер доступен и отвечает (200 OK)", cx);
+                                                            window.push_notification("Сервер доступен и отвечает по iroh (QUIC OK)", cx);
                                                         } else {
-                                                            window.push_notification("Сервер недоступен или вернул ошибку", cx);
+                                                            window.push_notification("Не удалось подключиться к серверу по iroh", cx);
                                                         }
                                                     });
                                                 })
@@ -1129,8 +2400,8 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                         })
                                 }),
                             )
-                            .description("Тестирование доступности HTTP API сервера Glyph.")
-                            .keywords(["пинг", "проверка", "тест", "ping", "test", "health"]),
+                            .description("Тестирование доступности сервера Glyph через iroh.")
+                            .keywords(["пинг", "проверка", "тест", "ping", "test", "health", "iroh"]),
                         ),
                 )
                 .group(
@@ -1275,7 +2546,7 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                 ),
         )
         .page(
-            SettingPage::new("Updates")
+            SettingPage::new("Обновления")
                 .icon(IconName::RotateCw)
                 .description("Проверка и установка обновлений Glyph из GitHub.")
                 .group(
@@ -2185,9 +3456,14 @@ mod tests {
             sidebar_width: 310.0,
             sidebar_side: Side::Right,
             layout_style: LayoutStyle::Card,
+            window_controls_style: WindowControlsStyle::Macos,
             audio_input_device: "custom-mic".into(),
             audio_output_device: "custom-speaker".into(),
-            server_url: "http://127.0.0.1:8080".into(),
+            audio_channels: AudioChannelsMode::Stereo,
+            audio_quality: AudioQualityMode::High,
+            video_quality: VideoQualityMode::Sd480p,
+            ffmpeg_filters: FfmpegFilterPipeline::default(),
+            server_ticket: "glyph1:test".into(),
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();
@@ -2209,7 +3485,14 @@ mod tests {
         let parsed: Preferences = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(parsed.audio_input_device, "default");
         assert_eq!(parsed.audio_output_device, "default");
-        assert_eq!(parsed.server_url, "http://127.0.0.1:8080");
+        assert_eq!(parsed.server_ticket, "");
+    }
+
+    #[test]
+    fn settings_json_reads_legacy_server_url() {
+        let json = r#"{"server_url": "glyph1:legacy"}"#;
+        let parsed: Preferences = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.server_ticket, "glyph1:legacy");
     }
 
     #[test]
