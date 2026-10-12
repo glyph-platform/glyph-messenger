@@ -672,6 +672,7 @@ impl GlyphApp {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub fn cycle_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = match self.user_status {
             UserStatus::Online => UserStatus::Busy,
@@ -681,6 +682,7 @@ impl GlyphApp {
         self.set_user_status(next, window, cx);
     }
 
+    #[allow(dead_code)]
     pub fn set_user_status(
         &mut self,
         status: UserStatus,

@@ -44,9 +44,10 @@ impl GlyphApp {
                                     ),
                                 )
                                 .title(EmptyTitle::new().child("Ничего не найдено"))
-                                .description(EmptyDescription::new().child(
-                                    "Попробуйте изменить поисковый запрос.",
-                                )),
+                                .description(
+                                    EmptyDescription::new()
+                                        .child("Попробуйте изменить поисковый запрос."),
+                                ),
                         ),
                     )
                     .into_any_element()
@@ -61,11 +62,13 @@ impl GlyphApp {
                             .header(
                                 EmptyHeader::new()
                                     .media(
-                                        EmptyMedia::new().with_variant(EmptyMediaVariant::Icon).child(
-                                            Icon::new(IconName::MessageSquare)
-                                                .small()
-                                                .text_color(cx.theme().muted_foreground),
-                                        ),
+                                        EmptyMedia::new()
+                                            .with_variant(EmptyMediaVariant::Icon)
+                                            .child(
+                                                Icon::new(IconName::MessageSquare)
+                                                    .small()
+                                                    .text_color(cx.theme().muted_foreground),
+                                            ),
                                     )
                                     .title(EmptyTitle::new().child("Нет диалогов"))
                                     .description(EmptyDescription::new().child(
@@ -94,7 +97,8 @@ impl GlyphApp {
                     let selected = Some(id) == active;
                     let is_direct = chat.kind == ChatKind::Direct;
                     let is_secret = chat.chat_type == glyph_core::ChatType::P2PSecret;
-                    let clean_title = chat.title.strip_prefix("🔒 ").unwrap_or(&chat.title).to_string();
+                    let clean_title =
+                        chat.title.strip_prefix("🔒 ").unwrap_or(&chat.title).to_string();
 
                     // Resolve peer info for presence & avatar
                     let (presence_dot_color, is_present, peer_avatar) = if is_direct {
@@ -102,7 +106,8 @@ impl GlyphApp {
                             chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
                         });
                         let is_online = peer_id.map(|p| self.online.contains(&p)).unwrap_or(false);
-                        let contact = peer_id.and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p));
+                        let contact =
+                            peer_id.and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p));
                         let presence = if is_online {
                             contact.map(|c| c.presence).unwrap_or(PresenceStatus::Online)
                         } else {
@@ -157,9 +162,11 @@ impl GlyphApp {
                                         .icon(IconName::Lock)
                                         .on_click(move |_, _, cx| {
                                             app.update(cx, |this, _| {
-                                                let _ = this
-                                                    .commands
-                                                    .try_send(glyph_core::AppCommand::StartSecretChat { peer });
+                                                let _ = this.commands.try_send(
+                                                    glyph_core::AppCommand::StartSecretChat {
+                                                        peer,
+                                                    },
+                                                );
                                             });
                                         }),
                                 );
@@ -181,7 +188,11 @@ impl GlyphApp {
                                         .icon(IconName::Users)
                                         .on_click(move |_, window, cx| {
                                             info_app.update(cx, |this, cx| {
-                                                this.open_group_info(chat_for_info.clone(), window, cx);
+                                                this.open_group_info(
+                                                    chat_for_info.clone(),
+                                                    window,
+                                                    cx,
+                                                );
                                             });
                                         }),
                                 );
@@ -190,13 +201,13 @@ impl GlyphApp {
                             m = m.item(PopupMenuItem::separator());
 
                             m.item(
-                                PopupMenuItem::new("Удалить чат")
-                                    .icon(IconName::Trash)
-                                    .on_click(move |_, window, cx| {
+                                PopupMenuItem::new("Удалить чат").icon(IconName::Trash).on_click(
+                                    move |_, window, cx| {
                                         del_app.update(cx, |this, cx| {
                                             this.confirm_delete_chat(id, window, cx);
                                         });
-                                    }),
+                                    },
+                                ),
                             )
                         })
                         .child(
@@ -229,7 +240,10 @@ impl GlyphApp {
                                                 .child(img(path).size_full())
                                                 .into_any_element()
                                         } else {
-                                            Avatar::new().name(clean_title.clone()).size(px(40.)).into_any_element()
+                                            Avatar::new()
+                                                .name(clean_title.clone())
+                                                .size(px(40.))
+                                                .into_any_element()
                                         })
                                         .when(is_direct && is_present, |el| {
                                             el.child(
@@ -274,7 +288,9 @@ impl GlyphApp {
                                                     el.child(
                                                         div()
                                                             .text_xs()
-                                                            .text_color(cx_ref.theme().muted_foreground)
+                                                            .text_color(
+                                                                cx_ref.theme().muted_foreground,
+                                                            )
                                                             .child(time_str.clone()),
                                                     )
                                                 }),
@@ -291,10 +307,13 @@ impl GlyphApp {
                                                         .truncate()
                                                         .flex_1()
                                                         .when(is_preview_typing, |s| {
-                                                            s.text_color(cx_ref.theme().primary).font_medium()
+                                                            s.text_color(cx_ref.theme().primary)
+                                                                .font_medium()
                                                         })
                                                         .when(!is_preview_typing, |s| {
-                                                            s.text_color(cx_ref.theme().muted_foreground)
+                                                            s.text_color(
+                                                                cx_ref.theme().muted_foreground,
+                                                            )
                                                         })
                                                         .child(preview_text),
                                                 )
@@ -306,11 +325,15 @@ impl GlyphApp {
                                                             el.child(
                                                                 Icon::new(IconName::Lock)
                                                                     .xsmall()
-                                                                    .text_color(cx_ref.theme().primary),
+                                                                    .text_color(
+                                                                        cx_ref.theme().primary,
+                                                                    ),
                                                             )
                                                         })
                                                         .when(unread > 0, |el| {
-                                                            el.child(Badge::new().count(unread as usize))
+                                                            el.child(
+                                                                Badge::new().count(unread as usize),
+                                                            )
                                                         }),
                                                 ),
                                         ),
@@ -322,19 +345,104 @@ impl GlyphApp {
 
         // Sync status info
         let (sync_color, sync_tooltip) = match self.sync_status {
-            glyph_core::SyncState::Connected => {
-                (cx.theme().chart_bullish, "Синхронизация: Онлайн")
-            }
+            glyph_core::SyncState::Connected => (cx.theme().chart_bullish, "Синхронизация: Онлайн"),
             glyph_core::SyncState::Syncing { .. } => {
                 (cx.theme().primary, "Синхронизация сообщений…")
             }
-            glyph_core::SyncState::Reconnecting => {
-                (cx.theme().warning, "Повторное подключение…")
-            }
+            glyph_core::SyncState::Reconnecting => (cx.theme().warning, "Повторное подключение…"),
             glyph_core::SyncState::Offline => {
                 (cx.theme().muted_foreground, "Синхронизация: Офлайн")
             }
         };
+
+        let header = v_flex()
+            .w_full()
+            .p_3()
+            .gap_2_5()
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.5))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("Чаты"),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                Button::new("add-chat-btn")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::UserPlus)
+                                    .tooltip("Новый диалог (Ctrl+N)")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_add_contact(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("new-group-btn")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Users)
+                                    .tooltip("Новая группа (Ctrl+G)")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_new_group(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("open-settings-btn")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Settings)
+                                    .tooltip("Настройки (Ctrl+,)")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_settings(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(Input::new(&self.search).small().cleanable(true).prefix(
+                Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
+            ));
+
+        let user_profile = h_flex()
+            .id("user-nav-card")
+            .gap_2()
+            .items_center()
+            .min_w_0()
+            .flex_1()
+            .p_1_5()
+            .rounded(cx.theme().radius)
+            .hover(|s| s.bg(cx.theme().sidebar_accent.opacity(0.8)))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_profile(window, cx);
+            }))
+            .child(
+                Avatar::new()
+                    .border_color(self.user_status.color(cx))
+                    .border_2()
+                    .name(self.display_name.clone())
+                    .size(px(34.)),
+            )
+            .child(
+                v_flex().min_w_0().flex_1().gap_0p5().child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .truncate()
+                        .child(self.display_name.clone()),
+                ),
+            );
 
         v_flex()
             .id("chats-sidebar")
@@ -343,70 +451,7 @@ impl GlyphApp {
             .text_color(cx.theme().foreground)
             .child(
                 // Header
-                v_flex()
-                    .w_full()
-                    .p_3()
-                    .gap_2_5()
-                    .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.5))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child("Чаты"),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .items_center()
-                                    .child(
-                                        Button::new("add-chat-btn")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::UserPlus)
-                                            .tooltip("Новый диалог (Ctrl+N)")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_add_contact(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("new-group-btn")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Users)
-                                            .tooltip("Новая группа (Ctrl+G)")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_new_group(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("open-settings-btn")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Settings)
-                                            .tooltip("Настройки (Ctrl+,)")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_settings(window, cx);
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        Input::new(&self.search)
-                            .small()
-                            .cleanable(true)
-                            .prefix(
-                                Icon::new(IconName::Search)
-                                    .small()
-                                    .text_color(cx.theme().muted_foreground),
-                            ),
-                    ),
+                header,
             )
             .child(
                 div()
@@ -433,66 +478,7 @@ impl GlyphApp {
                             .items_center()
                             .justify_between()
                             // User Profile Card
-                            .child(
-                                h_flex()
-                                    .id("user-nav-card")
-                                    .gap_2()
-                                    .items_center()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .p_1_5()
-                                    .rounded(cx.theme().radius)
-                                    .hover(|s| s.bg(cx.theme().sidebar_accent.opacity(0.8)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_profile(window, cx);
-                                    }))
-                                    .child(
-                                        Avatar::new()
-                                            .name(self.display_name.clone())
-                                            .size(px(34.)),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_medium()
-                                                    .text_color(cx.theme().foreground)
-                                                    .truncate()
-                                                    .child(self.display_name.clone()),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .id("sidebar-status-pill")
-                                                    .gap_1_5()
-                                                    .items_center()
-                                                    .cursor_pointer()
-                                                    .tooltip(|window, cx| {
-                                                        Tooltip::new("Сменить статус (Онлайн / Занят / Не в сети)").build(window, cx)
-                                                    })
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.cycle_status(window, cx);
-                                                    }))
-                                                    .child(
-                                                        div()
-                                                            .size(px(6.))
-                                                            .rounded_full()
-                                                            .bg(self.user_status.color(cx)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(self.user_status.color(cx))
-                                                            .child(self.user_status.as_str()),
-                                                    ),
-                                            ),
-                                    ),
-                            )
+                            .child(user_profile)
                             // Right utility buttons
                             .child(
                                 h_flex()
@@ -509,10 +495,7 @@ impl GlyphApp {
                                                 Tooltip::new(sync_tooltip).build(window, cx)
                                             })
                                             .child(
-                                                div()
-                                                    .size(px(8.))
-                                                    .rounded_full()
-                                                    .bg(sync_color),
+                                                div().size(px(8.)).rounded_full().bg(sync_color),
                                             ),
                                     )
                                     .child(
