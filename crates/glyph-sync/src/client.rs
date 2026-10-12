@@ -1,14 +1,42 @@
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use anyhow::{Result, anyhow};
+use glyph_crypto::Identity;
 use glyph_protocol::{
-    BlobHash, ChatCursor, EndpointId, KeyPackageUpload, ServerEnvelope, SyncRequest, SyncResponse,
+    BlobHash, BlobQuery, BlobUpload, ChatCursor, EndpointId, KeyPackageQuery,
+    KeyPackageUpload, PROTOCOL_VERSION, Payload, ServerEnvelope, SyncRequest, SyncResponse,
+    SYNC_ALPN, decode_envelope,
 };
 use glyph_store::Store;
-use reqwest::Client;
+use iroh::Endpoint;
+use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
-use tokio::sync::RwLock;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
+
+pub const MAX_FRAME: usize = 16_777_216;
+
+pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, bytes: &[u8]) -> Result<()> {
+    if bytes.len() > MAX_FRAME {
+        return Err(anyhow!("frame too large"));
+    }
+    writer.write_u32(bytes.len() as u32).await?;
+    writer.write_all(bytes).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>> {
+    let len = reader.read_u32().await? as usize;
+    if len == 0 || len > MAX_FRAME {
+        return Err(anyhow!("invalid frame length {len}"));
+    }
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).await?;
+    Ok(buf)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncState {
@@ -27,7 +55,7 @@ pub enum SyncEvent {
 
 #[derive(Debug, Clone)]
 pub struct SyncConfig {
-    pub server_url: String,
+    pub server_target: String,
     pub device_id: EndpointId,
     pub poll_interval: Duration,
 }
@@ -35,30 +63,70 @@ pub struct SyncConfig {
 impl Default for SyncConfig {
     fn default() -> Self {
         Self {
-            server_url: "http://127.0.0.1:8080".to_string(),
+            server_target: String::new(),
             device_id: EndpointId([0u8; 32]),
             poll_interval: Duration::from_millis(1500),
         }
     }
 }
 
+pub fn parse_server_addr(target: &str) -> Result<iroh::EndpointAddr> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err(anyhow!("Empty server target"));
+    }
+    if target.starts_with(glyph_protocol::TICKET_PREFIX) || target.starts_with("glyph1:") {
+        let ticket = glyph_protocol::InviteTicket::decode_string(target)
+            .map_err(|e| anyhow!("Failed to decode ticket: {e}"))?;
+        let pubkey = iroh::PublicKey::from_bytes(ticket.endpoint_id.as_bytes())
+            .map_err(|_| anyhow!("invalid endpoint id"))?;
+        let mut addr = iroh::EndpointAddr::new(pubkey);
+        if let Some(url) = ticket.relay_url
+            && !url.is_empty()
+        {
+            let relay: iroh::RelayUrl = url.parse()
+                .map_err(|e| anyhow!("invalid relay url: {e}"))?;
+            addr = addr.with_relay_url(relay);
+        }
+        for s in ticket.addrs {
+            if let Ok(ip) = s.parse() {
+                addr = addr.with_ip_addr(ip);
+            }
+        }
+        Ok(addr)
+    } else if let Ok(ep) = EndpointId::from_str(target) {
+        let pubkey = iroh::PublicKey::from_bytes(ep.as_bytes())
+            .map_err(|_| anyhow!("invalid endpoint id"))?;
+        Ok(iroh::EndpointAddr::new(pubkey))
+    } else {
+        Err(anyhow!("Invalid server target: must be ticket (glyph1:...) or EndpointId hex"))
+    }
+}
+
 #[derive(Clone)]
 pub struct SyncClient {
+    endpoint: Endpoint,
+    identity: Identity,
+    display_name: String,
     config: Arc<SyncConfig>,
-    http: Client,
     state: Arc<RwLock<SyncState>>,
+    conn: Arc<Mutex<Option<Connection>>>,
 }
 
 impl SyncClient {
-    pub fn new(config: SyncConfig) -> Self {
-        let http = Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
+    pub fn new(
+        endpoint: Endpoint,
+        identity: Identity,
+        display_name: String,
+        config: SyncConfig,
+    ) -> Self {
         Self {
+            endpoint,
+            identity,
+            display_name,
             config: Arc::new(config),
-            http,
             state: Arc::new(RwLock::new(SyncState::Offline)),
+            conn: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -70,129 +138,123 @@ impl SyncClient {
         *self.state.read().await
     }
 
-    pub async fn check_health(&self) -> bool {
-        let url = format!("{}/api/health", self.config.server_url.trim_end_matches('/'));
-        match self.http.get(&url).send().await {
-            Ok(resp) => resp.status().is_success(),
-            Err(_) => false,
+    async fn get_or_connect(&self) -> Result<Connection> {
+        let mut guard = self.conn.lock().await;
+        if let Some(ref conn) = *guard {
+            if conn.close_reason().is_none() {
+                return Ok(conn.clone());
+            }
+        }
+
+        let addr = parse_server_addr(&self.config.server_target)?;
+        let conn = self
+            .endpoint
+            .connect(addr, SYNC_ALPN)
+            .await
+            .map_err(|e| anyhow!("Failed to connect to server: {e}"))?;
+
+        // Perform Handshake
+        let (mut send, mut recv) = conn.open_bi().await?;
+        let (_, hs_bytes) = self.identity.sign_envelope(Payload::Handshake {
+            display_name: self.display_name.clone(),
+            protocol_version: PROTOCOL_VERSION,
+            avatar_hash: None,
+        })?;
+        write_frame(&mut send, &hs_bytes).await?;
+        let frame = read_frame(&mut recv).await?;
+        let (resp, _) = decode_envelope(&frame)?;
+        match resp.payload {
+            Payload::HandshakeAck { accepted: true, .. } => {
+                *guard = Some(conn.clone());
+                Ok(conn)
+            }
+            Payload::HandshakeAck { accepted: false, .. } => {
+                Err(anyhow!("Server rejected handshake"))
+            }
+            other => Err(anyhow!("Unexpected handshake response: {}", other.kind_name())),
         }
     }
 
-    pub async fn register_device(&self) -> Result<()> {
-        let url = format!(
-            "{}/api/devices/register",
-            self.config.server_url.trim_end_matches('/')
-        );
-        let body = serde_json::json!({
-            "device_id": self.config.device_id.to_string(),
-        });
-        let resp = self.http.post(&url).json(&body).send().await?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to register device: status {}", resp.status()));
+    async fn rpc(&self, payload: Payload) -> Result<Payload> {
+        let conn = self.get_or_connect().await?;
+        let (mut send, mut recv) = conn.open_bi().await?;
+        let (_, req_bytes) = self.identity.sign_envelope(payload)?;
+        write_frame(&mut send, &req_bytes).await?;
+        let frame = read_frame(&mut recv).await?;
+        let (resp, _) = decode_envelope(&frame)?;
+        Ok(resp.payload)
+    }
+
+    pub async fn check_health(&self) -> bool {
+        match self.rpc(Payload::Ping { seq: 1 }).await {
+            Ok(Payload::Pong { .. }) => true,
+            _ => false,
         }
-        Ok(())
     }
 
     pub async fn upload_key_packages(&self, key_packages: Vec<Vec<u8>>) -> Result<()> {
-        let url = format!(
-            "{}/api/keys/upload",
-            self.config.server_url.trim_end_matches('/')
-        );
-        let payload = KeyPackageUpload {
+        self.rpc(Payload::KeyUpload(KeyPackageUpload {
             endpoint_id: self.config.device_id,
             key_packages,
-        };
-        let resp = self.http.post(&url).json(&payload).send().await?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to upload keys: status {}", resp.status()));
-        }
+        })).await?;
         Ok(())
     }
 
     pub async fn fetch_key_package(&self, peer: EndpointId) -> Result<Option<Vec<u8>>> {
-        let url = format!(
-            "{}/api/keys/{}",
-            self.config.server_url.trim_end_matches('/'),
-            peer
-        );
-        let resp = self.http.get(&url).send().await?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to fetch key for {}: status {}", peer, resp.status()));
-        }
-        #[derive(Deserialize)]
-        struct KeyResp {
-            key_package: Option<String>,
-        }
-        let res: KeyResp = resp.json().await?;
-        match res.key_package {
-            Some(hex) => {
-                let bytes = data_encoding::HEXLOWER.decode(hex.as_bytes())
-                    .map_err(|e| anyhow!("Invalid key package hex: {e}"))?;
-                Ok(Some(bytes))
-            }
-            None => Ok(None),
+        let resp = self.rpc(Payload::KeyQuery(KeyPackageQuery {
+            endpoint_id: peer,
+        })).await?;
+        match resp {
+            Payload::KeyResponse(res) => Ok(res.key_package),
+            other => Err(anyhow!("Unexpected key query response: {}", other.kind_name())),
         }
     }
 
     pub async fn send_envelope(&self, envelope: ServerEnvelope) -> Result<ServerEnvelope> {
-        let url = format!(
-            "{}/api/messages/send",
-            self.config.server_url.trim_end_matches('/')
-        );
-        let resp = self.http.post(&url).json(&envelope).send().await?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to send envelope: status {}", resp.status()));
+        let mut sent = envelope.clone();
+        let resp = self.rpc(Payload::ServerEnvelope(envelope)).await?;
+        match resp {
+            Payload::ServerEnvelopeAck(ack) => {
+                sent.seq_id = ack.seq_id;
+                Ok(sent)
+            }
+            other => Err(anyhow!("Unexpected send_envelope response: {}", other.kind_name())),
         }
-        let saved: ServerEnvelope = resp.json().await?;
-        Ok(saved)
     }
 
     pub async fn sync_envelopes(&self, cursors: Vec<ChatCursor>) -> Result<SyncResponse> {
-        let url = format!(
-            "{}/api/messages/sync",
-            self.config.server_url.trim_end_matches('/')
-        );
-        let req = SyncRequest {
+        let resp = self.rpc(Payload::SyncRequest(SyncRequest {
             device_id: self.config.device_id,
             cursors,
             limit: 100,
-        };
-        let resp = self.http.post(&url).json(&req).send().await?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to sync messages: status {}", resp.status()));
+        })).await?;
+        match resp {
+            Payload::SyncResponse(sync_resp) => Ok(sync_resp),
+            other => Err(anyhow!("Unexpected sync response: {}", other.kind_name())),
         }
-        let sync_resp: SyncResponse = resp.json().await?;
-        Ok(sync_resp)
     }
 
-    pub async fn upload_blob(&self, hash: &BlobHash, data: &[u8]) -> Result<()> {
-        let url = format!(
-            "{}/api/blobs/{}",
-            self.config.server_url.trim_end_matches('/'),
-            hash
-        );
-        let resp = self.http.put(&url).body(data.to_vec()).send().await?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to upload blob: status {}", resp.status()));
-        }
-        Ok(())
+    pub fn server_endpoint_id(&self) -> Option<EndpointId> {
+        parse_server_addr(&self.config.server_target)
+            .ok()
+            .map(|addr| EndpointId(*addr.id.as_bytes()))
     }
 
-    pub async fn download_blob(&self, hash: &BlobHash) -> Result<Option<Vec<u8>>> {
-        let url = format!(
-            "{}/api/blobs/{}",
-            self.config.server_url.trim_end_matches('/'),
-            hash
-        );
-        let resp = self.http.get(&url).send().await?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
+    pub async fn upload_blob(&self, hash: BlobHash, data: Vec<u8>) -> Result<()> {
+        let resp = self.rpc(Payload::BlobUpload(BlobUpload { hash, data })).await?;
+        match resp {
+            Payload::BlobUploadAck(ack_hash) if ack_hash == hash => Ok(()),
+            Payload::BlobUploadAck(_) => Err(anyhow!("Hash mismatch in BlobUploadAck")),
+            other => Err(anyhow!("Unexpected upload_blob response: {}", other.kind_name())),
         }
-        if !resp.status().is_success() {
-            return Err(anyhow!("Failed to download blob: status {}", resp.status()));
+    }
+
+    pub async fn fetch_blob(&self, hash: BlobHash) -> Result<Option<Vec<u8>>> {
+        let resp = self.rpc(Payload::BlobQuery(BlobQuery { hash })).await?;
+        match resp {
+            Payload::BlobResponse(res) => Ok(res.data),
+            other => Err(anyhow!("Unexpected fetch_blob response: {}", other.kind_name())),
         }
-        let bytes = resp.bytes().await?;
-        Ok(Some(bytes.to_vec()))
     }
 
     pub fn spawn_worker(
@@ -203,42 +265,143 @@ impl SyncClient {
         tokio::spawn(async move {
             let mut is_online = false;
             loop {
-                let healthy = self.check_health().await;
-                if healthy {
-                    if !is_online {
-                        info!("Connected to Glyph Server");
-                        is_online = true;
-                        let _ = self.register_device().await;
-                        *self.state.write().await = SyncState::Connected;
-                        let _ = event_tx.send(SyncEvent::StatusChanged(SyncState::Connected)).await;
-                    }
+                if self.config.server_target.trim().is_empty() {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    continue;
+                }
 
-                    // Perform sync cycle
-                    let cursors = store.all_sync_cursors().unwrap_or_default();
-                    match self.sync_envelopes(cursors).await {
-                        Ok(resp) => {
-                            if !resp.envelopes.is_empty() {
-                                let count = resp.envelopes.len();
-                                debug!(count, "Received synced envelopes");
-                                for env in &resp.envelopes {
-                                    let _ = store.update_sync_cursor(env.chat_id, env.seq_id);
-                                    let _ = store.set_chat_seq_id(env.chat_id, env.seq_id);
+                // Try to establish connection and open long-lived push subscription stream
+                let conn = match self.get_or_connect().await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        if is_online {
+                            warn!("Disconnected from Glyph Server: {e}");
+                            is_online = false;
+                            *self.state.write().await = SyncState::Offline;
+                            let _ = event_tx.send(SyncEvent::StatusChanged(SyncState::Offline)).await;
+                        }
+                        tokio::time::sleep(self.config.poll_interval).await;
+                        continue;
+                    }
+                };
+
+                let push_stream = conn.open_bi().await;
+                let (mut push_send, mut push_recv) = match push_stream {
+                    Ok(streams) => streams,
+                    Err(e) => {
+                        debug!("Failed to open push stream: {e}");
+                        tokio::time::sleep(self.config.poll_interval).await;
+                        continue;
+                    }
+                };
+
+                // Handshake on push stream
+                let (_, hs_bytes) = match self.identity.sign_envelope(Payload::Handshake {
+                    display_name: self.display_name.clone(),
+                    protocol_version: PROTOCOL_VERSION,
+                    avatar_hash: None,
+                }) {
+                    Ok(b) => b,
+                    Err(_) => break,
+                };
+
+                if write_frame(&mut push_send, &hs_bytes).await.is_err() {
+                    tokio::time::sleep(self.config.poll_interval).await;
+                    continue;
+                }
+
+                let ack_frame = match read_frame(&mut push_recv).await {
+                    Ok(f) => f,
+                    Err(_) => {
+                        tokio::time::sleep(self.config.poll_interval).await;
+                        continue;
+                    }
+                };
+
+                let accepted = match decode_envelope(&ack_frame) {
+                    Ok((env, _)) => matches!(env.payload, Payload::HandshakeAck { accepted: true, .. }),
+                    Err(_) => false,
+                };
+
+                if !accepted {
+                    warn!("Server rejected handshake on push stream");
+                    tokio::time::sleep(self.config.poll_interval).await;
+                    continue;
+                }
+
+                if !is_online {
+                    info!("Connected to Glyph Server via iroh with live push");
+                    is_online = true;
+                    *self.state.write().await = SyncState::Connected;
+                    let _ = event_tx.send(SyncEvent::StatusChanged(SyncState::Connected)).await;
+                }
+
+                // Initial catch-up sync right after connecting
+                let cursors = store.all_sync_cursors().unwrap_or_default();
+                if let Ok(resp) = self.sync_envelopes(cursors).await {
+                    if !resp.envelopes.is_empty() {
+                        for env in &resp.envelopes {
+                            let _ = store.update_sync_cursor(env.chat_id, env.seq_id);
+                            let _ = store.set_chat_seq_id(env.chat_id, env.seq_id);
+                        }
+                        let _ = event_tx.send(SyncEvent::EnvelopesReceived(resp.envelopes)).await;
+                    }
+                }
+
+                // Concurrent loop: push listener + periodic poll fallback
+                let mut poll_interval = tokio::time::interval(self.config.poll_interval);
+                poll_interval.tick().await; // Consume first immediate tick
+
+                loop {
+                    tokio::select! {
+                        // 1. Instant real-time push from server!
+                        pushed = read_frame(&mut push_recv) => {
+                            match pushed {
+                                Ok(frame) => {
+                                    if let Ok((env, _)) = decode_envelope(&frame) {
+                                        if let Payload::ServerEnvelope(server_env) = env.payload {
+                                            debug!(chat_id = ?server_env.chat_id, seq_id = server_env.seq_id, "Real-time push envelope received");
+                                            let _ = store.update_sync_cursor(server_env.chat_id, server_env.seq_id);
+                                            let _ = store.set_chat_seq_id(server_env.chat_id, server_env.seq_id);
+                                            let _ = event_tx.send(SyncEvent::EnvelopesReceived(vec![server_env])).await;
+                                        }
+                                    }
                                 }
-                                let _ = event_tx.send(SyncEvent::EnvelopesReceived(resp.envelopes)).await;
+                                Err(_) => {
+                                    debug!("Live push stream terminated");
+                                    break;
+                                }
                             }
                         }
-                        Err(e) => {
-                            debug!("Sync cycle error: {e}");
+                        // 2. Periodic poll / heartbeat fallback
+                        _ = poll_interval.tick() => {
+                            let cursors = store.all_sync_cursors().unwrap_or_default();
+                            match self.sync_envelopes(cursors).await {
+                                Ok(resp) => {
+                                    if !resp.envelopes.is_empty() {
+                                        for env in &resp.envelopes {
+                                            let _ = store.update_sync_cursor(env.chat_id, env.seq_id);
+                                            let _ = store.set_chat_seq_id(env.chat_id, env.seq_id);
+                                        }
+                                        let _ = event_tx.send(SyncEvent::EnvelopesReceived(resp.envelopes)).await;
+                                    }
+                                }
+                                Err(_) => {
+                                    if !self.check_health().await {
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
-                } else if is_online {
-                    warn!("Disconnected from Glyph Server");
+                }
+
+                if is_online {
+                    warn!("Disconnected from Glyph Server; reconnecting...");
                     is_online = false;
                     *self.state.write().await = SyncState::Offline;
                     let _ = event_tx.send(SyncEvent::StatusChanged(SyncState::Offline)).await;
                 }
-
-                tokio::time::sleep(self.config.poll_interval).await;
             }
         })
     }
@@ -247,50 +410,83 @@ impl SyncClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glyph_protocol::{ChatCursor, ChatId, EndpointId};
-    use glyph_server::{ServerDb, make_router};
-    use std::net::SocketAddr;
+    use glyph_protocol::{ChatCursor, ChatId, InviteTicket, SYNC_ALPN};
+    use glyph_server::{ServerDb, ServerProtocol};
+    use iroh::endpoint::presets;
+    use iroh::protocol::Router;
 
     #[tokio::test]
     async fn test_sync_client_integration() {
         let server_dir = std::env::temp_dir().join(format!("glyph-sync-test-srv-{}", glyph_protocol::unix_now_ms()));
         let db = ServerDb::open(&server_dir).unwrap();
-        let app = make_router(db);
+        let server_identity = Identity::generate();
 
-        let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        let server_endpoint = Endpoint::builder(presets::N0)
+            .secret_key(server_identity.secret().clone())
+            .alpns(vec![SYNC_ALPN.to_vec()])
+            .bind()
             .await
             .unwrap();
-        let port = listener.local_addr().unwrap().port();
 
-        tokio::spawn(async move {
-            glyph_server::run_server(listener, app).await.unwrap();
-        });
+        let server_proto = ServerProtocol::new(server_identity.clone(), db, None);
+        let _router = Router::builder(server_endpoint.clone())
+            .accept(SYNC_ALPN, server_proto)
+            .spawn();
 
-        let device_id = EndpointId([3u8; 32]);
-        let client = SyncClient::new(SyncConfig {
-            server_url: format!("http://127.0.0.1:{}", port),
-            device_id,
-            poll_interval: Duration::from_millis(50),
-        });
+        let addrs: Vec<String> = server_endpoint
+            .bound_sockets()
+            .into_iter()
+            .map(|s| format!("127.0.0.1:{}", s.port()))
+            .collect();
+        let ticket = InviteTicket::unsigned(
+            server_identity.endpoint_id(),
+            None,
+            addrs,
+            "Server".into(),
+        );
+        let signed_ticket = server_identity.sign_ticket(ticket).unwrap();
+        let ticket_str = signed_ticket.encode_string().unwrap();
+
+        let client_identity = Identity::generate();
+        let client_endpoint = Endpoint::builder(presets::N0)
+            .secret_key(client_identity.secret().clone())
+            .bind()
+            .await
+            .unwrap();
+
+        let client = SyncClient::new(
+            client_endpoint,
+            client_identity.clone(),
+            "Client".into(),
+            SyncConfig {
+                server_target: ticket_str.clone(),
+                device_id: client_identity.endpoint_id(),
+                poll_interval: Duration::from_millis(50),
+            },
+        );
 
         // 1. Health
         assert!(client.check_health().await);
 
-        // 2. Register
-        client.register_device().await.unwrap();
-
-        // 3. Key packages
+        // 2. Key packages
         let pkg = vec![0xaa, 0xbb, 0xcc];
         client.upload_key_packages(vec![pkg.clone()]).await.unwrap();
-        let fetched = client.fetch_key_package(device_id).await.unwrap().unwrap();
+        let fetched = client.fetch_key_package(client_identity.endpoint_id()).await.unwrap().unwrap();
         assert_eq!(fetched, pkg);
+
+        // 3. Blob upload & query
+        let blob_hash = BlobHash([99u8; 32]);
+        let blob_data = vec![11, 22, 33, 44];
+        client.upload_blob(blob_hash, blob_data.clone()).await.unwrap();
+        let fetched_blob = client.fetch_blob(blob_hash).await.unwrap().unwrap();
+        assert_eq!(fetched_blob, blob_data);
 
         // 4. Send Envelope
         let chat_id = ChatId([5u8; 32]);
         let sent = client.send_envelope(ServerEnvelope {
             seq_id: 0,
             chat_id,
-            sender: device_id,
+            sender: client_identity.endpoint_id(),
             timestamp_ms: 5000,
             ciphertext: vec![1, 2, 3, 4],
         }).await.unwrap();
@@ -302,14 +498,54 @@ mod tests {
         assert_eq!(synced.envelopes[0].seq_id, 1);
         assert_eq!(synced.envelopes[0].ciphertext, vec![1, 2, 3, 4]);
 
-        // 6. Blobs
-        let blob_hash = BlobHash([8u8; 32]);
-        let blob_data = b"hello encrypted blob";
-        client.upload_blob(&blob_hash, blob_data).await.unwrap();
-        let downloaded = client.download_blob(&blob_hash).await.unwrap().unwrap();
-        assert_eq!(downloaded, blob_data);
+        // 6. Real-time push integration test: Client B subscribes via spawn_worker
+        let client_b_identity = Identity::generate();
+        let client_b_endpoint = Endpoint::builder(presets::N0)
+            .secret_key(client_b_identity.secret().clone())
+            .bind()
+            .await
+            .unwrap();
+        let client_b = Arc::new(SyncClient::new(
+            client_b_endpoint,
+            client_b_identity.clone(),
+            "Client B".into(),
+            SyncConfig {
+                server_target: ticket_str,
+                device_id: client_b_identity.endpoint_id(),
+                poll_interval: Duration::from_secs(60), // long poll interval to verify instant push!
+            },
+        ));
+        let store_b_dir = std::env::temp_dir().join(format!("glyph-test-store-b-{}", glyph_protocol::unix_now_ms()));
+        let store_b = Store::open(&store_b_dir).unwrap();
+        let (event_tx, event_rx) = async_channel::bounded(32);
+        let worker_handle = client_b.spawn_worker(store_b, event_tx);
 
+        // Wait for Client B to connect and establish push subscription
+        let connected_ev = tokio::time::timeout(Duration::from_secs(5), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(connected_ev, SyncEvent::StatusChanged(SyncState::Connected)));
+
+        // Client A sends an envelope
+        let pushed_env = ServerEnvelope {
+            seq_id: 0,
+            chat_id,
+            sender: client_identity.endpoint_id(),
+            timestamp_ms: 6000,
+            ciphertext: vec![55, 66, 77],
+        };
+        client.send_envelope(pushed_env).await.unwrap();
+
+        // Client B should receive the pushed envelope INSTANTLY (without waiting for poll)
+        let push_ev = tokio::time::timeout(Duration::from_millis(500), event_rx.recv()).await.unwrap().unwrap();
+        if let SyncEvent::EnvelopesReceived(envs) = push_ev {
+            assert_eq!(envs.len(), 1);
+            assert_eq!(envs[0].seq_id, 2);
+            assert_eq!(envs[0].ciphertext, vec![55, 66, 77]);
+        } else {
+            panic!("Expected EnvelopesReceived event, got {push_ev:?}");
+        }
+
+        worker_handle.abort();
+        let _ = std::fs::remove_dir_all(&store_b_dir);
         let _ = std::fs::remove_dir_all(&server_dir);
     }
 }
-

@@ -23,5 +23,6 @@ thiserror.workspace = true
 redb.workspace = true
 bytes.workspace = true
 data-encoding.workspace = true
-axum = "0.8"
-tower-http = { version = "0.6", features = ["cors", "trace"] }
+iroh.workspace = true
+iroh-blobs.workspace = true
+async-channel.workspace = true

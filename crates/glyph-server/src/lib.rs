@@ -1,10 +1,5 @@
 pub mod db;
-pub mod routes;
+pub mod protocol;
 
 pub use db::ServerDb;
-pub use routes::make_router;
-
-pub async fn run_server(listener: tokio::net::TcpListener, app: axum::Router) -> anyhow::Result<()> {
-    axum::serve(listener, app).await?;
-    Ok(())
-}
+pub use protocol::{ServerProtocol, read_frame, write_frame};
