@@ -59,6 +59,8 @@ pub struct GlyphApp {
     pub(crate) call_model: Entity<CallViewModel>,
     pub(crate) call_window: Option<AnyWindowHandle>,
     pub(crate) sync_status: glyph_core::SyncState,
+    pub settings_selected_page: usize,
+    pub settings_nav_token: usize,
     pub(crate) _tray: Option<TrayItem>,
     pub(crate) _subscriptions: Vec<Subscription>,
 }
@@ -163,6 +165,8 @@ impl GlyphApp {
             call_model,
             call_window: None,
             sync_status: glyph_core::SyncState::Offline,
+            settings_selected_page: 0,
+            settings_nav_token: 0,
             _tray: None,
             _subscriptions: subscriptions,
         }
@@ -499,6 +503,11 @@ impl GlyphApp {
 
     pub fn handle_call_phase(&mut self, phase: CallPhase, cx: &mut Context<Self>) {
         let was_active = matches!(self.call, CallPhase::Active { .. });
+        let is_now_active = !phase.is_idle();
+        crate::prefs::AudioTestState::global_mut(cx).is_call_active = is_now_active;
+        if is_now_active {
+            crate::prefs::stop_all_audio_tests(cx);
+        }
         self.call = phase.clone();
 
         if let Some(peer) = phase.peer() {

@@ -131,6 +131,8 @@ pub struct Preferences {
     pub ffmpeg_filters: FfmpegFilterPipeline,
     #[serde(alias = "server_url", default)]
     pub server_ticket: String,
+    #[serde(skip)]
+    pub startup_server_ticket: String,
 }
 
 impl Default for Preferences {
@@ -153,6 +155,7 @@ impl Default for Preferences {
             video_quality: VideoQualityMode::Auto,
             ffmpeg_filters: FfmpegFilterPipeline::default(),
             server_ticket: String::new(),
+            startup_server_ticket: String::new(),
         }
     }
 }
@@ -198,7 +201,8 @@ impl Preferences {
     }
 
     pub fn init(cx: &mut App) {
-        let prefs = Self::load();
+        let mut prefs = Self::load();
+        prefs.startup_server_ticket = prefs.server_ticket.clone();
         prefs.apply(None, cx);
         cx.set_global(prefs);
         cx.set_global(AudioDevicesState::default());
@@ -222,9 +226,21 @@ impl Preferences {
     }
 
     pub fn update(cx: &mut App, edit: impl FnOnce(&mut Self)) {
+        let prev = cx.global::<Self>().clone();
         edit(cx.global_mut::<Self>());
         let snapshot = cx.global::<Self>().clone();
-        snapshot.apply(None, cx);
+
+        // Only re-apply theme if appearance/font/radius/shadow changed
+        if prev.appearance != snapshot.appearance
+            || (prev.font_size - snapshot.font_size).abs() > 0.01
+            || (prev.radius - snapshot.radius).abs() > 0.01
+            || prev.shadow != snapshot.shadow
+        {
+            snapshot.apply(None, cx);
+        } else {
+            cx.refresh_windows();
+        }
+
         if let Err(err) = snapshot.save() {
             tracing::warn!("failed to write settings: {err:#}");
         }
@@ -340,6 +356,7 @@ pub struct AudioTestState {
     pub is_testing_output: bool,
     pub is_output_playing: bool,
     pub is_testing_mic: bool,
+    pub is_call_active: bool,
     pub mic_level: f32,
     pub mic_loopback: bool,
     pub stop_output: Option<Arc<AtomicBool>>,
@@ -354,6 +371,7 @@ impl Default for AudioTestState {
             is_testing_output: false,
             is_output_playing: false,
             is_testing_mic: false,
+            is_call_active: false,
             mic_level: 0.0,
             mic_loopback: false,
             stop_output: None,
@@ -386,6 +404,11 @@ pub fn set_mic_loopback(enabled: bool, cx: &mut App) {
 }
 
 pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
+    if AudioTestState::global(cx).is_call_active {
+        window.push_notification("Проверка аудио недоступна во время активного звонка", cx);
+        return;
+    }
+
     let (should_return, meter_to_reset) = {
         let state = AudioTestState::global_mut(cx);
         if state.is_testing_output {
@@ -486,6 +509,11 @@ pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
 }
 
 pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
+    if AudioTestState::global(cx).is_call_active {
+        window.push_notification("Проверка микрофона недоступна во время активного звонка", cx);
+        return;
+    }
+
     let (should_return, meter_to_update, stop_and_loopback) = {
         let state = AudioTestState::global_mut(cx);
         if state.is_testing_mic {
@@ -666,6 +694,7 @@ mod tests {
             video_quality: VideoQualityMode::Sd480p,
             ffmpeg_filters: FfmpegFilterPipeline::default(),
             server_ticket: "glyph1:test".into(),
+            startup_server_ticket: String::new(),
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();
