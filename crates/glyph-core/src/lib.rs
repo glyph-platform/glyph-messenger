@@ -3,10 +3,15 @@
 //! `Session` owns identity, the redb store, and the iroh node, and translates
 //! between [`AppCommand`] / [`AppEvent`] and the lower layers.
 
+mod clean;
 mod error;
 mod events;
 mod session;
 
+pub use clean::{
+    ClearReport, DataDirStats, clear_all_data, clear_cache, dir_size_and_count, format_bytes,
+    inspect_data_dir,
+};
 pub use error::{CoreError, Result};
 pub use events::{AppCommand, AppEvent, CallPhase, ImportReport, StoreBackupData};
 pub use glyph_protocol::{
