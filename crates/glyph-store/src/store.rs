@@ -332,10 +332,7 @@ impl Store {
         for entry in table.iter()? {
             let (k, v) = entry?;
             if let Ok(chat_id) = ChatId::from_slice(k.value()) {
-                cursors.push(glyph_protocol::ChatCursor {
-                    chat_id,
-                    last_seq_id: v.value(),
-                });
+                cursors.push(glyph_protocol::ChatCursor { chat_id, last_seq_id: v.value() });
             }
         }
         Ok(cursors)
@@ -727,11 +724,7 @@ fn decode_chat(bytes: &[u8]) -> Result<ChatRecord> {
             ChatKind::Group => glyph_protocol::ChatType::CloudGroup,
         }
     };
-    let last_seq_id = if r.has_remaining() {
-        r.u64()?
-    } else {
-        0
-    };
+    let last_seq_id = if r.has_remaining() { r.u64()? } else { 0 };
     Ok(ChatRecord {
         id,
         kind,

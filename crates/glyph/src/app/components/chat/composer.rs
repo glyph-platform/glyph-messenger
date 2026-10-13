@@ -25,15 +25,11 @@ impl GlyphApp {
             .gap_1_5()
             // Draft Tray (if an attachment is selected)
             .when_some(self.pending_attachment.clone(), |this, path| {
-                let file_name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Файл")
-                    .to_string();
+                let file_name =
+                    path.file_name().and_then(|n| n.to_str()).unwrap_or("Файл").to_string();
                 let is_img = is_image_attachment(Some(&file_name), None);
-                let size_str = std::fs::metadata(&path)
-                    .map(|m| format_size(m.len()))
-                    .unwrap_or_default();
+                let size_str =
+                    std::fs::metadata(&path).map(|m| format_size(m.len())).unwrap_or_default();
 
                 this.child(
                     h_flex()
@@ -44,13 +40,9 @@ impl GlyphApp {
                         .rounded(cx.theme().radius)
                         .bg(cx.theme().muted.opacity(0.5))
                         .child(
-                            Icon::new(if is_img {
-                                IconName::Image
-                            } else {
-                                IconName::FileText
-                            })
-                            .small()
-                            .text_color(cx.theme().primary),
+                            Icon::new(if is_img { IconName::Image } else { IconName::FileText })
+                                .small()
+                                .text_color(cx.theme().primary),
                         )
                         .child(
                             div()
@@ -76,7 +68,10 @@ impl GlyphApp {
                                 .icon(IconName::Close)
                                 .tooltip("Удалить вложение")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.dispatch_no_win(crate::app::mvi::Intent::ClearPendingAttachment, cx);
+                                    this.dispatch_no_win(
+                                        crate::app::mvi::Intent::ClearPendingAttachment,
+                                        cx,
+                                    );
                                 })),
                         ),
                 )
@@ -108,7 +103,11 @@ impl GlyphApp {
                                 "Напишите сообщение…"
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.dispatch(crate::app::mvi::Intent::SendMessage { text: String::new() }, window, cx);
+                                this.dispatch(
+                                    crate::app::mvi::Intent::SendMessage { text: String::new() },
+                                    window,
+                                    cx,
+                                );
                             })),
                     ),
             )

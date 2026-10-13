@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use glyph_protocol::{CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus};
+use glyph_protocol::{
+    CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
+};
 use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

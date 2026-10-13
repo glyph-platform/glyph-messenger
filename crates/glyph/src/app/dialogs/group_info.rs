@@ -10,7 +10,12 @@ use gpui_kit::{ClipboardItem, Context, ParentElement, Styled, Window, div, prelu
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    pub fn open_group_info(&mut self, chat: ChatRecord, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_group_info(
+        &mut self,
+        chat: ChatRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let title = chat.title.clone();
         let members = chat.members.clone();
         let my_id = self.endpoint_id;

@@ -479,10 +479,7 @@ fn read_payload(root: payload_capnp::Reader<'_>) -> Result<Payload> {
                     ciphertext: e.get_ciphertext()?.to_vec(),
                 });
             }
-            Payload::SyncResponse(SyncResponse {
-                envelopes,
-                has_more: r.get_has_more(),
-            })
+            Payload::SyncResponse(SyncResponse { envelopes, has_more: r.get_has_more() })
         }
         Which::KeyUpload(k) => {
             let k = k?;
@@ -533,14 +530,10 @@ fn read_payload(root: payload_capnp::Reader<'_>) -> Result<Payload> {
                 data: u.get_data()?.to_vec(),
             })
         }
-        Which::BlobUploadAck(h) => {
-            Payload::BlobUploadAck(BlobHash::from_slice(h?)?)
-        }
+        Which::BlobUploadAck(h) => Payload::BlobUploadAck(BlobHash::from_slice(h?)?),
         Which::BlobQuery(q) => {
             let q = q?;
-            Payload::BlobQuery(BlobQuery {
-                hash: BlobHash::from_slice(q.get_hash()?)?,
-            })
+            Payload::BlobQuery(BlobQuery { hash: BlobHash::from_slice(q.get_hash()?)? })
         }
         Which::BlobResponse(r) => {
             let r = r?;
@@ -691,9 +684,7 @@ mod tests {
         let bytes = encode_payload(&key_upload).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), key_upload);
 
-        let key_query = Payload::KeyQuery(KeyPackageQuery {
-            endpoint_id: device_id,
-        });
+        let key_query = Payload::KeyQuery(KeyPackageQuery { endpoint_id: device_id });
         let bytes = encode_payload(&key_query).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), key_query);
 
@@ -704,10 +695,7 @@ mod tests {
         let bytes = encode_payload(&key_resp).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), key_resp);
 
-        let env_ack = Payload::ServerEnvelopeAck(ServerEnvelopeAck {
-            chat_id,
-            seq_id: 100,
-        });
+        let env_ack = Payload::ServerEnvelopeAck(ServerEnvelopeAck { chat_id, seq_id: 100 });
         let bytes = encode_payload(&env_ack).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), env_ack);
 
@@ -722,9 +710,7 @@ mod tests {
         let bytes = encode_payload(&blob_ack).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), blob_ack);
 
-        let blob_query = Payload::BlobQuery(crate::types::BlobQuery {
-            hash: BlobHash([7u8; 32]),
-        });
+        let blob_query = Payload::BlobQuery(crate::types::BlobQuery { hash: BlobHash([7u8; 32]) });
         let bytes = encode_payload(&blob_query).unwrap();
         assert_eq!(decode_payload(&bytes).unwrap(), blob_query);
 

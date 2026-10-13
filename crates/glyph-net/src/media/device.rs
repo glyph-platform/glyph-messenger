@@ -19,10 +19,8 @@ pub struct AudioDeviceInfo {
 #[cfg(target_os = "linux")]
 fn get_pactl_default_description(is_input: bool) -> Option<String> {
     let kind = if is_input { "source" } else { "sink" };
-    let def_out = std::process::Command::new("pactl")
-        .arg(format!("get-default-{}", kind))
-        .output()
-        .ok()?;
+    let def_out =
+        std::process::Command::new("pactl").arg(format!("get-default-{}", kind)).output().ok()?;
     if !def_out.status.success() {
         return None;
     }
@@ -31,10 +29,8 @@ fn get_pactl_default_description(is_input: bool) -> Option<String> {
         return None;
     }
 
-    let list_out = std::process::Command::new("pactl")
-        .args(["list", &format!("{kind}s")])
-        .output()
-        .ok()?;
+    let list_out =
+        std::process::Command::new("pactl").args(["list", &format!("{kind}s")]).output().ok()?;
     if !list_out.status.success() {
         return Some(target);
     }
@@ -61,10 +57,8 @@ fn parse_pactl_desc(text: &str, target_name: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn get_alsa_card_info() -> (
-    std::collections::HashMap<String, usize>,
-    std::collections::HashMap<usize, String>,
-) {
+fn get_alsa_card_info()
+-> (std::collections::HashMap<String, usize>, std::collections::HashMap<usize, String>) {
     use std::collections::HashMap;
     let mut card_ids = HashMap::new();
     let mut card_names = HashMap::new();
@@ -78,8 +72,7 @@ fn get_alsa_card_info() -> (
                     && let Some(start_bracket) = trimmed.find('[')
                     && let Some(end_bracket) = trimmed.find(']')
                 {
-                    let card_id =
-                        trimmed[start_bracket + 1..end_bracket].trim().to_string();
+                    let card_id = trimmed[start_bracket + 1..end_bracket].trim().to_string();
                     card_ids.insert(card_id, num);
                 }
             }
@@ -180,10 +173,7 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
         "По умолчанию (системное)".to_string()
     };
 
-    results.push(AudioDeviceInfo {
-        id: "default".to_string(),
-        name: def_label,
-    });
+    results.push(AudioDeviceInfo { id: "default".to_string(), name: def_label });
 
     #[cfg(target_os = "linux")]
     let (card_ids, card_names) = get_alsa_card_info();
@@ -218,10 +208,7 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
                 let friendly_name = raw_name.clone();
 
                 if !results.iter().any(|r| r.id == raw_name) {
-                    results.push(AudioDeviceInfo {
-                        id: raw_name,
-                        name: friendly_name,
-                    });
+                    results.push(AudioDeviceInfo { id: raw_name, name: friendly_name });
                 }
             }
         }
@@ -251,10 +238,7 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
         "По умолчанию (системное)".to_string()
     };
 
-    results.push(AudioDeviceInfo {
-        id: "default".to_string(),
-        name: def_label,
-    });
+    results.push(AudioDeviceInfo { id: "default".to_string(), name: def_label });
 
     #[cfg(target_os = "linux")]
     let (card_ids, card_names) = get_alsa_card_info();
@@ -285,23 +269,16 @@ pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
                 }
 
                 #[cfg(target_os = "linux")]
-                let friendly_name = match format_alsa_device_name(
-                    &raw_name,
-                    false,
-                    &card_ids,
-                    &card_names,
-                ) {
-                    Some(name) => name,
-                    None => continue,
-                };
+                let friendly_name =
+                    match format_alsa_device_name(&raw_name, false, &card_ids, &card_names) {
+                        Some(name) => name,
+                        None => continue,
+                    };
                 #[cfg(not(target_os = "linux"))]
                 let friendly_name = raw_name.clone();
 
                 if !results.iter().any(|r| r.id == raw_name) {
-                    results.push(AudioDeviceInfo {
-                        id: raw_name,
-                        name: friendly_name,
-                    });
+                    results.push(AudioDeviceInfo { id: raw_name, name: friendly_name });
                 }
             }
         }
@@ -318,10 +295,10 @@ pub fn find_input_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal::
         && let Ok(devices) = host.input_devices()
     {
         for dev in devices {
-            if let Ok(n) = dev.name() {
-                if n == target || n.contains(target) || target.contains(&n) {
-                    return Some(dev);
-                }
+            if let Ok(n) = dev.name()
+                && (n == target || n.contains(target) || target.contains(&n))
+            {
+                return Some(dev);
             }
         }
     }
@@ -346,10 +323,10 @@ pub fn find_output_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal:
         && let Ok(devices) = host.output_devices()
     {
         for dev in devices {
-            if let Ok(n) = dev.name() {
-                if n == target || n.contains(target) || target.contains(&n) {
-                    return Some(dev);
-                }
+            if let Ok(n) = dev.name()
+                && (n == target || n.contains(target) || target.contains(&n))
+            {
+                return Some(dev);
             }
         }
     }
@@ -436,11 +413,7 @@ impl VoiceHighPassFilter {
         let rc = 1.0 / (2.0 * std::f32::consts::PI * cutoff_hz.max(10.0));
         let dt = 1.0 / sample_rate.max(8000.0);
         let alpha = rc / (rc + dt);
-        Self {
-            alpha,
-            prev_in: 0.0,
-            prev_out: 0.0,
-        }
+        Self { alpha, prev_in: 0.0, prev_out: 0.0 }
     }
 
     #[inline]
@@ -463,12 +436,7 @@ pub struct AudioResampler {
 
 impl AudioResampler {
     pub fn new(in_rate: u32, out_rate: u32) -> Self {
-        Self {
-            in_rate,
-            out_rate,
-            phase: 0.0,
-            last_sample: 0.0,
-        }
+        Self { in_rate, out_rate, phase: 0.0, last_sample: 0.0 }
     }
 
     pub fn update_rates(&mut self, in_rate: u32, out_rate: u32) {
@@ -685,9 +653,7 @@ pub fn play_test_sound(
     }
     .map_err(|e| NetError::Other(format!("failed to build output stream: {e}")))?;
 
-    stream
-        .play()
-        .map_err(|e| NetError::Other(format!("failed to start playback: {e}")))?;
+    stream.play().map_err(|e| NetError::Other(format!("failed to start playback: {e}")))?;
 
     if let Some(cb) = on_started {
         cb();
@@ -735,9 +701,7 @@ fn create_loopback_stream(
         dev.build_output_stream(
             &out_stream_cfg,
             move |data: &mut [f32], _| {
-                if stop_out.load(Ordering::Relaxed)
-                    || !loopback_out.load(Ordering::Relaxed)
-                {
+                if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
                     data.fill(0.0);
                     return;
                 }
@@ -763,9 +727,7 @@ fn create_loopback_stream(
         dev.build_output_stream(
             &out_stream_cfg,
             move |data: &mut [i16], _| {
-                if stop_out.load(Ordering::Relaxed)
-                    || !loopback_out.load(Ordering::Relaxed)
-                {
+                if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
                     data.fill(0);
                     return;
                 }
@@ -1022,9 +984,7 @@ where
     }
     .map_err(|e| NetError::Other(format!("failed to build input stream: {e}")))?;
 
-    in_stream
-        .play()
-        .map_err(|e| NetError::Other(format!("failed to start mic stream: {e}")))?;
+    in_stream.play().map_err(|e| NetError::Other(format!("failed to start mic stream: {e}")))?;
 
     while !stop.load(Ordering::Relaxed) {
         let should_loopback = loopback.load(Ordering::Relaxed);
@@ -1065,9 +1025,7 @@ mod tests {
         let silence = vec![0.0f32; 1000];
         assert_eq!(calculate_rms_level(&silence), 0.0);
 
-        let sine: Vec<f32> = (0..1000)
-            .map(|i| (i as f32 * 0.1).sin() * 0.5)
-            .collect();
+        let sine: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.1).sin() * 0.5).collect();
         let lvl = calculate_rms_level(&sine);
         assert!(lvl > 0.1 && lvl <= 1.0);
     }

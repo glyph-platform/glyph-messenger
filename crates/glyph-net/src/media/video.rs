@@ -51,22 +51,9 @@ pub fn get_encoder_candidates() -> Vec<&'static str> {
     #[cfg(target_os = "windows")]
     {
         if is_nvenc_available() {
-            vec![
-                "h264_nvenc",
-                "h264_mf",
-                "h264_amf",
-                "h264_qsv",
-                "libx264",
-                "libopenh264",
-            ]
+            vec!["h264_nvenc", "h264_mf", "h264_amf", "h264_qsv", "libx264", "libopenh264"]
         } else {
-            vec![
-                "h264_mf",
-                "h264_amf",
-                "h264_qsv",
-                "libx264",
-                "libopenh264",
-            ]
+            vec!["h264_mf", "h264_amf", "h264_qsv", "libx264", "libopenh264"]
         }
     }
 
@@ -243,7 +230,9 @@ impl VideoEncoder {
                 Ok(Some(EncodedVideoPacket { seq, is_keyframe, data }))
             }
             Err(e) => match e {
-                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => Ok(None),
+                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => {
+                    Ok(None)
+                }
                 _ => Err(format!("encoder receive_packet error: {e}")),
             },
         }
@@ -272,12 +261,8 @@ fn try_open_encoder(
     width: usize,
     height: usize,
 ) -> Result<(ffmpeg_next::codec::encoder::video::Encoder, Pixel), String> {
-    let supported: Vec<Pixel> = codec
-        .video()
-        .ok()
-        .and_then(|v| v.formats())
-        .map(|f| f.collect())
-        .unwrap_or_default();
+    let supported: Vec<Pixel> =
+        codec.video().ok().and_then(|v| v.formats()).map(|f| f.collect()).unwrap_or_default();
 
     let enc_pixel_fmt = if supported.contains(&Pixel::NV12) {
         Pixel::NV12
@@ -347,22 +332,14 @@ impl Drop for HwDevice {
 }
 
 #[cfg(target_os = "windows")]
-const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[
-    ("d3d11va", Pixel::D3D11),
-    ("dxva2", Pixel::DXVA2_VLD),
-    ("cuda", Pixel::CUDA),
-];
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] =
+    &[("d3d11va", Pixel::D3D11), ("dxva2", Pixel::DXVA2_VLD), ("cuda", Pixel::CUDA)];
 
 #[cfg(target_os = "macos")]
-const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[
-    ("videotoolbox", Pixel::VIDEOTOOLBOX),
-];
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[("videotoolbox", Pixel::VIDEOTOOLBOX)];
 
 #[cfg(target_os = "linux")]
-const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[
-    ("vaapi", Pixel::VAAPI),
-    ("cuda", Pixel::CUDA),
-];
+const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[("vaapi", Pixel::VAAPI), ("cuda", Pixel::CUDA)];
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 const HW_DECODER_CANDIDATES: &[(&str, Pixel)] = &[];
@@ -406,10 +383,7 @@ fn try_create_hw_device() -> Option<HwDevice> {
                 );
                 if ret == 0 && !ctx.is_null() {
                     info!(backend = %name, "Hardware video decoding acceleration initialized");
-                    return Some(HwDevice {
-                        ctx,
-                        pix_fmt: *pix_fmt,
-                    });
+                    return Some(HwDevice { ctx, pix_fmt: *pix_fmt });
                 }
             }
         }
@@ -451,11 +425,7 @@ impl VideoDecoder {
         let opened = ctx.open().map_err(|e| format!("decoder open error: {e:?}"))?;
         let decoder = opened.video().map_err(|e| format!("video decoder error: {e:?}"))?;
 
-        Ok(Self {
-            decoder,
-            hw_device,
-            scaler: None,
-        })
+        Ok(Self { decoder, hw_device, scaler: None })
     }
 
     /// Decode an incoming H.264 packet into an RGBA frame.
@@ -480,16 +450,8 @@ impl VideoDecoder {
                             (*raw).format == av_pix as i32
                         });
                     if is_hw {
-                        let ret = av_hwframe_transfer_data(
-                            sw_frame.as_mut_ptr(),
-                            raw,
-                            0,
-                        );
-                        if ret == 0 {
-                            &sw_frame
-                        } else {
-                            &frame
-                        }
+                        let ret = av_hwframe_transfer_data(sw_frame.as_mut_ptr(), raw, 0);
+                        if ret == 0 { &sw_frame } else { &frame }
                     } else {
                         &frame
                     }
@@ -551,7 +513,9 @@ impl VideoDecoder {
                 Ok(Some(DecodedVideoFrame { width, height, rgba }))
             }
             Err(e) => match e {
-                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => Ok(None),
+                FfmpegError::Other { errno } if errno == ffmpeg_next::util::error::EAGAIN => {
+                    Ok(None)
+                }
                 _ => Err(format!("decoder receive_frame error: {e}")),
             },
         }

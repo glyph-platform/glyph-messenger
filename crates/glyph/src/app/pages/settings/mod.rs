@@ -86,12 +86,7 @@ impl GlyphApp {
                                 this.close_settings(cx);
                             })),
                     )
-                    .child(
-                        div()
-                            .h(px(16.))
-                            .w(px(1.))
-                            .bg(cx.theme().border),
-                    )
+                    .child(div().h(px(16.)).w(px(1.)).bg(cx.theme().border))
                     .child(
                         div()
                             .text_sm()
@@ -111,25 +106,17 @@ impl GlyphApp {
                     })),
             );
 
-        let body = div()
-            .id("settings-body")
-            .size_full()
-            .flex_1()
-            .overflow_hidden()
-            .pb_6()
-            .child(self::settings_ui(
+        let body = div().id("settings-body").size_full().flex_1().overflow_hidden().pb_6().child(
+            self::settings_ui(
                 self.store.commands.clone(),
                 self.settings_selected_page,
                 self.settings_nav_token,
                 cx,
-            ));
+            ),
+        );
 
-        let content = v_flex()
-            .size_full()
-            .flex_1()
-            .bg(cx.theme().background)
-            .child(header)
-            .child(body);
+        let content =
+            v_flex().size_full().flex_1().bg(cx.theme().background).child(header).child(body);
 
         let outer = div().flex_1().size_full();
         if is_card {

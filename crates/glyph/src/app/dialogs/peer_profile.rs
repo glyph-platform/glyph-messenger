@@ -20,10 +20,7 @@ impl GlyphApp {
             .as_ref()
             .map(|c| c.display_name.clone())
             .or_else(|| {
-                self.chats
-                    .iter()
-                    .find(|c| c.peer == Some(peer_id))
-                    .map(|c| c.title.clone())
+                self.chats.iter().find(|c| c.peer == Some(peer_id)).map(|c| c.title.clone())
             })
             .unwrap_or_else(|| peer_id.fmt_short());
         let bio = contact.as_ref().map(|c| c.bio.clone()).unwrap_or_default();

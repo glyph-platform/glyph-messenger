@@ -11,7 +11,11 @@ use super::CallView;
 use super::helpers::{extract_initials, format_duration};
 
 impl CallView {
-    pub(super) fn render_video_call(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_video_call(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let model = self.model.read(cx).clone();
         let phase = model.phase.clone();
         let is_active = matches!(phase, CallPhase::Active { .. });

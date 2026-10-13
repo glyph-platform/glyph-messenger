@@ -9,9 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
-use gpui_kit::{
-    App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px,
-};
+use gpui_kit::{App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::app::components::sidebar::SidebarTab;
@@ -98,16 +96,10 @@ impl GlyphApp {
         } else {
             Some(prefs.audio_output_device.clone())
         };
-        let _ = commands.try_send(AppCommand::SetAudioDevices {
-            input: in_dev,
-            output: out_dev,
-        });
+        let _ = commands.try_send(AppCommand::SetAudioDevices { input: in_dev, output: out_dev });
         let _ = commands.try_send(AppCommand::SetMediaConfig(prefs.media_config()));
 
-        let state = AppState {
-            sidebar_width,
-            ..Default::default()
-        };
+        let state = AppState { sidebar_width, ..Default::default() };
 
         let store = Store::new(
             state,
@@ -364,9 +356,7 @@ impl GlyphApp {
                 Effect::CloseCallWindow => {
                     if let Some(handle) = self.store.call_window.take() {
                         cx.spawn(async move |_this, cx| {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(1000))
-                                .await;
+                            cx.background_executor().timer(Duration::from_millis(1000)).await;
                             cx.update(|cx| {
                                 let _ = handle.update(cx, |_, window, _| {
                                     window.remove_window();
@@ -433,17 +423,14 @@ impl GlyphApp {
             DialogKind::Profile => self.open_profile(window, cx),
             DialogKind::PeerProfile(peer) => self.open_peer_profile_by_id(peer, window, cx),
             DialogKind::GroupInfo(chat_id) => {
-                if let Some(chat) = self.store.state.chats.iter().find(|c| c.id == chat_id).cloned() {
+                if let Some(chat) = self.store.state.chats.iter().find(|c| c.id == chat_id).cloned()
+                {
                     self.open_group_info(chat, window, cx);
                 }
             }
             DialogKind::ClearData => self.open_clear_data(window, cx),
             DialogKind::Backup => self.open_backup(window, cx),
-            DialogKind::ConfirmDeleteChat {
-                chat_id,
-                title,
-                is_group,
-            } => {
+            DialogKind::ConfirmDeleteChat { chat_id, title, is_group } => {
                 self.show_confirm_delete_chat_dialog(chat_id, title, is_group, window, cx);
             }
         }

@@ -206,8 +206,7 @@ pub fn current_version() -> VersionInfo {
     let build_tag = option_env!("GLYPH_BUILD_TAG");
     let git_sha = option_env!("GLYPH_GIT_SHA").map(|s| s.to_string());
 
-    let (raw_str, is_dev) = if let Some(tag) = build_tag
-        .filter(|t| parse_version_tag(t).is_some())
+    let (raw_str, is_dev) = if let Some(tag) = build_tag.filter(|t| parse_version_tag(t).is_some())
     {
         (tag.to_string(), false)
     } else if let Some(run_num) = run_number {
@@ -348,7 +347,9 @@ pub fn find_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
         if let Some(a) = assets.iter().find(|a| a.name == "glyph-windows-x86_64.zip") {
             return Some(a);
         }
-        assets.iter().find(|a| a.name.to_lowercase().contains("windows") && a.name.ends_with(".zip"))
+        assets
+            .iter()
+            .find(|a| a.name.to_lowercase().contains("windows") && a.name.ends_with(".zip"))
     }
 
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
@@ -366,11 +367,7 @@ pub fn find_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
         })
     }
 
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "windows",
-        target_os = "macos",
-    )))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos",)))]
     {
         None
     }

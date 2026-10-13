@@ -91,11 +91,9 @@ impl GlyphApp {
                     )
                     .child(action_buttons),
             )
-            .child(
-                Input::new(&self.store.search).small().cleanable(true).prefix(
-                    Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
-                ),
-            )
+            .child(Input::new(&self.store.search).small().cleanable(true).prefix(
+                Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
+            ))
             .into_any_element()
     }
 }

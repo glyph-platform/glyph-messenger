@@ -6,17 +6,14 @@ pub const CALL_ALPN: &[u8] = b"glyph/call/1";
 pub const SECRET_ALPN: &[u8] = b"glyph/secret/1";
 pub const SYNC_ALPN: &[u8] = b"glyph/sync/1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default,
+)]
 pub enum ChatType {
+    #[default]
     CloudDirect,
     CloudGroup,
     P2PSecret,
-}
-
-impl Default for ChatType {
-    fn default() -> Self {
-        Self::CloudDirect
-    }
 }
 
 impl ChatType {
@@ -448,10 +445,8 @@ impl FfmpegFilterPipeline {
         if !self.enabled {
             return "Bypass (фильтры выключены)".to_string();
         }
-        let active: Vec<String> = self.filters.iter()
-            .filter(|f| f.enabled)
-            .map(|f| f.ffmpeg_name.clone())
-            .collect();
+        let active: Vec<String> =
+            self.filters.iter().filter(|f| f.enabled).map(|f| f.ffmpeg_name.clone()).collect();
         if active.is_empty() {
             "Bypass (все выключены)".to_string()
         } else {
@@ -753,10 +748,7 @@ mod tests {
         assert_eq!(pipeline.filters[1].kind, FilterKind::HighPass);
         assert_eq!(pipeline.filters[2].kind, FilterKind::Compressor);
         assert_eq!(pipeline.filters[3].kind, FilterKind::Limiter);
-        assert_eq!(
-            pipeline.to_filtergraph_desc(),
-            "afftdn -> highpass -> acompressor -> alimiter"
-        );
+        assert_eq!(pipeline.to_filtergraph_desc(), "afftdn -> highpass -> acompressor -> alimiter");
 
         // Disable pipeline (bypass)
         pipeline.enabled = false;

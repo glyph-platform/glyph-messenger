@@ -157,13 +157,7 @@ impl CallProtocol {
         let (in_dev, out_dev) = self.inner.audio_devices.read().clone();
         let media_config = self.inner.media_config.clone();
 
-        let media = self
-            .inner
-            .active_media
-            .read()
-            .get(&peer)
-            .copied()
-            .unwrap_or(CallMedia::Audio);
+        let media = self.inner.active_media.read().get(&peer).copied().unwrap_or(CallMedia::Audio);
         let video_enabled = matches!(media, CallMedia::AudioVideo);
 
         tokio::spawn(async move {
@@ -223,7 +217,8 @@ async fn pump_media(
 ) -> Result<()> {
     let media_cfg = media_config.read().clone();
     let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
-    let opus_channels = if is_stereo { audiopus::Channels::Stereo } else { audiopus::Channels::Mono };
+    let opus_channels =
+        if is_stereo { audiopus::Channels::Stereo } else { audiopus::Channels::Mono };
     let channels_u16: u16 = if is_stereo { 2 } else { 1 };
     let frame_samples = FRAME_SAMPLES * (channels_u16 as usize);
     let target_bitrate = media_cfg.audio_quality.bitrate_bps(channels_u16);
@@ -232,7 +227,8 @@ async fn pump_media(
     let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
     let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
     let mut video_dec = if video_enabled { VideoDecoder::new().ok() } else { None };
-    let mut filter_proc = AudioFilterProcessor::new(media_cfg.ffmpeg_filters.clone(), SAMPLE_RATE as f32);
+    let mut filter_proc =
+        AudioFilterProcessor::new(media_cfg.ffmpeg_filters.clone(), SAMPLE_RATE as f32);
 
     let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
 
@@ -508,7 +504,9 @@ fn spawn_audio(
     std::thread::Builder::new()
         .name("glyph-audio".into())
         .spawn(move || {
-            if let Err(err) = run_cpal(stop_thread.clone(), muted, in_device, out_device, cap_tx, play_rx) {
+            if let Err(err) =
+                run_cpal(stop_thread.clone(), muted, in_device, out_device, cap_tx, play_rx)
+            {
                 warn!(%err, "audio devices unavailable, call is silent");
                 while !stop_thread.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(50));
@@ -781,8 +779,11 @@ fn try_build_output_stream(
                     if let Ok(rx) = play_rx.lock() {
                         while pcm16.len() < needed {
                             match rx.try_recv() {
-                                Ok(frame) => pcm16
-                                    .extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate)),
+                                Ok(frame) => pcm16.extend_from_slice(&upsample(
+                                    &frame,
+                                    SAMPLE_RATE,
+                                    out_rate,
+                                )),
                                 Err(_) => break,
                             }
                         }
@@ -815,8 +816,11 @@ fn try_build_output_stream(
                     if let Ok(rx) = play_rx.lock() {
                         while pcm16.len() < needed {
                             match rx.try_recv() {
-                                Ok(frame) => pcm16
-                                    .extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate)),
+                                Ok(frame) => pcm16.extend_from_slice(&upsample(
+                                    &frame,
+                                    SAMPLE_RATE,
+                                    out_rate,
+                                )),
                                 Err(_) => break,
                             }
                         }
@@ -849,8 +853,11 @@ fn try_build_output_stream(
                     if let Ok(rx) = play_rx.lock() {
                         while pcm16.len() < needed {
                             match rx.try_recv() {
-                                Ok(frame) => pcm16
-                                    .extend_from_slice(&upsample(&frame, SAMPLE_RATE, out_rate)),
+                                Ok(frame) => pcm16.extend_from_slice(&upsample(
+                                    &frame,
+                                    SAMPLE_RATE,
+                                    out_rate,
+                                )),
                                 Err(_) => break,
                             }
                         }
@@ -957,8 +964,8 @@ fn run_cpal(
     cap_tx: std::sync::mpsc::SyncSender<Vec<i16>>,
     play_rx: std::sync::mpsc::Receiver<Vec<i16>>,
 ) -> Result<()> {
-    use cpal::traits::{HostTrait, StreamTrait};
     use crate::media::{find_input_device, find_output_device};
+    use cpal::traits::{HostTrait, StreamTrait};
 
     let host = cpal::default_host();
     let play_rx = Arc::new(std::sync::Mutex::new(play_rx));
@@ -968,44 +975,45 @@ fn run_cpal(
     let mut stream_in = input
         .as_ref()
         .and_then(|dev| setup_input_stream(dev, stop.clone(), muted.clone(), cap_tx.clone()));
-    if stream_in.is_none() && in_device.is_some() {
-        if let Some(default_dev) = host.default_input_device() {
-            debug!("custom input device failed, falling back to system default input device");
-            stream_in =
-                setup_input_stream(&default_dev, stop.clone(), muted.clone(), cap_tx.clone());
-        }
+    if stream_in.is_none()
+        && in_device.is_some()
+        && let Some(default_dev) = host.default_input_device()
+    {
+        debug!("custom input device failed, falling back to system default input device");
+        stream_in = setup_input_stream(&default_dev, stop.clone(), muted.clone(), cap_tx.clone());
     }
-    if stream_in.is_none() {
-        if let Ok(devices) = host.input_devices() {
-            for dev in devices {
-                debug!("trying alternative input device candidate");
-                if let Some(stream) = setup_input_stream(&dev, stop.clone(), muted.clone(), cap_tx.clone()) {
-                    stream_in = Some(stream);
-                    break;
-                }
+    if stream_in.is_none()
+        && let Ok(devices) = host.input_devices()
+    {
+        for dev in devices {
+            debug!("trying alternative input device candidate");
+            if let Some(stream) =
+                setup_input_stream(&dev, stop.clone(), muted.clone(), cap_tx.clone())
+            {
+                stream_in = Some(stream);
+                break;
             }
         }
     }
 
     // Try selected output device, fall back to default output device, then any working output device
     let output = find_output_device(&host, out_device.as_deref());
-    let mut stream_out = output
-        .as_ref()
-        .and_then(|dev| setup_output_stream(dev, play_rx.clone()));
-    if stream_out.is_none() && out_device.is_some() {
-        if let Some(default_dev) = host.default_output_device() {
-            debug!("custom output device failed, falling back to system default output device");
-            stream_out = setup_output_stream(&default_dev, play_rx.clone());
-        }
+    let mut stream_out = output.as_ref().and_then(|dev| setup_output_stream(dev, play_rx.clone()));
+    if stream_out.is_none()
+        && out_device.is_some()
+        && let Some(default_dev) = host.default_output_device()
+    {
+        debug!("custom output device failed, falling back to system default output device");
+        stream_out = setup_output_stream(&default_dev, play_rx.clone());
     }
-    if stream_out.is_none() {
-        if let Ok(devices) = host.output_devices() {
-            for dev in devices {
-                debug!("trying alternative output device candidate");
-                if let Some(stream) = setup_output_stream(&dev, play_rx.clone()) {
-                    stream_out = Some(stream);
-                    break;
-                }
+    if stream_out.is_none()
+        && let Ok(devices) = host.output_devices()
+    {
+        for dev in devices {
+            debug!("trying alternative output device candidate");
+            if let Some(stream) = setup_output_stream(&dev, play_rx.clone()) {
+                stream_out = Some(stream);
+                break;
             }
         }
     }

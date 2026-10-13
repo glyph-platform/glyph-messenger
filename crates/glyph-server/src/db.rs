@@ -1,8 +1,10 @@
+use anyhow::Result;
+use glyph_protocol::{
+    BlobHash, EndpointId, KeyPackageUpload, ServerEnvelope, SyncRequest, SyncResponse,
+};
+use redb::{Database, ReadableTable, TableDefinition};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use anyhow::Result;
-use glyph_protocol::{BlobHash, EndpointId, KeyPackageUpload, ServerEnvelope, SyncRequest, SyncResponse};
-use redb::{Database, ReadableTable, TableDefinition};
 
 const DEVICES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("devices");
 const KEY_PACKAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("key_packages");
@@ -24,10 +26,7 @@ impl ServerDb {
 
         let db_path = data_dir.join("glyph-server.redb");
         let db = Database::create(db_path)?;
-        let s = Self {
-            db: Arc::new(db),
-            blob_dir,
-        };
+        let s = Self { db: Arc::new(db), blob_dir };
         s.init()?;
         Ok(s)
     }
@@ -59,10 +58,11 @@ impl ServerDb {
         let tx = self.db.begin_write()?;
         {
             let mut table = tx.open_table(KEY_PACKAGES)?;
-            let mut packages: Vec<Vec<u8>> = match table.get(upload.endpoint_id.as_bytes().as_slice())? {
-                Some(bytes) => serde_json::from_slice(bytes.value()).unwrap_or_default(),
-                None => Vec::new(),
-            };
+            let mut packages: Vec<Vec<u8>> =
+                match table.get(upload.endpoint_id.as_bytes().as_slice())? {
+                    Some(bytes) => serde_json::from_slice(bytes.value()).unwrap_or_default(),
+                    None => Vec::new(),
+                };
             packages.extend(upload.key_packages.clone());
             let serialized = serde_json::to_vec(&packages)?;
             table.insert(upload.endpoint_id.as_bytes().as_slice(), serialized.as_slice())?;
@@ -147,10 +147,7 @@ impl ServerDb {
             }
         }
 
-        Ok(SyncResponse {
-            envelopes,
-            has_more,
-        })
+        Ok(SyncResponse { envelopes, has_more })
     }
 
     pub fn save_blob(&self, hash: &BlobHash, data: &[u8]) -> Result<()> {
@@ -177,7 +174,8 @@ mod tests {
 
     #[test]
     fn test_server_db_flow() {
-        let dir = std::env::temp_dir().join(format!("glyph-server-test-{}", glyph_protocol::unix_now_ms()));
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-server-test-{}", glyph_protocol::unix_now_ms()));
         let db = ServerDb::open(&dir).unwrap();
 
         let device_id = EndpointId([7u8; 32]);
@@ -189,7 +187,8 @@ mod tests {
         db.upload_key_packages(&KeyPackageUpload {
             endpoint_id: device_id,
             key_packages: vec![kp1.clone(), kp2.clone()],
-        }).unwrap();
+        })
+        .unwrap();
 
         let fetched1 = db.fetch_key_package(device_id).unwrap().unwrap();
         assert_eq!(fetched1, kp2);
@@ -199,50 +198,59 @@ mod tests {
 
         // Envelopes & sequences
         let chat_id = ChatId([9u8; 32]);
-        let env1 = db.save_envelope(ServerEnvelope {
-            seq_id: 0,
-            chat_id,
-            sender: device_id,
-            timestamp_ms: 1000,
-            ciphertext: vec![10, 20],
-        }).unwrap();
+        let env1 = db
+            .save_envelope(ServerEnvelope {
+                seq_id: 0,
+                chat_id,
+                sender: device_id,
+                timestamp_ms: 1000,
+                ciphertext: vec![10, 20],
+            })
+            .unwrap();
         assert_eq!(env1.seq_id, 1);
 
-        let env2 = db.save_envelope(ServerEnvelope {
-            seq_id: 0,
-            chat_id,
-            sender: device_id,
-            timestamp_ms: 1001,
-            ciphertext: vec![30, 40],
-        }).unwrap();
+        let env2 = db
+            .save_envelope(ServerEnvelope {
+                seq_id: 0,
+                chat_id,
+                sender: device_id,
+                timestamp_ms: 1001,
+                ciphertext: vec![30, 40],
+            })
+            .unwrap();
         assert_eq!(env2.seq_id, 2);
 
         // Sync from cursor 0 -> should receive both
-        let sync_res = db.sync_envelopes(&SyncRequest {
-            device_id,
-            cursors: vec![ChatCursor { chat_id, last_seq_id: 0 }],
-            limit: 10,
-        }).unwrap();
+        let sync_res = db
+            .sync_envelopes(&SyncRequest {
+                device_id,
+                cursors: vec![ChatCursor { chat_id, last_seq_id: 0 }],
+                limit: 10,
+            })
+            .unwrap();
         assert_eq!(sync_res.envelopes.len(), 2);
 
         // Sync from cursor 1 -> should receive only env2
-        let sync_res2 = db.sync_envelopes(&SyncRequest {
-            device_id,
-            cursors: vec![ChatCursor { chat_id, last_seq_id: 1 }],
-            limit: 10,
-        }).unwrap();
+        let sync_res2 = db
+            .sync_envelopes(&SyncRequest {
+                device_id,
+                cursors: vec![ChatCursor { chat_id, last_seq_id: 1 }],
+                limit: 10,
+            })
+            .unwrap();
         assert_eq!(sync_res2.envelopes.len(), 1);
         assert_eq!(sync_res2.envelopes[0].seq_id, 2);
 
         // Sync from cursor 2 -> should receive nothing
-        let sync_res3 = db.sync_envelopes(&SyncRequest {
-            device_id,
-            cursors: vec![ChatCursor { chat_id, last_seq_id: 2 }],
-            limit: 10,
-        }).unwrap();
+        let sync_res3 = db
+            .sync_envelopes(&SyncRequest {
+                device_id,
+                cursors: vec![ChatCursor { chat_id, last_seq_id: 2 }],
+                limit: 10,
+            })
+            .unwrap();
         assert_eq!(sync_res3.envelopes.len(), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

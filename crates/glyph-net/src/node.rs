@@ -178,12 +178,23 @@ impl Node {
             .map_err(|_| NetError::Closed)
     }
 
-    pub async fn dial_call(&self, peer: EndpointId, media: glyph_protocol::CallMedia) -> Result<()> {
+    pub async fn dial_call(
+        &self,
+        peer: EndpointId,
+        media: glyph_protocol::CallMedia,
+    ) -> Result<()> {
         self.cmd_tx.send(NetCommand::DialCall { peer, media }).await.map_err(|_| NetError::Closed)
     }
 
-    pub async fn prepare_call(&self, peer: EndpointId, media: glyph_protocol::CallMedia) -> Result<()> {
-        self.cmd_tx.send(NetCommand::PrepareCall { peer, media }).await.map_err(|_| NetError::Closed)
+    pub async fn prepare_call(
+        &self,
+        peer: EndpointId,
+        media: glyph_protocol::CallMedia,
+    ) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::PrepareCall { peer, media })
+            .await
+            .map_err(|_| NetError::Closed)
     }
 
     pub async fn hangup_call(&self) -> Result<()> {
@@ -194,7 +205,11 @@ impl Node {
         self.cmd_tx.send(NetCommand::MuteCall { muted }).await.map_err(|_| NetError::Closed)
     }
 
-    pub async fn set_audio_devices(&self, input: Option<String>, output: Option<String>) -> Result<()> {
+    pub async fn set_audio_devices(
+        &self,
+        input: Option<String>,
+        output: Option<String>,
+    ) -> Result<()> {
         self.cmd_tx
             .send(NetCommand::SetAudioDevices { input, output })
             .await
@@ -202,10 +217,7 @@ impl Node {
     }
 
     pub async fn set_media_config(&self, config: glyph_protocol::MediaConfig) -> Result<()> {
-        self.cmd_tx
-            .send(NetCommand::SetMediaConfig { config })
-            .await
-            .map_err(|_| NetError::Closed)
+        self.cmd_tx.send(NetCommand::SetMediaConfig { config }).await.map_err(|_| NetError::Closed)
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -312,7 +324,10 @@ async fn command_loop(
                     if let Some(parent) = dest.parent() {
                         let _ = tokio::fs::create_dir_all(parent).await;
                     }
-                    match blobs_cloned.fetch_to_file(hash, from, fallback, &endpoint_cloned, &dest).await {
+                    match blobs_cloned
+                        .fetch_to_file(hash, from, fallback, &endpoint_cloned, &dest)
+                        .await
+                    {
                         Ok(_) => {
                             let _ =
                                 events_cloned.send(NetEvent::BlobReady { hash, path: dest }).await;
@@ -380,8 +395,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_p2p_node_connection() {
-        let dir1 = std::env::temp_dir().join(format!("glyph-node-1-{}", glyph_protocol::unix_now_ms()));
-        let dir2 = std::env::temp_dir().join(format!("glyph-node-2-{}", glyph_protocol::unix_now_ms()));
+        let dir1 =
+            std::env::temp_dir().join(format!("glyph-node-1-{}", glyph_protocol::unix_now_ms()));
+        let dir2 =
+            std::env::temp_dir().join(format!("glyph-node-2-{}", glyph_protocol::unix_now_ms()));
 
         let id1 = Identity::generate();
         let id2 = Identity::generate();
@@ -428,18 +445,16 @@ mod tests {
         while start.elapsed() < timeout && (!node1_online || !node2_online) {
             tokio::select! {
                 ev = node1.events.recv() => {
-                    if let Ok(NetEvent::PeerOnline { endpoint_id, .. }) = ev {
-                        if endpoint_id == node2.endpoint_id {
+                    if let Ok(NetEvent::PeerOnline { endpoint_id, .. }) = ev
+                        && endpoint_id == node2.endpoint_id {
                             node1_online = true;
                         }
-                    }
                 }
                 ev = node2.events.recv() => {
-                    if let Ok(NetEvent::PeerOnline { endpoint_id, .. }) = ev {
-                        if endpoint_id == node1.endpoint_id {
+                    if let Ok(NetEvent::PeerOnline { endpoint_id, .. }) = ev
+                        && endpoint_id == node1.endpoint_id {
                             node2_online = true;
                         }
-                    }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
             }
@@ -448,13 +463,15 @@ mod tests {
         assert!(node1_online, "node1 did not see node2 online");
         assert!(node2_online, "node2 did not see node1 online");
 
-        let (_, packed) = id1.sign_envelope(Payload::Chat {
-            chat_id: glyph_protocol::ChatId::random(),
-            message_id: glyph_protocol::MessageId::new(),
-            body: "Hello Bob".into(),
-            reply_to: None,
-            attachments: vec![],
-        }).unwrap();
+        let (_, packed) = id1
+            .sign_envelope(Payload::Chat {
+                chat_id: glyph_protocol::ChatId::random(),
+                message_id: glyph_protocol::MessageId::new(),
+                body: "Hello Bob".into(),
+                reply_to: None,
+                attachments: vec![],
+            })
+            .unwrap();
 
         node1.send_direct(node2.endpoint_id, packed).await.unwrap();
 
@@ -464,12 +481,10 @@ mod tests {
             .expect("recv error");
 
         match ev_bob {
-            NetEvent::Incoming { envelope, .. } => {
-                match envelope.payload {
-                    Payload::Chat { body, .. } => assert_eq!(body, "Hello Bob"),
-                    other => panic!("expected chat, got {other:?}"),
-                }
-            }
+            NetEvent::Incoming { envelope, .. } => match envelope.payload {
+                Payload::Chat { body, .. } => assert_eq!(body, "Hello Bob"),
+                other => panic!("expected chat, got {other:?}"),
+            },
             other => panic!("expected incoming, got {other:?}"),
         }
 

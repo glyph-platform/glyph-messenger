@@ -135,10 +135,7 @@ async fn run(mut state: RunState) {
                 }
             }
             sync_event = state.sync_rx.recv() => {
-                match sync_event {
-                    Ok(ev) => handle_sync(&mut state, ev).await,
-                    Err(_) => {},
-                }
+                if let Ok(ev) = sync_event { handle_sync(&mut state, ev).await }
             }
             cmd = state.cmd_rx.recv() => {
                 match cmd {
@@ -158,10 +155,10 @@ async fn handle_sync(state: &mut RunState, event: SyncEvent) {
     match event {
         SyncEvent::StatusChanged(status) => {
             let _ = state.app_tx.send(AppEvent::SyncStatus(status)).await;
-            if status == SyncState::Connected {
-                if let Ok(pkg) = state.mls.key_package() {
-                    let _ = state.sync_client.upload_key_packages(vec![pkg]).await;
-                }
+            if status == SyncState::Connected
+                && let Ok(pkg) = state.mls.key_package()
+            {
+                let _ = state.sync_client.upload_key_packages(vec![pkg]).await;
             }
         }
         SyncEvent::EnvelopesReceived(envelopes) => {
@@ -171,7 +168,8 @@ async fn handle_sync(state: &mut RunState, event: SyncEvent) {
                     continue;
                 }
                 if state.mls.has_group(env.chat_id) {
-                    let _ = ingest_mls(state, env.sender, env.chat_id, env.ciphertext, Vec::new()).await;
+                    let _ = ingest_mls(state, env.sender, env.chat_id, env.ciphertext, Vec::new())
+                        .await;
                 } else if let Ok(payload) = glyph_protocol::decode_payload(&env.ciphertext) {
                     match payload {
                         Payload::Chat { chat_id, message_id, body, attachments, .. } => {
@@ -542,10 +540,10 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             } else {
                 let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
                 for contact in state.store.contacts().unwrap_or_default() {
-                    if let Ok((_, packed)) = state.identity.sign_envelope(Payload::Presence {
-                        status: presence,
-                        chat_id: None,
-                    }) {
+                    if let Ok((_, packed)) = state
+                        .identity
+                        .sign_envelope(Payload::Presence { status: presence, chat_id: None })
+                    {
                         let _ = state.node.send_direct(contact.endpoint_id, packed).await;
                     }
                 }
@@ -1045,25 +1043,22 @@ async fn maybe_bootstrap_dm_mls(state: &mut RunState, peer: EndpointId) -> Resul
                 break;
             }
         };
-        if state.mls.create_group(chat_id).is_ok() {
-            if let Ok(added) = state.mls.add_member(chat_id, &kp) {
-                let chat = state
-                    .store
-                    .get_chat(chat_id)?
-                    .unwrap_or_else(|| {
-                        if is_secret {
-                            ChatRecord::secret(me, peer, peer.fmt_short())
-                        } else {
-                            ChatRecord::direct(me, peer, peer.fmt_short())
-                        }
-                    });
-                let _ = send_payload(
-                    state,
-                    &chat,
-                    Payload::Mls { chat_id, wire: added.welcome, ratchet_tree: added.ratchet_tree },
-                )
-                .await;
-            }
+        if state.mls.create_group(chat_id).is_ok()
+            && let Ok(added) = state.mls.add_member(chat_id, &kp)
+        {
+            let chat = state.store.get_chat(chat_id)?.unwrap_or_else(|| {
+                if is_secret {
+                    ChatRecord::secret(me, peer, peer.fmt_short())
+                } else {
+                    ChatRecord::direct(me, peer, peer.fmt_short())
+                }
+            });
+            let _ = send_payload(
+                state,
+                &chat,
+                Payload::Mls { chat_id, wire: added.welcome, ratchet_tree: added.ratchet_tree },
+            )
+            .await;
         }
     }
     Ok(())
@@ -1137,8 +1132,7 @@ async fn ingest_mls(
                 .flatten()
                 .map(|c| c.display_name)
                 .unwrap_or_else(|| "group".into());
-            let chat =
-                ChatRecord::group(chat_id, title, vec![me, sender]);
+            let chat = ChatRecord::group(chat_id, title, vec![me, sender]);
             let _ = state.store.upsert_chat(&chat);
             let _ = state.node.join_group(chat_id, vec![sender]).await;
             emit_chats(state).await;
@@ -1371,10 +1365,10 @@ async fn update_profile(
             let blob_hash = BlobHash(hash);
             let upload_path = dest.clone();
             tokio::spawn(async move {
-                if let Ok(data) = tokio::fs::read(&upload_path).await {
-                    if data.len() <= glyph_protocol::MAX_FRAME {
-                        let _ = sync.upload_blob(blob_hash, data).await;
-                    }
+                if let Ok(data) = tokio::fs::read(&upload_path).await
+                    && data.len() <= glyph_protocol::MAX_FRAME
+                {
+                    let _ = sync.upload_blob(blob_hash, data).await;
                 }
             });
         }
@@ -1418,10 +1412,10 @@ async fn send_media(state: &mut RunState, chat_id: ChatId, path: PathBuf) -> Res
         let blob_hash = BlobHash(hash);
         let upload_path = dest.clone();
         tokio::spawn(async move {
-            if let Ok(data) = tokio::fs::read(&upload_path).await {
-                if data.len() <= glyph_protocol::MAX_FRAME {
-                    let _ = sync.upload_blob(blob_hash, data).await;
-                }
+            if let Ok(data) = tokio::fs::read(&upload_path).await
+                && data.len() <= glyph_protocol::MAX_FRAME
+            {
+                let _ = sync.upload_blob(blob_hash, data).await;
             }
         });
     }
@@ -1603,14 +1597,14 @@ async fn fetch_media(
     let app_tx = state.app_tx.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        if !dest.exists() {
-            if let Ok(Some(data)) = sync.fetch_blob(hash).await {
-                if let Some(parent) = dest.parent() {
-                    let _ = tokio::fs::create_dir_all(parent).await;
-                }
-                if tokio::fs::write(&dest, &data).await.is_ok() {
-                    let _ = app_tx.send(AppEvent::MediaReady { hash: hash.0, path: dest }).await;
-                }
+        if !dest.exists()
+            && let Ok(Some(data)) = sync.fetch_blob(hash).await
+        {
+            if let Some(parent) = dest.parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            if tokio::fs::write(&dest, &data).await.is_ok() {
+                let _ = app_tx.send(AppEvent::MediaReady { hash: hash.0, path: dest }).await;
             }
         }
     });
@@ -1940,7 +1934,9 @@ mod tests {
         let mut s2_saw_s1_online = false;
         let mut chat_id = None;
 
-        while start.elapsed() < timeout && (!s1_saw_s2_online || !s2_saw_s1_online || chat_id.is_none()) {
+        while start.elapsed() < timeout
+            && (!s1_saw_s2_online || !s2_saw_s1_online || chat_id.is_none())
+        {
             tokio::select! {
                 ev = s1.events.recv() => {
                     match ev {
@@ -1954,11 +1950,10 @@ mod tests {
                     }
                 }
                 ev = s2.events.recv() => {
-                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev {
-                        if endpoint_id == s1.endpoint_id {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev
+                        && endpoint_id == s1.endpoint_id {
                             s2_saw_s1_online = true;
                         }
-                    }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
             }
@@ -1967,18 +1962,20 @@ mod tests {
         println!("s1 saw s2 online: {s1_saw_s2_online}, s2 saw s1 online: {s2_saw_s1_online}");
         let chat_id = chat_id.expect("chat opened on s1");
 
-        s1.commands().send(AppCommand::SendText { chat_id, body: "Hello Bob".into() }).await.unwrap();
+        s1.commands()
+            .send(AppCommand::SendText { chat_id, body: "Hello Bob".into() })
+            .await
+            .unwrap();
 
         let mut received = false;
         let start = std::time::Instant::now();
         while start.elapsed() < timeout && !received {
             tokio::select! {
                 ev = s2.events.recv() => {
-                    if let Ok(AppEvent::IncomingMessage { message, .. }) = ev {
-                        if message.body == "Hello Bob" {
+                    if let Ok(AppEvent::IncomingMessage { message, .. }) = ev
+                        && message.body == "Hello Bob" {
                             received = true;
                         }
-                    }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
             }
@@ -2031,18 +2028,16 @@ mod tests {
         while start.elapsed() < timeout && (!s1_saw_s2_online || !s2_saw_s1_online) {
             tokio::select! {
                 ev = s1.events.recv() => {
-                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev {
-                        if endpoint_id == s2.endpoint_id {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev
+                        && endpoint_id == s2.endpoint_id {
                             s1_saw_s2_online = true;
                         }
-                    }
                 }
                 ev = s2.events.recv() => {
-                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev {
-                        if endpoint_id == s1.endpoint_id {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev
+                        && endpoint_id == s1.endpoint_id {
                             s2_saw_s1_online = true;
                         }
-                    }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
             }
@@ -2064,7 +2059,10 @@ mod tests {
         let secret_chat_id = secret_chat_id.expect("secret chat opened on s1");
 
         // Send a message from s1
-        s1.commands().send(AppCommand::SendText { chat_id: secret_chat_id, body: "Secret P2P msg".into() }).await.unwrap();
+        s1.commands()
+            .send(AppCommand::SendText { chat_id: secret_chat_id, body: "Secret P2P msg".into() })
+            .await
+            .unwrap();
 
         let mut received = false;
         let mut delivery_failed = false;
@@ -2103,18 +2101,23 @@ mod tests {
         assert!(received, "Bob did not receive secret message!");
 
         // Now Bob replies back to Alice in the same secret chat
-        s2.commands().send(AppCommand::SendText { chat_id: secret_chat_id, body: "Secret reply from Bob".into() }).await.unwrap();
+        s2.commands()
+            .send(AppCommand::SendText {
+                chat_id: secret_chat_id,
+                body: "Secret reply from Bob".into(),
+            })
+            .await
+            .unwrap();
 
         let mut reply_received = false;
         let start = std::time::Instant::now();
         while start.elapsed() < timeout && !reply_received {
             tokio::select! {
                 ev = s1.events.recv() => {
-                    if let Ok(AppEvent::IncomingMessage { message, .. }) = ev {
-                        if message.body == "Secret reply from Bob" {
+                    if let Ok(AppEvent::IncomingMessage { message, .. }) = ev
+                        && message.body == "Secret reply from Bob" {
                             reply_received = true;
                         }
-                    }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
             }

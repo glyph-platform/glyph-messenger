@@ -89,10 +89,10 @@ pub(crate) fn render_updater_field(cx: &App) -> AnyElement {
                         v_flex()
                             .child(
                                 div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(theme.primary)
-                                .child(format!("Доступно обновление: {target_version}")),
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(theme.primary)
+                                    .child(format!("Доступно обновление: {target_version}")),
                             )
                             .child(
                                 div()

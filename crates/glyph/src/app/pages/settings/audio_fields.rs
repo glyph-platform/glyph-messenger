@@ -3,8 +3,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, ParentElement, Render, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*,
+    px,
 };
 
 use crate::prefs::{
@@ -78,7 +78,11 @@ impl Render for MicMeterView {
                         div()
                             .h_full()
                             .rounded_full()
-                            .w(gpui_kit::relative(if is_testing && !is_ready { 0.05 } else { level }))
+                            .w(gpui_kit::relative(if is_testing && !is_ready {
+                                0.05
+                            } else {
+                                level
+                            }))
                             .bg(if !is_testing {
                                 theme.muted.opacity(0.3)
                             } else if !is_ready {
@@ -104,33 +108,26 @@ pub(crate) fn render_output_test_field(cx: &App) -> AnyElement {
     h_flex()
         .gap_3()
         .items_center()
-        .child(
-            if is_testing {
-                Button::new("btn-stop-audio-test")
-                    .danger()
-                    .icon(IconName::VolumeX)
-                    .label("Остановить")
-                    .on_click(|_, window, cx| {
-                        trigger_output_test(window, cx);
-                    })
-            } else {
-                Button::new("btn-play-audio-test")
-                    .outline()
-                    .icon(IconName::Volume2)
-                    .label("Проверить звук")
-                    .on_click(|_, window, cx| {
-                        trigger_output_test(window, cx);
-                    })
-            },
-        )
+        .child(if is_testing {
+            Button::new("btn-stop-audio-test")
+                .danger()
+                .icon(IconName::VolumeX)
+                .label("Остановить")
+                .on_click(|_, window, cx| {
+                    trigger_output_test(window, cx);
+                })
+        } else {
+            Button::new("btn-play-audio-test")
+                .outline()
+                .icon(IconName::Volume2)
+                .label("Проверить звук")
+                .on_click(|_, window, cx| {
+                    trigger_output_test(window, cx);
+                })
+        })
         .when(is_testing, |this| {
             if is_playing {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.primary)
-                        .child("Воспроизведение…"),
-                )
+                this.child(div().text_xs().text_color(theme.primary).child("Воспроизведение…"))
             } else {
                 this.child(
                     div()
@@ -172,36 +169,32 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
                 .gap_3()
                 .items_center()
                 .justify_between()
-                .child(
-                    if is_testing {
-                        Button::new("btn-stop-mic-test")
-                            .danger()
-                            .icon(IconName::MicOff)
-                            .label("Остановить")
-                            .on_click(|_, window, cx| {
-                                trigger_mic_test(window, cx);
-                            })
-                    } else {
-                        Button::new("btn-start-mic-test")
-                            .primary()
-                            .icon(IconName::Mic)
-                            .label("Проверить микрофон")
-                            .on_click(|_, window, cx| {
-                                trigger_mic_test(window, cx);
-                            })
-                    },
-                )
+                .child(if is_testing {
+                    Button::new("btn-stop-mic-test")
+                        .danger()
+                        .icon(IconName::MicOff)
+                        .label("Остановить")
+                        .on_click(|_, window, cx| {
+                            trigger_mic_test(window, cx);
+                        })
+                } else {
+                    Button::new("btn-start-mic-test")
+                        .primary()
+                        .icon(IconName::Mic)
+                        .label("Проверить микрофон")
+                        .on_click(|_, window, cx| {
+                            trigger_mic_test(window, cx);
+                        })
+                })
                 .child(
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(
-                            Checkbox::new("chk-mic-loopback")
-                                .checked(loopback)
-                                .on_click(|checked, _, cx| {
-                                    set_mic_loopback(*checked, cx);
-                                }),
-                        )
+                        .child(Checkbox::new("chk-mic-loopback").checked(loopback).on_click(
+                            |checked, _, cx| {
+                                set_mic_loopback(*checked, cx);
+                            },
+                        ))
                         .child(
                             div()
                                 .text_xs()
@@ -267,15 +260,14 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                                         .child(format!("{audio_bitrate} кбит/с")),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(format!(
-                                    "Каналы: {} · Дискретизация: 48 кГц",
-                                    if channels_count >= 2 { "Стерео (2 кан.)" } else { "Моно (1 кан.)" }
-                                )),
-                        )
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(format!(
+                            "Каналы: {} · Дискретизация: 48 кГц",
+                            if channels_count >= 2 {
+                                "Стерео (2 кан.)"
+                            } else {
+                                "Моно (1 кан.)"
+                            }
+                        )))
                         .child(
                             div()
                                 .text_xs()
@@ -316,10 +308,9 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                                 ),
                         )
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(format!("Кадры: 30 FPS · Битрейт: до {video_bitrate} кбит/с")),
+                            div().text_xs().text_color(theme.muted_foreground).child(format!(
+                                "Кадры: 30 FPS · Битрейт: до {video_bitrate} кбит/с"
+                            )),
                         )
                         .child(
                             div()
@@ -354,33 +345,35 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(if pipeline.enabled { theme.foreground } else { theme.muted_foreground })
+                                .text_color(if pipeline.enabled {
+                                    theme.foreground
+                                } else {
+                                    theme.muted_foreground
+                                })
                                 .child(pipeline.to_filtergraph_desc()),
                         ),
                 )
-                .child(
-                    if is_ref {
-                        div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(theme.chart_bullish.opacity(0.12))
-                            .text_xs()
-                            .font_medium()
-                            .text_color(theme.chart_bullish)
-                            .child("Эталонный профиль")
-                    } else {
-                        div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(theme.primary.opacity(0.12))
-                            .text_xs()
-                            .font_medium()
-                            .text_color(theme.primary)
-                            .child("Пользовательский")
-                    },
-                ),
+                .child(if is_ref {
+                    div()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .bg(theme.chart_bullish.opacity(0.12))
+                        .text_xs()
+                        .font_medium()
+                        .text_color(theme.chart_bullish)
+                        .child("Эталонный профиль")
+                } else {
+                    div()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .bg(theme.primary.opacity(0.12))
+                        .text_xs()
+                        .font_medium()
+                        .text_color(theme.primary)
+                        .child("Пользовательский")
+                }),
         )
         .into_any_element()
 }

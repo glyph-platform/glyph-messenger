@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use anyhow::Result;
 use glyph_crypto::Identity;
 use glyph_protocol::{InviteTicket, SYNC_ALPN};
@@ -8,6 +7,7 @@ use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh_blobs::BlobsProtocol;
 use iroh_blobs::store::fs::FsStore;
+use std::path::PathBuf;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
@@ -35,10 +35,7 @@ async fn main() -> Result<()> {
 
     let endpoint = Endpoint::builder(presets::N0)
         .secret_key(identity.secret().clone())
-        .alpns(vec![
-            SYNC_ALPN.to_vec(),
-            iroh_blobs::ALPN.to_vec(),
-        ])
+        .alpns(vec![SYNC_ALPN.to_vec(), iroh_blobs::ALPN.to_vec()])
         .bind()
         .await?;
 
@@ -52,12 +49,8 @@ async fn main() -> Result<()> {
 
     let relay_url = endpoint.addr().relay_urls().next().map(|u| u.to_string());
     let addrs = endpoint.addr().ip_addrs().map(|a| a.to_string()).collect();
-    let ticket = InviteTicket::unsigned(
-        identity.endpoint_id(),
-        relay_url,
-        addrs,
-        "Glyph Server".into(),
-    );
+    let ticket =
+        InviteTicket::unsigned(identity.endpoint_id(), relay_url, addrs, "Glyph Server".into());
     let signed_ticket = identity.sign_ticket(ticket)?;
     let ticket_str = signed_ticket.encode_string()?;
 

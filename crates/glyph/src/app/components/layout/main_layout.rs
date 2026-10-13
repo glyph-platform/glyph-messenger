@@ -13,17 +13,17 @@ impl GlyphApp {
     /// Adapts between card-based floating block style and seamless split-pane style,
     /// supports left/right positioning of the sidebar, and integrates a draggable
     /// splitter handle with persistent width updates.
-    pub fn render_main_layout(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_main_layout(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (sidebar_side, is_card, shadow) = {
             let prefs = Preferences::global(cx);
             (prefs.sidebar_side, prefs.layout_style.is_card(), prefs.shadow)
         };
         let is_left = sidebar_side.is_left();
-        let resizable_id = if is_left {
-            "main-layout-left"
-        } else {
-            "main-layout-right"
-        };
+        let resizable_id = if is_left { "main-layout-left" } else { "main-layout-right" };
 
         let sidebar_content = if is_card {
             div()
@@ -85,17 +85,11 @@ impl GlyphApp {
                         .items_center()
                         .justify_center()
                         .cursor_col_resize()
-                        .child(
-                            div()
-                                .w(px(2.))
-                                .h(px(24.))
-                                .rounded_full()
-                                .bg(if active {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().border
-                                }),
-                        )
+                        .child(div().w(px(2.)).h(px(24.)).rounded_full().bg(if active {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().border
+                        }))
                         .hover(|s| s.bg(cx.theme().primary.opacity(0.15)))
                         .into_any_element(),
                 )
@@ -108,16 +102,11 @@ impl GlyphApp {
                         .items_center()
                         .justify_center()
                         .cursor_col_resize()
-                        .child(
-                            div()
-                                .w(px(1.))
-                                .h_full()
-                                .bg(if active {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().border
-                                }),
-                        )
+                        .child(div().w(px(1.)).h_full().bg(if active {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().border
+                        }))
                         .hover(|s| s.bg(cx.theme().primary.opacity(0.15)))
                         .into_any_element(),
                 )
@@ -147,21 +136,15 @@ impl GlyphApp {
                 )
                 .child(resizable_panel().child(conversation_content));
         } else {
-            group = group
-                .child(resizable_panel().child(conversation_content))
-                .child(
-                    resizable_panel()
-                        .size(self.sidebar_width)
-                        .size_range(px(220.)..px(600.))
-                        .child(sidebar_content),
-                );
+            group = group.child(resizable_panel().child(conversation_content)).child(
+                resizable_panel()
+                    .size(self.sidebar_width)
+                    .size_range(px(220.)..px(600.))
+                    .child(sidebar_content),
+            );
         }
 
         let outer = div().flex_1().size_full();
-        if is_card {
-            outer.px_2().pb_2().child(group)
-        } else {
-            outer.child(group)
-        }
+        if is_card { outer.px_2().pb_2().child(group) } else { outer.child(group) }
     }
 }

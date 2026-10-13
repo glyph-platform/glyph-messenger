@@ -58,7 +58,50 @@ impl AssetSource for GlyphAssets {
     }
 }
 
+fn setup_panic_hook() {
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic_info| {
+        let backtrace = std::backtrace::Backtrace::capture();
+        let payload = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Unknown panic payload".to_string()
+        };
+        let location = panic_info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let thread_name = std::thread::current().name().unwrap_or("unnamed").to_string();
+        let timestamp = glyph_protocol::unix_now_ms();
+
+        let crash_text = format!(
+            "=== GLYPH CRASH REPORT ===\nTimestamp (ms): {timestamp}\nThread: '{thread_name}'\nLocation: {location}\nMessage: {payload}\n\nStack Backtrace:\n{backtrace}\n==========================\n\n"
+        );
+
+        eprintln!("{crash_text}");
+        tracing::error!("{crash_text}");
+
+        let data_dir = glyph_core::data_dir();
+        if let Ok(()) = std::fs::create_dir_all(&data_dir) {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(data_dir.join("crash.log"))
+            {
+                let _ = f.write_all(crash_text.as_bytes());
+                let _ = f.flush();
+            }
+        }
+
+        prev_hook(panic_info);
+    }));
+}
+
 fn main() {
+    setup_panic_hook();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()

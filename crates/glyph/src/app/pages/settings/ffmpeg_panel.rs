@@ -2,7 +2,9 @@ use glyph_core::AppCommand;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use tokio::sync::mpsc;
 
@@ -174,12 +176,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                         .text_color(theme.muted_foreground)
                         .child("Микрофон"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child("➔"),
-                )
+                .child(div().text_xs().text_color(theme.muted_foreground).child("➔"))
                 .children(pipeline.filters.iter().enumerate().map(|(ix, f)| {
                     let active = pipeline_enabled && f.enabled;
                     h_flex()
@@ -215,12 +212,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                         .child(format!("{}. {}", ix + 1, f.ffmpeg_name)),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child("➔"),
-                        )
+                        .child(div().text_xs().text_color(theme.muted_foreground).child("➔"))
                 }))
                 .child(
                     div()
@@ -243,18 +235,12 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                     theme.muted.opacity(0.4)
                 })
                 .border_1()
-                .border_color(if is_ref {
-                    theme.chart_bullish.opacity(0.4)
+                .border_color(if is_ref { theme.chart_bullish.opacity(0.4) } else { theme.border })
+                .child(div().size(px(6.)).rounded_full().bg(if is_ref {
+                    theme.chart_bullish
                 } else {
-                    theme.border
-                })
-                .child(
-                    div().size(px(6.)).rounded_full().bg(if is_ref {
-                        theme.chart_bullish
-                    } else {
-                        theme.muted_foreground
-                    }),
-                )
+                    theme.muted_foreground
+                }))
                 .child(
                     div()
                         .text_xs()
@@ -350,11 +336,8 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
         );
 
     // 3. Filter cards list
-    let filters_list = v_flex()
-        .id("settings-filter-cards-list")
-        .w_full()
-        .gap_2p5()
-        .children(pipeline.filters.iter().enumerate().map(|(ix, filter)| {
+    let filters_list = v_flex().id("settings-filter-cards-list").w_full().gap_2p5().children(
+        pipeline.filters.iter().enumerate().map(|(ix, filter)| {
             let f_enabled = filter.enabled;
             let active = pipeline_enabled && f_enabled;
             let tag = filter.ffmpeg_name.clone();
@@ -363,272 +346,289 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
             let pct = (filter.intensity * 100.0).round() as u32;
 
             h_flex()
-                .id(format!("settings-filter-card-{}", ix))
-                .w_full()
-                .p_3()
-                .rounded(theme.radius)
-                .bg(if active {
-                    theme.background
-                } else {
-                    theme.muted.opacity(0.2)
-                })
-                .border_1()
-                .border_color(if active {
-                    theme.border
-                } else {
-                    theme.border.opacity(0.5)
-                })
-                .items_center()
-                .justify_between()
-                .gap_3()
-                // Left reorder tools
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_color(theme.muted_foreground.opacity(0.6))
-                                .child(IconName::GripVertical),
-                        )
-                        .child(
-                            div()
-                                .w(px(22.))
-                                .text_center()
-                                .text_xs()
-                                .font_bold()
-                                .text_color(theme.muted_foreground)
-                                .child(format!("#{}", ix + 1)),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_0p5()
-                                .child(
-                                    Button::new(format!("btn-up-settings-{}", ix))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::ChevronUp)
-                                        .tooltip("Переместить выше в тракте обработки")
-                                        .disabled(ix == 0)
-                                        .on_click({
-                                            let commands = commands.clone();
-                                            move |_, _, cx| {
-                                                Preferences::update(cx, |p| {
-                                                    p.ffmpeg_filters.move_up(ix);
-                                                });
-                                                let cfg = Preferences::global(cx).media_config();
-                                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                            }
-                                        }),
+            .id(format!("settings-filter-card-{}", ix))
+            .w_full()
+            .p_3()
+            .rounded(theme.radius)
+            .bg(if active { theme.background } else { theme.muted.opacity(0.2) })
+            .border_1()
+            .border_color(if active { theme.border } else { theme.border.opacity(0.5) })
+            .items_center()
+            .justify_between()
+            .gap_3()
+            // Left reorder tools
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground.opacity(0.6))
+                            .child(IconName::GripVertical),
+                    )
+                    .child(
+                        div()
+                            .w(px(22.))
+                            .text_center()
+                            .text_xs()
+                            .font_bold()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("#{}", ix + 1)),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(
+                                Button::new(format!("btn-up-settings-{}", ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::ChevronUp)
+                                    .tooltip("Переместить выше в тракте обработки")
+                                    .disabled(ix == 0)
+                                    .on_click({
+                                        let commands = commands.clone();
+                                        move |_, _, cx| {
+                                            Preferences::update(cx, |p| {
+                                                p.ffmpeg_filters.move_up(ix);
+                                            });
+                                            let cfg = Preferences::global(cx).media_config();
+                                            let _ =
+                                                commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                        }
+                                    }),
+                            )
+                            .child(
+                                Button::new(format!("btn-down-settings-{}", ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::ChevronDown)
+                                    .tooltip("Переместить ниже в тракте обработки")
+                                    .disabled(ix + 1 >= filters_len)
+                                    .on_click({
+                                        let commands = commands.clone();
+                                        move |_, _, cx| {
+                                            Preferences::update(cx, |p| {
+                                                p.ffmpeg_filters.move_down(ix);
+                                            });
+                                            let cfg = Preferences::global(cx).media_config();
+                                            let _ =
+                                                commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                        }
+                                    }),
+                            ),
+                    ),
+            )
+            // Center description
+            .child(
+                v_flex()
+                    .flex_1()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(if active {
+                                        theme.foreground
+                                    } else {
+                                        theme.muted_foreground
+                                    })
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .px_1_5()
+                                    .py_0p5()
+                                    .rounded(theme.radius)
+                                    .bg(theme.muted.opacity(0.6))
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(tag),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(desc))
+                    .child(div().text_xs().text_color(theme.muted_foreground.opacity(0.8)).child(
+                        match filter.kind {
+                            glyph_protocol::FilterKind::NoiseReduction => {
+                                format!(
+                                    "Шумоподавление: {} dB · Порог: -50 dB",
+                                    (filter.intensity * 20.0).round() as u32
                                 )
-                                .child(
-                                    Button::new(format!("btn-down-settings-{}", ix))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::ChevronDown)
-                                        .tooltip("Переместить ниже в тракте обработки")
-                                        .disabled(ix + 1 >= filters_len)
-                                        .on_click({
-                                            let commands = commands.clone();
-                                            move |_, _, cx| {
-                                                Preferences::update(cx, |p| {
-                                                    p.ffmpeg_filters.move_down(ix);
-                                                });
-                                                let cfg = Preferences::global(cx).media_config();
-                                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                            }
-                                        }),
-                                ),
-                        ),
-                )
-                // Center description
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_semibold()
-                                        .text_color(if active {
-                                            theme.foreground
-                                        } else {
-                                            theme.muted_foreground
-                                        })
-                                        .child(title),
+                            }
+                            glyph_protocol::FilterKind::HighPass => {
+                                format!(
+                                    "Частота среза: {} Гц (Roll-off: 12 dB/oct)",
+                                    (filter.intensity * 160.0).round() as u32
                                 )
-                                .child(
-                                    div()
-                                        .px_1_5()
-                                        .py_0p5()
-                                        .rounded(theme.radius)
-                                        .bg(theme.muted.opacity(0.6))
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(tag),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(desc),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground.opacity(0.8))
-                                .child(match filter.kind {
-                                    glyph_protocol::FilterKind::NoiseReduction => {
-                                        format!("Шумоподавление: {} dB · Порог: -50 dB", (filter.intensity * 20.0).round() as u32)
-                                    }
-                                    glyph_protocol::FilterKind::HighPass => {
-                                        format!("Частота среза: {} Гц (Roll-off: 12 dB/oct)", (filter.intensity * 160.0).round() as u32)
-                                    }
-                                    glyph_protocol::FilterKind::Compressor => {
-                                        format!("Сжатие динамики: Ratio {}:1 · Attack: 20ms · Release: 250ms", (2.0 + filter.intensity * 6.0).round() as u32)
-                                    }
-                                    glyph_protocol::FilterKind::Limiter => {
-                                        format!("Ограничение пиков: Threshold {:.2} · Out 0.95", 0.8 + filter.intensity * 0.19)
-                                    }
-                                }),
-                        ),
-                )
-                // Right controls
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .items_end()
-                                .child(
-                                    h_flex()
-                                        .gap_1_5()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme.muted_foreground)
-                                                .child("Сила:"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_bold()
-                                                .text_color(if active {
-                                                    theme.foreground
-                                                } else {
-                                                    theme.muted_foreground
-                                                })
-                                                .child(format!("{}%", pct)),
-                                        ),
+                            }
+                            glyph_protocol::FilterKind::Compressor => {
+                                format!(
+                                    "Сжатие динамики: Ratio {}:1 · Attack: 20ms · Release: 250ms",
+                                    (2.0 + filter.intensity * 6.0).round() as u32
                                 )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .child(
-                                            Button::new(format!("btn-sub10-settings-{}", ix))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("-10%")
-                                                .disabled(!f_enabled)
-                                                .on_click({
-                                                    let commands = commands.clone();
-                                                    move |_, _, cx| {
-                                                        Preferences::update(cx, |p| {
-                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
-                                                                f.intensity = (f.intensity - 0.1).clamp(0.05, 1.0);
-                                                            }
-                                                        });
-                                                        let cfg = Preferences::global(cx).media_config();
-                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                    }
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new(format!("btn-add10-settings-{}", ix))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("+10%")
-                                                .disabled(!f_enabled)
-                                                .on_click({
-                                                    let commands = commands.clone();
-                                                    move |_, _, cx| {
-                                                        Preferences::update(cx, |p| {
-                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
-                                                                f.intensity = (f.intensity + 0.1).clamp(0.05, 1.0);
-                                                            }
-                                                        });
-                                                        let cfg = Preferences::global(cx).media_config();
-                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                    }
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new(format!("btn-set50-settings-{}", ix))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("50%")
-                                                .disabled(!f_enabled)
-                                                .on_click({
-                                                    let commands = commands.clone();
-                                                    move |_, _, cx| {
-                                                        Preferences::update(cx, |p| {
-                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
-                                                                f.intensity = 0.5;
-                                                            }
-                                                        });
-                                                        let cfg = Preferences::global(cx).media_config();
-                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                    }
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new(format!("btn-set75-settings-{}", ix))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("75%")
-                                                .disabled(!f_enabled)
-                                                .on_click({
-                                                    let commands = commands.clone();
-                                                    move |_, _, cx| {
-                                                        Preferences::update(cx, |p| {
-                                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
-                                                                f.intensity = 0.75;
-                                                            }
-                                                        });
-                                                        let cfg = Preferences::global(cx).media_config();
-                                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                    }
-                                                }),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            Switch::new(format!("switch-filter-settings-{}", ix))
-                                .checked(f_enabled)
-                                .on_click({
-                                    let commands = commands.clone();
-                                    move |checked, _, cx| {
-                                        Preferences::update(cx, |p| {
-                                            if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
-                                                f.enabled = *checked;
-                                            }
-                                        });
-                                        let cfg = Preferences::global(cx).media_config();
-                                        let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                    }
-                                }),
-                        ),
-                )
-        }));
+                            }
+                            glyph_protocol::FilterKind::Limiter => {
+                                format!(
+                                    "Ограничение пиков: Threshold {:.2} · Out 0.95",
+                                    0.8 + filter.intensity * 0.19
+                                )
+                            }
+                        },
+                    )),
+            )
+            // Right controls
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .items_end()
+                            .child(
+                                h_flex()
+                                    .gap_1_5()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child("Сила:"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_bold()
+                                            .text_color(if active {
+                                                theme.foreground
+                                            } else {
+                                                theme.muted_foreground
+                                            })
+                                            .child(format!("{}%", pct)),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        Button::new(format!("btn-sub10-settings-{}", ix))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("-10%")
+                                            .disabled(!f_enabled)
+                                            .on_click({
+                                                let commands = commands.clone();
+                                                move |_, _, cx| {
+                                                    Preferences::update(cx, |p| {
+                                                        if let Some(f) =
+                                                            p.ffmpeg_filters.filters.get_mut(ix)
+                                                        {
+                                                            f.intensity = (f.intensity - 0.1)
+                                                                .clamp(0.05, 1.0);
+                                                        }
+                                                    });
+                                                    let cfg =
+                                                        Preferences::global(cx).media_config();
+                                                    let _ = commands
+                                                        .try_send(AppCommand::SetMediaConfig(cfg));
+                                                }
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new(format!("btn-add10-settings-{}", ix))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("+10%")
+                                            .disabled(!f_enabled)
+                                            .on_click({
+                                                let commands = commands.clone();
+                                                move |_, _, cx| {
+                                                    Preferences::update(cx, |p| {
+                                                        if let Some(f) =
+                                                            p.ffmpeg_filters.filters.get_mut(ix)
+                                                        {
+                                                            f.intensity = (f.intensity + 0.1)
+                                                                .clamp(0.05, 1.0);
+                                                        }
+                                                    });
+                                                    let cfg =
+                                                        Preferences::global(cx).media_config();
+                                                    let _ = commands
+                                                        .try_send(AppCommand::SetMediaConfig(cfg));
+                                                }
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new(format!("btn-set50-settings-{}", ix))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("50%")
+                                            .disabled(!f_enabled)
+                                            .on_click({
+                                                let commands = commands.clone();
+                                                move |_, _, cx| {
+                                                    Preferences::update(cx, |p| {
+                                                        if let Some(f) =
+                                                            p.ffmpeg_filters.filters.get_mut(ix)
+                                                        {
+                                                            f.intensity = 0.5;
+                                                        }
+                                                    });
+                                                    let cfg =
+                                                        Preferences::global(cx).media_config();
+                                                    let _ = commands
+                                                        .try_send(AppCommand::SetMediaConfig(cfg));
+                                                }
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new(format!("btn-set75-settings-{}", ix))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("75%")
+                                            .disabled(!f_enabled)
+                                            .on_click({
+                                                let commands = commands.clone();
+                                                move |_, _, cx| {
+                                                    Preferences::update(cx, |p| {
+                                                        if let Some(f) =
+                                                            p.ffmpeg_filters.filters.get_mut(ix)
+                                                        {
+                                                            f.intensity = 0.75;
+                                                        }
+                                                    });
+                                                    let cfg =
+                                                        Preferences::global(cx).media_config();
+                                                    let _ = commands
+                                                        .try_send(AppCommand::SetMediaConfig(cfg));
+                                                }
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        Switch::new(format!("switch-filter-settings-{}", ix))
+                            .checked(f_enabled)
+                            .on_click({
+                                let commands = commands.clone();
+                                move |checked, _, cx| {
+                                    Preferences::update(cx, |p| {
+                                        if let Some(f) = p.ffmpeg_filters.filters.get_mut(ix) {
+                                            f.enabled = *checked;
+                                        }
+                                    });
+                                    let cfg = Preferences::global(cx).media_config();
+                                    let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                                }
+                            }),
+                    ),
+            )
+        }),
+    );
 
     // 4. Formula preview bar
     let formula_desc = pipeline.to_filtergraph_desc();
@@ -655,16 +655,13 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                         .text_color(theme.muted_foreground)
                         .child("Filtergraph:"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.foreground)
-                        .child(if formula_desc.is_empty() {
-                            "anull (bypass)".to_string()
-                        } else {
-                            formula_desc.clone()
-                        }),
-                ),
+                .child(div().text_xs().text_color(theme.foreground).child(
+                    if formula_desc.is_empty() {
+                        "anull (bypass)".to_string()
+                    } else {
+                        formula_desc.clone()
+                    },
+                )),
         )
         .child(
             Button::new("btn-copy-formula-settings")

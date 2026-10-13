@@ -94,10 +94,10 @@ impl PeerBook {
         let mut addr = EndpointAddr::new(pubkey);
         if let Some(url) = relay_url {
             let trimmed = url.trim();
-            if !trimmed.is_empty() {
-                if let Ok(relay) = trimmed.parse::<RelayUrl>() {
-                    addr = addr.with_relay_url(relay);
-                }
+            if !trimmed.is_empty()
+                && let Ok(relay) = trimmed.parse::<RelayUrl>()
+            {
+                addr = addr.with_relay_url(relay);
             }
         }
         for s in addrs {

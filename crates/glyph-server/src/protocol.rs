@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use anyhow::Result;
 use glyph_crypto::{Identity, ReplayFilter, verify_envelope_with_replay};
 use glyph_protocol::{
@@ -8,6 +7,7 @@ use glyph_protocol::{
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh_blobs::store::fs::FsStore;
+use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::broadcast;
 use tracing::{debug, info, warn};
@@ -54,13 +54,7 @@ impl std::fmt::Debug for ServerProtocol {
 impl ServerProtocol {
     pub fn new(identity: Identity, db: ServerDb, blobs: Option<FsStore>) -> Self {
         let (envelope_tx, _) = broadcast::channel(1024);
-        Self {
-            identity,
-            db,
-            replay_filter: Arc::new(ReplayFilter::default()),
-            envelope_tx,
-            blobs,
-        }
+        Self { identity, db, replay_filter: Arc::new(ReplayFilter::default()), envelope_tx, blobs }
     }
 
     pub async fn handle_stream(
@@ -85,70 +79,69 @@ impl ServerProtocol {
             };
 
             // Handshake stream acts as the long-lived push subscription stream
-            if first && matches!(env.payload, Payload::Handshake { .. }) {
-                if let Payload::Handshake { display_name, protocol_version, .. } = env.payload {
-                    info!(%remote_ep, %display_name, %protocol_version, "device registered via handshake; entering live push subscription");
-                    let _ = self.db.register_device(env.sender);
-                    let ack = Payload::HandshakeAck {
-                        display_name: "Glyph Server".to_string(),
-                        protocol_version: PROTOCOL_VERSION,
-                        accepted: true,
-                    };
-                    let (_, ack_bytes) = self.identity.sign_envelope(ack)?;
-                    write_frame(&mut send, &ack_bytes).await?;
+            if first
+                && matches!(env.payload, Payload::Handshake { .. })
+                && let Payload::Handshake { display_name, protocol_version, .. } = env.payload
+            {
+                info!(%remote_ep, %display_name, %protocol_version, "device registered via handshake; entering live push subscription");
+                let _ = self.db.register_device(env.sender);
+                let ack = Payload::HandshakeAck {
+                    display_name: "Glyph Server".to_string(),
+                    protocol_version: PROTOCOL_VERSION,
+                    accepted: true,
+                };
+                let (_, ack_bytes) = self.identity.sign_envelope(ack)?;
+                write_frame(&mut send, &ack_bytes).await?;
 
-                    // Multi-producer writer queue for this stream
-                    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(128);
-                    let mut writer_send = send;
-                    let writer_task = tokio::spawn(async move {
-                        while let Some(bytes) = rx.recv().await {
-                            if write_frame(&mut writer_send, &bytes).await.is_err() {
-                                break;
-                            }
-                        }
-                    });
-
-                    // Forward real-time pushed envelopes to this subscriber
-                    let mut push_sub = self.envelope_tx.subscribe();
-                    let push_identity = self.identity.clone();
-                    let subscriber_ep = env.sender;
-                    let push_tx = tx.clone();
-                    let push_task = tokio::spawn(async move {
-                        while let Ok(saved) = push_sub.recv().await {
-                            if saved.sender == subscriber_ep {
-                                continue;
-                            }
-                            if let Ok((_, bytes)) = push_identity.sign_envelope(Payload::ServerEnvelope(saved)) {
-                                if push_tx.send(bytes).await.is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    });
-
-                    // Keep recv open to receive keepalives / pings and detect disconnection
-                    while let Ok(frame) = read_frame(&mut recv).await {
-                        if let Ok(env) = verify_envelope_with_replay(&frame, &self.replay_filter) {
-                            if let Payload::Ping { seq } = env.payload {
-                                if let Ok((_, bytes)) = self.identity.sign_envelope(Payload::Pong { seq }) {
-                                    let _ = tx.send(bytes).await;
-                                }
-                            }
+                // Multi-producer writer queue for this stream
+                let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(128);
+                let mut writer_send = send;
+                let writer_task = tokio::spawn(async move {
+                    while let Some(bytes) = rx.recv().await {
+                        if write_frame(&mut writer_send, &bytes).await.is_err() {
+                            break;
                         }
                     }
+                });
 
-                    push_task.abort();
-                    writer_task.abort();
-                    debug!(%remote_ep, "push subscription stream closed");
-                    return Ok(());
+                // Forward real-time pushed envelopes to this subscriber
+                let mut push_sub = self.envelope_tx.subscribe();
+                let push_identity = self.identity.clone();
+                let subscriber_ep = env.sender;
+                let push_tx = tx.clone();
+                let push_task = tokio::spawn(async move {
+                    while let Ok(saved) = push_sub.recv().await {
+                        if saved.sender == subscriber_ep {
+                            continue;
+                        }
+                        if let Ok((_, bytes)) =
+                            push_identity.sign_envelope(Payload::ServerEnvelope(saved))
+                            && push_tx.send(bytes).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+
+                // Keep recv open to receive keepalives / pings and detect disconnection
+                while let Ok(frame) = read_frame(&mut recv).await {
+                    if let Ok(env) = verify_envelope_with_replay(&frame, &self.replay_filter)
+                        && let Payload::Ping { seq } = env.payload
+                        && let Ok((_, bytes)) = self.identity.sign_envelope(Payload::Pong { seq })
+                    {
+                        let _ = tx.send(bytes).await;
+                    }
                 }
+
+                push_task.abort();
+                writer_task.abort();
+                debug!(%remote_ep, "push subscription stream closed");
+                return Ok(());
             }
             first = false;
 
             let response_payload = match env.payload {
-                Payload::Ping { seq } => {
-                    Some(Payload::Pong { seq })
-                }
+                Payload::Ping { seq } => Some(Payload::Pong { seq }),
                 Payload::KeyUpload(upload) => {
                     let _ = self.db.upload_key_packages(&upload);
                     Some(Payload::Pong { seq: 0 })
@@ -176,15 +169,13 @@ impl ServerProtocol {
                         }
                     }
                 }
-                Payload::SyncRequest(req) => {
-                    match self.db.sync_envelopes(&req) {
-                        Ok(resp) => Some(Payload::SyncResponse(resp)),
-                        Err(e) => {
-                            warn!(%remote_ep, %e, "failed to sync envelopes");
-                            None
-                        }
+                Payload::SyncRequest(req) => match self.db.sync_envelopes(&req) {
+                    Ok(resp) => Some(Payload::SyncResponse(resp)),
+                    Err(e) => {
+                        warn!(%remote_ep, %e, "failed to sync envelopes");
+                        None
                     }
-                }
+                },
                 Payload::BlobUpload(upload) => {
                     if let Some(ref blobs) = self.blobs {
                         let _ = blobs.add_slice(&upload.data).await;
@@ -201,10 +192,7 @@ impl ServerProtocol {
                     } else {
                         self.db.read_blob(&query.hash).unwrap_or(None)
                     };
-                    Some(Payload::BlobResponse(BlobResponse {
-                        hash: query.hash,
-                        data,
-                    }))
+                    Some(Payload::BlobResponse(BlobResponse { hash: query.hash, data }))
                 }
                 other => {
                     debug!(%remote_ep, payload = other.kind_name(), "unhandled server payload");

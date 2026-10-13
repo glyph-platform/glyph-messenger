@@ -130,15 +130,13 @@ impl BlobStore {
             Self::Mem(store) => store.downloader(endpoint),
         };
         let mut download_res = downloader.download(h, Some(peer)).await;
-        if download_res.is_err() {
-            if let Some(fb) = fallback {
-                if let Ok(server_peer) = iroh_id(fb) {
-                    if server_peer != peer {
-                        info!(%from, %fb, "peer blob fetch failed; falling back to server blob provider");
-                        download_res = downloader.download(h, Some(server_peer)).await;
-                    }
-                }
-            }
+        if download_res.is_err()
+            && let Some(fb) = fallback
+            && let Ok(server_peer) = iroh_id(fb)
+            && server_peer != peer
+        {
+            info!(%from, %fb, "peer blob fetch failed; falling back to server blob provider");
+            download_res = downloader.download(h, Some(server_peer)).await;
         }
         download_res.map_err(|e| NetError::Other(e.to_string()))?;
         self.export_file(hash, dest).await

@@ -45,12 +45,8 @@ impl GlyphApp {
                 .flex_shrink_0()
                 .into_any_element()
         } else {
-            let initial = user_display_name
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
+            let initial =
+                user_display_name.chars().next().unwrap_or('?').to_uppercase().to_string();
             div()
                 .size(px(34.))
                 .flex_shrink_0()
@@ -131,7 +127,8 @@ impl GlyphApp {
                             menu.min_w(px(250.))
                                 // 1. Header item (Avatar + Name + Subtitle/ID) matching Shadcn NavUser
                                 .item(PopupMenuItem::element(move |_, cx| {
-                                    let header_avatar_el = if let Some(src) = header_avatar.clone() {
+                                    let header_avatar_el = if let Some(src) = header_avatar.clone()
+                                    {
                                         img(src)
                                             .size(px(36.))
                                             .rounded_full()

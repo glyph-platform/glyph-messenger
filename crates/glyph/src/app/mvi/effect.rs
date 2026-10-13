@@ -13,11 +13,7 @@ pub enum DialogKind {
     GroupInfo(ChatId),
     ClearData,
     Backup,
-    ConfirmDeleteChat {
-        chat_id: ChatId,
-        title: String,
-        is_group: bool,
-    },
+    ConfirmDeleteChat { chat_id: ChatId, title: String, is_group: bool },
 }
 
 /// Declarative side effects returned by the reducer.

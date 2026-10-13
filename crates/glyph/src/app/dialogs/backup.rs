@@ -6,9 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{
-    App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*,
-};
+use gpui_kit::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 

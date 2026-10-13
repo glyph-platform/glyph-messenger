@@ -35,19 +35,15 @@ impl GlyphApp {
             } else {
                 PresenceStatus::Offline
             };
-            let avatar = contact.and_then(|c| {
-                c.avatar_hash.and_then(|h| self.media.get(&h.0).cloned())
-            });
+            let avatar =
+                contact.and_then(|c| c.avatar_hash.and_then(|h| self.media.get(&h.0).cloned()));
             let (color, text) = match presence {
                 PresenceStatus::Online => (cx.theme().chart_bullish, "В сети".to_string()),
                 PresenceStatus::Busy => (cx.theme().danger, "Занят".to_string()),
                 PresenceStatus::Away => (cx.theme().warning, "Отошёл".to_string()),
                 PresenceStatus::Offline => {
                     let last_seen_ms = contact.map(|c| c.last_seen_ms).unwrap_or(0);
-                    (
-                        cx.theme().muted_foreground,
-                        crate::app::state::format_last_seen(last_seen_ms),
-                    )
+                    (cx.theme().muted_foreground, crate::app::state::format_last_seen(last_seen_ms))
                 }
             };
             (color, text, avatar)
@@ -68,19 +64,8 @@ impl GlyphApp {
             h_flex()
                 .gap_1_5()
                 .items_center()
-                .child(
-                    div()
-                        .size(px(6.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(peer_dot_color),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(peer_dot_color)
-                        .child(peer_status_text),
-                )
+                .child(div().size(px(6.)).flex_shrink_0().rounded_full().bg(peer_dot_color))
+                .child(div().text_xs().text_color(peer_dot_color).child(peer_status_text))
                 .into_any_element()
         } else {
             div()
@@ -101,16 +86,11 @@ impl GlyphApp {
                 .rounded(cx.theme().radius)
                 .bg(cx.theme().primary.opacity(0.12))
                 .tooltip(|window, cx| {
-                    Tooltip::new("Секретный P2P чат (сообщения не сохраняются на сервере)").build(window, cx)
+                    Tooltip::new("Секретный P2P чат (сообщения не сохраняются на сервере)")
+                        .build(window, cx)
                 })
                 .child(Icon::new(IconName::Lock).xsmall().text_color(cx.theme().primary))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_medium()
-                        .text_color(cx.theme().primary)
-                        .child("P2P"),
-                )
+                .child(div().text_xs().font_medium().text_color(cx.theme().primary).child("P2P"))
         } else {
             h_flex()
                 .id("security-badge-mls")
@@ -138,18 +118,9 @@ impl GlyphApp {
         let maybe_peer = active_chat.peer;
 
         let avatar_el = if let Some(src) = peer_avatar.clone() {
-            img(src)
-                .size(px(38.))
-                .rounded_full()
-                .flex_shrink_0()
-                .into_any_element()
+            img(src).size(px(38.)).rounded_full().flex_shrink_0().into_any_element()
         } else {
-            let initial = title
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
+            let initial = title.chars().next().unwrap_or('?').to_uppercase().to_string();
             div()
                 .size(px(38.))
                 .flex_shrink_0()

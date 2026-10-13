@@ -21,18 +21,14 @@ use gpui_kit::component::empty::{
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, v_flex};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, StyleRefinement, Styled,
-    Window, div, prelude::*,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, StyleRefinement, Styled, Window,
+    div, prelude::*,
 };
 
 use crate::app::state::{GlyphApp, format_date_separator};
 
 impl GlyphApp {
-    pub fn render_conversation(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_conversation(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _ = window;
         if self.active_chat().is_none() {
             return self.render_empty_state(cx);
@@ -85,14 +81,8 @@ impl GlyphApp {
                     true
                 };
 
-                let message_item = render_message_row(
-                    msg,
-                    show_header,
-                    &contacts,
-                    &media,
-                    &commands,
-                    cx,
-                );
+                let message_item =
+                    render_message_row(msg, show_header, &contacts, &media, &commands, cx);
 
                 if is_new_day {
                     let date_str = format_date_separator(msg.timestamp_ms);
@@ -102,22 +92,17 @@ impl GlyphApp {
                         .min_w_0()
                         .gap_2()
                         .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .justify_center()
-                                .py_2()
-                                .child(
-                                    div()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_full()
-                                        .bg(cx.theme().muted.opacity(0.4))
-                                        .text_xs()
-                                        .font_medium()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(date_str),
-                                ),
+                            div().w_full().flex().justify_center().py_2().child(
+                                div()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(cx.theme().muted.opacity(0.4))
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(date_str),
+                            ),
                         )
                         .child(message_item)
                         .into_any_element()
@@ -147,45 +132,38 @@ impl GlyphApp {
                     .min_w_0()
                     .bg(cx.theme().background)
                     .child(header)
-                    .child(
-                        div()
-                            .id("messages-container")
-                            .flex_1()
-                            .min_h_0()
-                            .size_full()
-                            .child(if is_empty {
-                                v_flex()
-                                    .size_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .py_12()
-                                    .child(
-                                        Empty::new().header(
-                                            EmptyHeader::new()
-                                                .media(
-                                                    EmptyMedia::new()
-                                                        .with_variant(EmptyMediaVariant::Icon)
-                                                        .child(
-                                                            Icon::new(IconName::MessagesSquare)
-                                                                .small()
-                                                                .text_color(
-                                                                    cx.theme().muted_foreground,
-                                                                ),
-                                                        ),
-                                                )
-                                                .title(
-                                                    EmptyTitle::new().child("Сообщений пока нет"),
-                                                )
-                                                .description(EmptyDescription::new().child(
-                                                    "Отправьте первое сообщение или прикрепите файл.",
-                                                )),
-                                        ),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                scroller.into_any_element()
-                            }),
-                    )
+                    .child(div().id("messages-container").flex_1().min_h_0().size_full().child(
+                        if is_empty {
+                            v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .py_12()
+                                .child(
+                                    Empty::new().header(
+                                        EmptyHeader::new()
+                                            .media(
+                                                EmptyMedia::new()
+                                                    .with_variant(EmptyMediaVariant::Icon)
+                                                    .child(
+                                                        Icon::new(IconName::MessagesSquare)
+                                                            .small()
+                                                            .text_color(
+                                                                cx.theme().muted_foreground,
+                                                            ),
+                                                    ),
+                                            )
+                                            .title(EmptyTitle::new().child("Сообщений пока нет"))
+                                            .description(EmptyDescription::new().child(
+                                                "Отправьте первое сообщение или прикрепите файл.",
+                                            )),
+                                    ),
+                                )
+                                .into_any_element()
+                        } else {
+                            scroller.into_any_element()
+                        },
+                    ))
                     .child(composer),
             )
             .into_any_element()

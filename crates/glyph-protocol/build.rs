@@ -16,10 +16,7 @@ fn main() {
                 r"{}\AppData\Local\Microsoft\WinGet\Packages\capnproto.capnproto_Microsoft.Winget.Source_8wekyb3d8bbwe\capnproto-tools-win32-1.1.0\capnp.exe",
                 user_profile
             );
-            let candidates = [
-                r"C:\Distrib\capnp\capnp.exe".to_string(),
-                winget_path,
-            ];
+            let candidates = [r"C:\Distrib\capnp\capnp.exe".to_string(), winget_path];
             for candidate in candidates {
                 if std::path::Path::new(&candidate).exists() {
                     cmd.capnp_executable(candidate);

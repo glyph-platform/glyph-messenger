@@ -10,7 +10,11 @@ use super::CallView;
 use super::helpers::{extract_initials, format_duration};
 
 impl CallView {
-    pub(super) fn render_audio_call(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_audio_call(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let model = self.model.read(cx).clone();
         let phase = model.phase.clone();
         let is_active = matches!(phase, CallPhase::Active { .. });
@@ -214,13 +218,10 @@ impl CallView {
             let filter_desc = prefs.ffmpeg_filters.to_filtergraph_desc();
 
             let (tx_kbps, loss_pct, jitter_ms) = if let Some(st) = &model.stats {
-                (
-                    st.audio_tx_bitrate_kbps,
-                    st.audio_rx_loss_percent,
-                    st.audio_jitter_ms,
-                )
+                (st.audio_tx_bitrate_kbps, st.audio_rx_loss_percent, st.audio_jitter_ms)
             } else {
-                let default_kbps = (prefs.audio_quality.bitrate_bps(channels_mode.channels()) / 1000) as u32;
+                let default_kbps =
+                    (prefs.audio_quality.bitrate_bps(channels_mode.channels()) / 1000) as u32;
                 (default_kbps, 0.0, 40)
             };
 
@@ -246,7 +247,9 @@ impl CallView {
                             h_flex()
                                 .gap_1()
                                 .items_center()
-                                .child(div().size(px(6.)).rounded_full().bg(cx.theme().chart_bullish))
+                                .child(
+                                    div().size(px(6.)).rounded_full().bg(cx.theme().chart_bullish),
+                                )
                                 .child(
                                     div()
                                         .text_xs()
@@ -268,7 +271,11 @@ impl CallView {
                             div()
                                 .text_xs()
                                 .font_medium()
-                                .text_color(if loss_pct > 2.0 { cx.theme().warning } else { cx.theme().muted_foreground })
+                                .text_color(if loss_pct > 2.0 {
+                                    cx.theme().warning
+                                } else {
+                                    cx.theme().muted_foreground
+                                })
                                 .child(format!("Потери: {loss_pct:.1}%")),
                         )
                         .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
@@ -283,7 +290,11 @@ impl CallView {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(if prefs.ffmpeg_filters.enabled { cx.theme().primary } else { cx.theme().muted_foreground })
+                        .text_color(if prefs.ffmpeg_filters.enabled {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        })
                         .child(format!("FFmpeg: {filter_desc}")),
                 )
         } else {

@@ -20,19 +20,10 @@ impl AudioEncoder {
     }
 
     pub fn with_config(channels: Channels, bitrate_bps: i32) -> Result<Self, OpusError> {
-        let app = if channels == Channels::Stereo {
-            Application::Audio
-        } else {
-            Application::Voip
-        };
+        let app = if channels == Channels::Stereo { Application::Audio } else { Application::Voip };
         let mut encoder = Encoder::new(SampleRate::Hz16000, channels, app)?;
         encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(bitrate_bps))?;
-        Ok(Self {
-            encoder,
-            channels,
-            bitrate_bps,
-            out_buf: [0u8; 1024],
-        })
+        Ok(Self { encoder, channels, bitrate_bps, out_buf: [0u8; 1024] })
     }
 
     pub fn set_bitrate(&mut self, bitrate_bps: i32) -> Result<(), OpusError> {
@@ -74,11 +65,7 @@ impl AudioDecoder {
             Channels::Stereo => OPUS_FRAME_SAMPLES * 2,
             _ => OPUS_FRAME_SAMPLES,
         };
-        Ok(Self {
-            decoder,
-            channels,
-            out_pcm: vec![0i16; count],
-        })
+        Ok(Self { decoder, channels, out_pcm: vec![0i16; count] })
     }
 
     pub fn channels(&self) -> Channels {
@@ -135,8 +122,10 @@ mod tests {
 
     #[test]
     fn test_opus_stereo_roundtrip_and_bitrate() {
-        let mut encoder = AudioEncoder::with_config(Channels::Stereo, 64_000).expect("stereo encoder init");
-        let mut decoder = AudioDecoder::with_channels(Channels::Stereo).expect("stereo decoder init");
+        let mut encoder =
+            AudioEncoder::with_config(Channels::Stereo, 64_000).expect("stereo encoder init");
+        let mut decoder =
+            AudioDecoder::with_channels(Channels::Stereo).expect("stereo decoder init");
         assert_eq!(encoder.channels(), Channels::Stereo);
         assert_eq!(encoder.bitrate_bps(), 64_000);
 

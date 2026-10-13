@@ -1,7 +1,9 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::mvi::Intent;
@@ -58,12 +60,7 @@ impl GlyphApp {
                                 this.close_ffmpeg_filters(cx);
                             })),
                     )
-                    .child(
-                        div()
-                            .h(px(16.))
-                            .w(px(1.))
-                            .bg(cx.theme().border),
-                    )
+                    .child(div().h(px(16.)).w(px(1.)).bg(cx.theme().border))
                     .child(
                         div()
                             .text_sm()
@@ -91,12 +88,8 @@ impl GlyphApp {
             .p_4()
             .child(self.render_filters_page_content(cx));
 
-        let content = v_flex()
-            .size_full()
-            .flex_1()
-            .bg(cx.theme().background)
-            .child(header)
-            .child(body);
+        let content =
+            v_flex().size_full().flex_1().bg(cx.theme().background).child(header).child(body);
 
         let outer = div().flex_1().size_full();
         if is_card {
@@ -150,12 +143,7 @@ impl GlyphApp {
                             .text_color(theme.muted_foreground)
                             .child("Микрофон"),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child("➔"),
-                    )
+                    .child(div().text_xs().text_color(theme.muted_foreground).child("➔"))
                     .children(pipeline.filters.iter().enumerate().map(|(ix, f)| {
                         let active = pipeline_enabled && f.enabled;
                         h_flex()
@@ -191,12 +179,7 @@ impl GlyphApp {
                                             .child(format!("{}. {}", ix + 1, f.ffmpeg_name)),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child("➔"),
-                            )
+                            .child(div().text_xs().text_color(theme.muted_foreground).child("➔"))
                     }))
                     .child(
                         div()
@@ -224,13 +207,11 @@ impl GlyphApp {
                     } else {
                         theme.border
                     })
-                    .child(
-                        div().size(px(6.)).rounded_full().bg(if is_ref {
-                            theme.chart_bullish
-                        } else {
-                            theme.muted_foreground
-                        }),
-                    )
+                    .child(div().size(px(6.)).rounded_full().bg(if is_ref {
+                        theme.chart_bullish
+                    } else {
+                        theme.muted_foreground
+                    }))
                     .child(
                         div()
                             .text_xs()
@@ -600,16 +581,13 @@ impl GlyphApp {
                             .text_color(theme.muted_foreground)
                             .child("Filtergraph:"),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .child(if formula_desc.is_empty() {
-                                "anull (bypass)".to_string()
-                            } else {
-                                formula_desc.clone()
-                            }),
-                    ),
+                    .child(div().text_xs().text_color(theme.foreground).child(
+                        if formula_desc.is_empty() {
+                            "anull (bypass)".to_string()
+                        } else {
+                            formula_desc.clone()
+                        },
+                    )),
             )
             .child(
                 Button::new("btn-copy-formula")

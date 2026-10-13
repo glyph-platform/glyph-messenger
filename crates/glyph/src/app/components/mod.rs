@@ -19,14 +19,14 @@ pub use title_bar::*;
 #[allow(unused_imports)]
 pub use call::indicator as call_indicator;
 #[allow(unused_imports)]
-pub use chat::composer as composer;
+pub use chat as conversation;
+#[allow(unused_imports)]
+pub use chat::composer;
 #[allow(unused_imports)]
 pub use chat::header as chat_header;
 #[allow(unused_imports)]
-pub use chat::message_item as message_item;
-#[allow(unused_imports)]
-pub use chat as conversation;
-#[allow(unused_imports)]
-pub use title_bar::TitleBarCapsule;
+pub use chat::message_item;
 #[allow(unused_imports)]
 pub use title_bar as title_bar_capsule;
+#[allow(unused_imports)]
+pub use title_bar::TitleBarCapsule;

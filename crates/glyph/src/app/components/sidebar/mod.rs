@@ -10,7 +10,9 @@ use gpui_kit::component::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, v_flex};
-use gpui_kit::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*};
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
+};
 
 use crate::app::state::GlyphApp;
 
@@ -44,11 +46,13 @@ impl GlyphApp {
                                 Empty::new().header(
                                     EmptyHeader::new()
                                         .media(
-                                            EmptyMedia::new().with_variant(EmptyMediaVariant::Icon).child(
-                                                Icon::new(IconName::Search)
-                                                    .small()
-                                                    .text_color(cx.theme().muted_foreground),
-                                            ),
+                                            EmptyMedia::new()
+                                                .with_variant(EmptyMediaVariant::Icon)
+                                                .child(
+                                                    Icon::new(IconName::Search)
+                                                        .small()
+                                                        .text_color(cx.theme().muted_foreground),
+                                                ),
                                         )
                                         .title(EmptyTitle::new().child("Ничего не найдено"))
                                         .description(
@@ -117,11 +121,13 @@ impl GlyphApp {
                                 Empty::new().header(
                                     EmptyHeader::new()
                                         .media(
-                                            EmptyMedia::new().with_variant(EmptyMediaVariant::Icon).child(
-                                                Icon::new(IconName::Search)
-                                                    .small()
-                                                    .text_color(cx.theme().muted_foreground),
-                                            ),
+                                            EmptyMedia::new()
+                                                .with_variant(EmptyMediaVariant::Icon)
+                                                .child(
+                                                    Icon::new(IconName::Search)
+                                                        .small()
+                                                        .text_color(cx.theme().muted_foreground),
+                                                ),
                                         )
                                         .title(EmptyTitle::new().child("Ничего не найдено"))
                                         .description(
@@ -203,13 +209,7 @@ impl GlyphApp {
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.5))
                     .bg(cx.theme().tokens.sidebar)
-                    .child(
-                        div()
-                            .w_full()
-                            .px_2()
-                            .py_1p5()
-                            .child(nav_bar),
-                    )
+                    .child(div().w_full().px_2().py_1p5().child(nav_bar))
                     .child(
                         div()
                             .w_full()

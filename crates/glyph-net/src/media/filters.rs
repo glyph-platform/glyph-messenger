@@ -79,10 +79,7 @@ impl AudioFilterProcessor {
         }
 
         // Convert back to PCM16 with clamping
-        float_buf
-            .into_iter()
-            .map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-            .collect()
+        float_buf.into_iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect()
     }
 
     /// High-pass filter (biquad 2nd-order IIR, cutoff ~ 80 Hz)
@@ -91,7 +88,7 @@ impl AudioFilterProcessor {
         let w0 = 2.0 * std::f32::consts::PI * cutoff / self.sample_rate;
         let cos_w0 = w0.cos();
         let sin_w0 = w0.sin();
-        let alpha = sin_w0 / (2.0 * 0.7071); // Q = 0.7071 (Butterworth)
+        let alpha = sin_w0 / (2.0 * std::f32::consts::FRAC_1_SQRT_2); // Q = 1/sqrt(2) (Butterworth)
 
         let b0 = (1.0 + cos_w0) * 0.5;
         let b1 = -(1.0 + cos_w0);
@@ -108,7 +105,9 @@ impl AudioFilterProcessor {
 
         for s in samples.iter_mut() {
             let x0 = *s;
-            let y0 = nb0 * x0 + nb1 * self.hp_x1 + nb2 * self.hp_x2 - na1 * self.hp_y1 - na2 * self.hp_y2;
+            let y0 = nb0 * x0 + nb1 * self.hp_x1 + nb2 * self.hp_x2
+                - na1 * self.hp_y1
+                - na2 * self.hp_y2;
             self.hp_x2 = self.hp_x1;
             self.hp_x1 = x0;
             self.hp_y2 = self.hp_y1;
@@ -187,8 +186,7 @@ mod tests {
 
     #[test]
     fn test_bypass_when_disabled() {
-        let mut pipeline = FfmpegFilterPipeline::default();
-        pipeline.enabled = false;
+        let pipeline = FfmpegFilterPipeline { enabled: false, ..Default::default() };
         let mut proc = AudioFilterProcessor::new(pipeline, 16_000.0);
         let input = vec![1000i16, 2000, 3000, -1000, -2000];
         let output = proc.process(&input);

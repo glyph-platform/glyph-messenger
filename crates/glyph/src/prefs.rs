@@ -576,7 +576,9 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                 let mut first_received = false;
                 while let Ok(level) = level_rx.recv().await {
                     let now = std::time::Instant::now();
-                    if !first_received || now.duration_since(last_update) >= Duration::from_millis(35) {
+                    if !first_received
+                        || now.duration_since(last_update) >= Duration::from_millis(35)
+                    {
                         first_received = true;
                         last_update = now;
                         let _ = cx_listener.update(|_window, cx| {

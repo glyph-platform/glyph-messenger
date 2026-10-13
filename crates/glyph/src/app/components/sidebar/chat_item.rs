@@ -4,8 +4,8 @@ use gpui_kit::component::badge::Badge;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    img, prelude::*, px, relative,
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, img,
+    prelude::*, px, relative,
 };
 
 use crate::app::state::{GlyphApp, format_chat_list_time};
@@ -20,25 +20,22 @@ impl GlyphApp {
         let id = chat.id;
         let is_direct = chat.kind == ChatKind::Direct;
         let is_secret = chat.chat_type == glyph_core::ChatType::P2PSecret;
-        let clean_title =
-            chat.title.strip_prefix("🔒 ").unwrap_or(&chat.title).to_string();
+        let clean_title = chat.title.strip_prefix("🔒 ").unwrap_or(&chat.title).to_string();
 
         // Resolve peer info for presence & avatar
         let (presence_dot_color, is_present, peer_avatar) = if is_direct {
-            let peer_id = chat.peer.or_else(|| {
-                chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
-            });
+            let peer_id = chat
+                .peer
+                .or_else(|| chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id));
             let is_online = peer_id.map(|p| self.online.contains(&p)).unwrap_or(false);
-            let contact =
-                peer_id.and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p));
+            let contact = peer_id.and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p));
             let presence = if is_online {
                 contact.map(|c| c.presence).unwrap_or(PresenceStatus::Online)
             } else {
                 PresenceStatus::Offline
             };
-            let avatar = contact.and_then(|c| {
-                c.avatar_hash.and_then(|h| self.media.get(&h.0).cloned())
-            });
+            let avatar =
+                contact.and_then(|c| c.avatar_hash.and_then(|h| self.media.get(&h.0).cloned()));
             let color = match presence {
                 PresenceStatus::Online => cx.theme().chart_bullish,
                 PresenceStatus::Busy => cx.theme().danger,
@@ -85,56 +82,66 @@ impl GlyphApp {
                     && !is_secret
                 {
                     m = m.item(
-                        PopupMenuItem::new("Секретный P2P чат")
-                            .icon(IconName::Lock)
-                            .on_click(move |_, _, cx| {
+                        PopupMenuItem::new("Секретный P2P чат").icon(IconName::Lock).on_click(
+                            move |_, _, cx| {
                                 app.update(cx, |this, cx| {
                                     this.dispatch_no_win(
                                         crate::app::mvi::Intent::StartSecretChatWithContact(peer),
                                         cx,
                                     );
                                 });
-                            }),
+                            },
+                        ),
                     );
                 }
 
                 if is_direct {
                     m = m.item(
-                        PopupMenuItem::new("Профиль собеседника")
-                            .icon(IconName::User)
-                            .on_click(move |_, window, cx| {
+                        PopupMenuItem::new("Профиль собеседника").icon(IconName::User).on_click(
+                            move |_, window, cx| {
                                 info_app.update(cx, |this, cx| {
                                     if let Some(peer) = maybe_peer {
-                                        this.dispatch(crate::app::mvi::Intent::OpenPeerProfile(peer), window, cx);
+                                        this.dispatch(
+                                            crate::app::mvi::Intent::OpenPeerProfile(peer),
+                                            window,
+                                            cx,
+                                        );
                                     } else {
                                         this.open_peer_profile(window, cx);
                                     }
                                 });
-                            }),
+                            },
+                        ),
                     );
                 } else {
                     m = m.item(
-                        PopupMenuItem::new("Информация о группе")
-                            .icon(IconName::Users)
-                            .on_click(move |_, window, cx| {
+                        PopupMenuItem::new("Информация о группе").icon(IconName::Users).on_click(
+                            move |_, window, cx| {
                                 info_app.update(cx, |this, cx| {
-                                    this.dispatch(crate::app::mvi::Intent::OpenGroupInfo(id), window, cx);
+                                    this.dispatch(
+                                        crate::app::mvi::Intent::OpenGroupInfo(id),
+                                        window,
+                                        cx,
+                                    );
                                 });
-                            }),
+                            },
+                        ),
                     );
                 }
 
                 m = m.item(PopupMenuItem::separator());
 
-                m.item(
-                    PopupMenuItem::new("Удалить чат").icon(IconName::Trash).on_click(
-                        move |_, window, cx| {
-                            del_app.update(cx, |this, cx| {
-                                this.dispatch(crate::app::mvi::Intent::ConfirmDeleteChat(id), window, cx);
-                            });
-                        },
-                    ),
-                )
+                m.item(PopupMenuItem::new("Удалить чат").icon(IconName::Trash).on_click(
+                    move |_, window, cx| {
+                        del_app.update(cx, |this, cx| {
+                            this.dispatch(
+                                crate::app::mvi::Intent::ConfirmDeleteChat(id),
+                                window,
+                                cx,
+                            );
+                        });
+                    },
+                ))
             })
             .child(
                 h_flex()
@@ -145,9 +152,7 @@ impl GlyphApp {
                     .rounded(cx.theme().radius)
                     .cursor_pointer()
                     .when(selected, |s| s.bg(cx.theme().sidebar_accent))
-                    .when(!selected, |s| {
-                        s.hover(|h| h.bg(cx.theme().sidebar_accent.opacity(0.5)))
-                    })
+                    .when(!selected, |s| s.hover(|h| h.bg(cx.theme().sidebar_accent.opacity(0.5))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(crate::app::mvi::Intent::SelectChat(id), window, cx);
                     }))
@@ -234,9 +239,7 @@ impl GlyphApp {
                                         el.child(
                                             div()
                                                 .text_xs()
-                                                .text_color(
-                                                    cx.theme().muted_foreground,
-                                                )
+                                                .text_color(cx.theme().muted_foreground)
                                                 .child(time_str.clone()),
                                         )
                                     }),
@@ -253,13 +256,10 @@ impl GlyphApp {
                                             .truncate()
                                             .flex_1()
                                             .when(is_preview_typing, |s| {
-                                                s.text_color(cx.theme().primary)
-                                                    .font_medium()
+                                                s.text_color(cx.theme().primary).font_medium()
                                             })
                                             .when(!is_preview_typing, |s| {
-                                                s.text_color(
-                                                    cx.theme().muted_foreground,
-                                                )
+                                                s.text_color(cx.theme().muted_foreground)
                                             })
                                             .child(preview_text),
                                     )
@@ -271,15 +271,11 @@ impl GlyphApp {
                                                 el.child(
                                                     Icon::new(IconName::Lock)
                                                         .xsmall()
-                                                        .text_color(
-                                                            cx.theme().primary,
-                                                        ),
+                                                        .text_color(cx.theme().primary),
                                                 )
                                             })
                                             .when(unread > 0, |el| {
-                                                el.child(
-                                                    Badge::new().count(unread as usize),
-                                                )
+                                                el.child(Badge::new().count(unread as usize))
                                             }),
                                     ),
                             ),

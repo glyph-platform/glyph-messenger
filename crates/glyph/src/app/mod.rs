@@ -16,8 +16,8 @@ pub use status::*;
 use glyph_core::Session;
 use gpui_kit::component::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window, WindowBounds, WindowOptions, prelude::*, px,
+    AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    Styled, Window, WindowBounds, WindowOptions, prelude::*, px,
 };
 use tray_item::{IconSource, TrayItem};
 
@@ -76,7 +76,7 @@ pub fn start(cx: &mut App, session: Session) {
     let (tray_tx, tray_rx) = async_channel::unbounded::<TrayAction>();
     #[cfg(target_os = "windows")]
     let icon_source = {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_APPLICATION};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
         let hicon = unsafe { LoadIconW(0, IDI_APPLICATION) };
         IconSource::RawIcon(hicon)
     };
@@ -164,81 +164,61 @@ impl Render for GlyphApp {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_action(
-                cx.listener(|this, _: &NewContact, window, cx| {
-                    this.dispatch(Intent::OpenAddContact, window, cx);
-                }),
-            )
+            .on_action(cx.listener(|this, _: &NewContact, window, cx| {
+                this.dispatch(Intent::OpenAddContact, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CopyTicket, window, cx| {
                 this.dispatch(Intent::CopyTicket, window, cx);
             }))
-            .on_action(
-                cx.listener(|this, _: &OpenProfile, window, cx| {
-                    this.dispatch(Intent::OpenProfile, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &OpenSettings, window, cx| {
-                    this.dispatch(Intent::ToggleSettings, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &CloseSettings, window, cx| {
-                    if window.has_active_dialog(cx)
-                        || window.has_active_sheet(cx)
-                        || window.has_focused_input(cx)
-                    {
-                        return;
-                    }
-                    this.dispatch(Intent::CloseActiveOverlayOrPage, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &OpenFfmpegFilters, window, cx| {
-                    this.dispatch(Intent::OpenFfmpegFilters, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &CloseFfmpegFilters, window, cx| {
-                    this.dispatch(Intent::CloseFfmpegFilters, window, cx);
-                }),
-            )
+            .on_action(cx.listener(|this, _: &OpenProfile, window, cx| {
+                this.dispatch(Intent::OpenProfile, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.dispatch(Intent::ToggleSettings, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| {
+                if window.has_active_dialog(cx)
+                    || window.has_active_sheet(cx)
+                    || window.has_focused_input(cx)
+                {
+                    return;
+                }
+                this.dispatch(Intent::CloseActiveOverlayOrPage, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFfmpegFilters, window, cx| {
+                this.dispatch(Intent::OpenFfmpegFilters, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseFfmpegFilters, window, cx| {
+                this.dispatch(Intent::CloseFfmpegFilters, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &AttachFile, window, cx| {
                 this.dispatch(Intent::PickMedia, window, cx);
             }))
             .on_action(cx.listener(|this, _: &StartCall, window, cx| {
                 this.dispatch(Intent::StartCall { video: false }, window, cx);
             }))
-            .on_action(
-                cx.listener(|this, _: &NewGroup, window, cx| {
-                    this.dispatch(Intent::OpenNewGroup, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &FocusSearch, window, cx| {
-                    this.dispatch(Intent::FocusSearch, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                    this.dispatch(Intent::ToggleSidebar, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &NavigateBack, window, cx| {
-                    this.dispatch(Intent::NavigateBack, window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &NavigateForward, window, cx| {
-                    this.dispatch(Intent::NavigateForward, window, cx);
-                }),
-            )
+            .on_action(cx.listener(|this, _: &NewGroup, window, cx| {
+                this.dispatch(Intent::OpenNewGroup, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.dispatch(Intent::FocusSearch, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                this.dispatch(Intent::ToggleSidebar, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavigateBack, window, cx| {
+                this.dispatch(Intent::NavigateBack, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavigateForward, window, cx| {
+                this.dispatch(Intent::NavigateForward, window, cx);
+            }))
             .child(self.render_title_bar(window, cx))
             .child(match self.current_page {
                 AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
                 AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
-                AppPage::FfmpegFilters => self.render_ffmpeg_filters_page(window, cx).into_any_element(),
+                AppPage::FfmpegFilters => {
+                    self.render_ffmpeg_filters_page(window, cx).into_any_element()
+                }
             })
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))

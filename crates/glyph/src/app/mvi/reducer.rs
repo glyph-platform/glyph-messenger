@@ -109,15 +109,14 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             let has_text = !text.is_empty();
             let has_attachment = state.pending_attachment.is_some();
 
-            if (has_text || has_attachment) && let Some(chat_id) = state.active {
+            if (has_text || has_attachment)
+                && let Some(chat_id) = state.active
+            {
                 if let Some(path) = state.pending_attachment.take() {
                     effects.push(Effect::SendCommand(AppCommand::SendMedia { chat_id, path }));
                 }
                 if has_text {
-                    effects.push(Effect::SendCommand(AppCommand::SendText {
-                        chat_id,
-                        body: text,
-                    }));
+                    effects.push(Effect::SendCommand(AppCommand::SendText { chat_id, body: text }));
                     effects.push(Effect::ClearComposer);
                 }
                 effects.push(Effect::ScrollMessagesToEnd);
@@ -144,12 +143,8 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         }
         Intent::ConfirmDeleteChat(chat_id) => {
             let chat = state.chats.iter().find(|c| c.id == chat_id);
-            let title = chat
-                .map(|c| c.title.clone())
-                .unwrap_or_else(|| "чат".to_string());
-            let is_group = chat
-                .map(|c| c.kind == glyph_core::ChatKind::Group)
-                .unwrap_or(false);
+            let title = chat.map(|c| c.title.clone()).unwrap_or_else(|| "чат".to_string());
+            let is_group = chat.map(|c| c.kind == glyph_core::ChatKind::Group).unwrap_or(false);
             effects.push(Effect::OpenDialog(DialogKind::ConfirmDeleteChat {
                 chat_id,
                 title,
@@ -187,9 +182,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 UserStatus::Offline => PresenceStatus::Offline,
             };
             effects.push(Effect::SendCommand(AppCommand::SetPresence(presence)));
-            effects.push(Effect::PushNotification(
-                format!("Статус: {}", status.as_str()).into(),
-            ));
+            effects.push(Effect::PushNotification(format!("Статус: {}", status.as_str()).into()));
         }
         Intent::CycleStatus => {
             let next = match state.user_status {
@@ -201,9 +194,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         }
         Intent::CopyTicket => {
             effects.push(Effect::WriteClipboard(state.ticket.clone()));
-            effects.push(Effect::PushNotification(
-                "Пригласительный билет скопирован".into(),
-            ));
+            effects.push(Effect::PushNotification("Пригласительный билет скопирован".into()));
         }
 
         // --- Calls ---
@@ -264,12 +255,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
 
         // --- Core Events ---
         Intent::CoreEvent(event) => match event {
-            AppEvent::Ready {
-                ticket,
-                profile,
-                endpoint_id,
-                data_dir,
-            } => {
+            AppEvent::Ready { ticket, profile, endpoint_id, data_dir } => {
                 state.ticket = ticket.to_string();
                 state.display_name = profile.display_name.clone();
                 state.user_status = UserStatus::from_str(&profile.status);
@@ -334,38 +320,23 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 }
                 state.status = "Сообщение не доставлено · Нажмите «Отправить снова»".into();
             }
-            AppEvent::PeerOnline {
-                endpoint_id,
-                display_name,
-            } => {
+            AppEvent::PeerOnline { endpoint_id, display_name } => {
                 if Some(endpoint_id) != state.endpoint_id {
                     state.online.insert(endpoint_id);
                 }
-                if let Some(c) = state
-                    .contacts
-                    .iter_mut()
-                    .find(|c| c.endpoint_id == endpoint_id)
-                {
+                if let Some(c) = state.contacts.iter_mut().find(|c| c.endpoint_id == endpoint_id) {
                     c.presence = PresenceStatus::Online;
                 }
                 state.status = format!("{display_name} в сети").into();
             }
             AppEvent::PeerOffline { endpoint_id } => {
                 state.online.remove(&endpoint_id);
-                if let Some(c) = state
-                    .contacts
-                    .iter_mut()
-                    .find(|c| c.endpoint_id == endpoint_id)
-                {
+                if let Some(c) = state.contacts.iter_mut().find(|c| c.endpoint_id == endpoint_id) {
                     c.presence = PresenceStatus::Offline;
                 }
             }
             AppEvent::Typing { is_typing, .. } => {
-                state.typing = if is_typing {
-                    Some("печатает…".into())
-                } else {
-                    None
-                };
+                state.typing = if is_typing { Some("печатает…".into()) } else { None };
             }
             AppEvent::SyncStatus(status) => {
                 state.sync_status = status;
@@ -468,7 +439,11 @@ mod tests {
 
         // Check effects: ResetMessageScroller, OpenChat command, SyncComposerPlaceholder
         assert!(effects.iter().any(|e| matches!(e, Effect::ResetMessageScroller(0))));
-        assert!(effects.iter().any(|e| matches!(e, Effect::SendCommand(AppCommand::OpenChat(id)) if *id == chat_id)));
+        assert!(
+            effects.iter().any(
+                |e| matches!(e, Effect::SendCommand(AppCommand::OpenChat(id)) if *id == chat_id)
+            )
+        );
         assert!(effects.iter().any(|e| matches!(e, Effect::SyncComposerPlaceholder(_))));
     }
 
@@ -505,12 +480,7 @@ mod tests {
         let chat_id = ChatId::random();
         state.active = Some(chat_id);
 
-        let effects = reduce(
-            &mut state,
-            Intent::SendMessage {
-                text: "Привет, мир!".to_string(),
-            },
-        );
+        let effects = reduce(&mut state, Intent::SendMessage { text: "Привет, мир!".to_string() });
 
         assert!(effects.iter().any(|e| matches!(e, Effect::SendCommand(AppCommand::SendText { body, .. }) if body == "Привет, мир!")));
         assert!(effects.iter().any(|e| matches!(e, Effect::ClearComposer)));

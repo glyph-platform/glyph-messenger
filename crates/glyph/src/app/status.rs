@@ -35,7 +35,9 @@ impl UserStatus {
         match s.trim().to_lowercase().as_str() {
             "занят" | "busy" => UserStatus::Busy,
             "не в сети" | "offline" => UserStatus::Offline,
-            "онлайн" | "online" | "свободен" | "free" | "в сети" => UserStatus::Online,
+            "онлайн" | "online" | "свободен" | "free" | "в сети" => {
+                UserStatus::Online
+            }
             _ => UserStatus::Online,
         }
     }
