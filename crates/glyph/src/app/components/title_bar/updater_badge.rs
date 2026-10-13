@@ -32,9 +32,10 @@ impl GlyphApp {
                     el.child(
                         h_flex()
                             .id("titlebar-update-chip")
+                            .flex_shrink_0()
                             .gap_1_5()
                             .items_center()
-                            .px_2()
+                            .px_2p5()
                             .py_0p5()
                             .rounded(cx.theme().radius)
                             .bg(if is_restart {

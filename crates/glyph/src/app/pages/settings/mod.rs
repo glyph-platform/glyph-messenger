@@ -116,6 +116,7 @@ impl GlyphApp {
             .size_full()
             .flex_1()
             .overflow_hidden()
+            .pb_6()
             .child(self::settings_ui(
                 self.store.commands.clone(),
                 self.settings_selected_page,

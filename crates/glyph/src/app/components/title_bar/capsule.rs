@@ -56,6 +56,7 @@ impl RenderOnce for TitleBarCapsule {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         h_flex()
             .id(self.id)
+            .flex_shrink_0()
             .items_center()
             .gap_1()
             .px_2p5()
