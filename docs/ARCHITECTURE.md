@@ -1,152 +1,115 @@
 # Glyph architecture
 
-Glyph is a **serverless** messenger. Two (or more) clients talk to each other
-over [iroh](https://iroh.computer) QUIC connections. There is no application
-server, no message store in the cloud, and no account database. The public n0
-relays are used only for NAT traversal and encrypted packet forwarding; they
-cannot read Glyph payloads.
+Glyph is a desktop messenger with a **hybrid architecture**:
+- **Cloud mode** (`ChatType::CloudDirect`, `ChatType::CloudGroup`): provides reliable offline message delivery and real-time push subscriptions through `glyph-server` over QUIC (`glyph/sync/1`).
+- **P2P mode** (`ChatType::P2PSecret`, voice and video calls): communicates directly between clients via [iroh](https://iroh.computer) QUIC connections (`glyph/secret/1`, `glyph/dm/1`, `glyph/call/1`), bypassing any server.
+
+In all chat modes, application confidentiality is protected by **MLS (RFC 9420)** end-to-end encryption. The sync server stores and forwards only encrypted envelopes; it cannot inspect message contents. Relays operated by n0 are used only for NAT hole punching and forwarding encrypted QUIC packets.
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│  glyph (gpui-kit / gpui-component)                       │
-│  window, theme, composer, chat list                      │
-└──────────────────────────▲───────────────────────────────┘
-                           │ AppCommand / AppEvent
-┌──────────────────────────┴───────────────────────────────┐
-│  glyph-core                                              │
-│  Session: identity + store + node coordination           │
-└──────────▲───────────────────────────────▲───────────────┘
-           │                               │
-┌──────────┴──────────┐         ┌──────────┴──────────┐
-│  glyph-net          │         │  glyph-store        │
-│  iroh Endpoint      │         │  redb               │
-│  DM protocol        │         │  contacts, chats,   │
-│  gossip rooms       │         │  messages, outbox   │
-│  iroh-blobs         │         └─────────────────────┘
-└──────────▲──────────┘
-           │ packed Cap'n Proto
-┌──────────┴──────────┐         ┌─────────────────────┐
-│  glyph-protocol     │         │  glyph-crypto       │
-│  schemas + codec    │         │  Ed25519 identity   │
-│  tickets, ids       │         │  envelope signatures│
-└─────────────────────┘         └─────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│  glyph (gpui-kit / gpui-component)                                     │
+│  window, theme, composer, chat list, call HUD & video viewport         │
+└───────────────────────────────────▲────────────────────────────────────┘
+                                    │ AppCommand / AppEvent
+┌───────────────────────────────────┴────────────────────────────────────┐
+│  glyph-core                                                            │
+│  Session: identity + local store + P2P node + cloud sync coordination  │
+└───────────▲───────────────────────▲────────────────────────▲───────────┘
+            │                       │                        │
+┌───────────┴───────────┐ ┌─────────┴─────────┐ ┌────────────┴───────────┐
+│  glyph-net            │ │  glyph-store      │ │  glyph-sync            │
+│  iroh Endpoint        │ │  local redb       │ │  QUIC sync client      │
+│  DM / Secret streams  │ │  contacts, chats, │ │  live push subscriber  │
+│  Calls (voice, video) │ │  messages, outbox │ └────────────▲───────────┘
+│  iroh-gossip & blobs  │ └───────────────────┘              │
+└───────────▲───────────┘                                    │ QUIC
+            │ packed Cap'n Proto                             │ glyph/sync/1
+┌───────────┴───────────┐ ┌───────────────────┐ ┌────────────▼───────────┐
+│  glyph-protocol       │ │  glyph-crypto     │ │  glyph-server          │
+│  schemas, codec, ids  │ │  Ed25519 identity │ │  ServerDb (redb)       │
+│  chat & media types   │ │  MLS engine       │ │  push queue, key pkgs  │
+└───────────────────────┘ └───────────────────┘ └────────────────────────┘
 ```
 
 ## Why these crate boundaries
 
-- **protocol** has no iroh/gpui/redb. The wire format can be tested and
-  versioned on its own. Future clients (mobile, CLI, another UI toolkit)
-  depend only on this crate plus crypto.
-- **crypto** owns the single Ed25519 key that is *both* the iroh endpoint
-  id and the application signing key. One identity, no key-mapping layer.
-- **store** is the local source of truth. Networking never writes the
-  database directly; `glyph-core` does, so sync and UI invariants stay in
-  one place.
-- **net** is a protocol router on a single iroh `Endpoint`. Adding a new
-  ALPN (calls, rooms v2, …) is a new handler, not a rewrite.
-- **core** is the only crate the UI talks to. The GPUI window never sees QUIC.
+- **protocol** defines schemas, IDs, types, and wire codecs without dependencies on GPUI, redb, or iroh. The wire format can be tested and versioned independently.
+- **crypto** manages the single Ed25519 secret key (serving as both the iroh endpoint ID and envelope signing key) and owns the OpenMLS crypto provider.
+- **store** manages the client local `redb` database (contacts, chats, messages, outbox, settings, cursors).
+- **net** handles P2P routing on the local iroh `Endpoint`: direct messages, secret chats, voice/video call media streams, gossip groups, and blob transfers.
+- **sync** implements the QUIC client that connects to `glyph-server` over `glyph/sync/1` for push delivery, envelope polling, and key package uploads.
+- **server** is the standalone sync server daemon: manages device registrations, stores encrypted envelopes, tracks chat sequence numbers, and handles real-time push subscriptions.
+- **core** coordinates network, sync client, store, and MLS engine, exposing a clean command/event interface. The GPUI UI interacts solely with `glyph-core`.
+- **glyph** contains the native desktop UI built with `gpui-kit`.
 
-## Wire format
+## Wire format & ALPNs
 
-Every message is a packed Cap'n Proto `Envelope`:
+Every P2P message is an authenticated Cap'n Proto `Envelope`:
 
 ```
 version || timestamp_ms || nonce || sender || signature || payload
 ```
 
-`payload` is itself a packed Cap'n Proto `Payload` union (chat, ack,
-presence, typing, invite, MLS, …). The signature is Ed25519 over a canonical
-byte string that **excludes** the signature field, so gossip peers cannot
-impersonate a sender.
+`payload` is a packed Cap'n Proto `Payload` union (chat, ack, receipt, presence, typing, invite, MLS, call signaling, …). The Ed25519 signature covers a canonical byte representation excluding the signature itself.
 
-Application confidentiality is **MLS (RFC 9420)** via OpenMLS
-(`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`). Every chat is an
-MLS group (two members for 1:1). On the wire, group and 1:1 application
-data travel as `Payload::Mls` ciphertext. Key packages are exchanged on
-connect; Welcome/commit handshake uses the same bundle. Gossip still
-sees only ciphertext.
+Application confidentiality is guaranteed by **MLS (RFC 9420)** (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`). Both 1:1 and group chats use MLS groups, carrying application payloads as `Payload::Mls` ciphertext.
 
-QUIC streams use a 4-byte big-endian length prefix plus the packed
-envelope. Gossip carries the packed envelope as the gossip payload.
+### Protocol ALPNs:
 
-ALPN:
+| ALPN | Role | Transport |
+|---|---|---|
+| `glyph/sync/1` | Cloud envelope sync, real-time push, key package upload | Client ↔ Server QUIC stream |
+| `glyph/secret/1` | Pure P2P Secret chats (never sent to server) | Peer ↔ Peer QUIC stream |
+| `glyph/dm/1` | Direct 1:1 P2P messages and call signaling | Peer ↔ Peer QUIC stream |
+| `glyph/call/1` | Voice & video call media streams | Peer ↔ Peer QUIC stream |
+| `iroh-gossip` | Group chat fanout (topic = chat id) | Gossip swarm |
+| `iroh-blobs` | BLAKE3 media & file transfers | Iroh blobs store |
 
-| ALPN            | Role                          |
-|-----------------|-------------------------------|
-| `glyph/dm/1`    | 1:1 signed streams            |
-| `glyph/call/1`  | voice media (PCM16 16 kHz)    |
-| iroh-gossip     | group rooms (topic = chat id) |
-| iroh-blobs      | BLAKE3 file transfer          |
+## Delivery models
 
-## Identity and addressing
+Glyph supports two distinct delivery modes:
 
-On first launch Glyph writes `identity.key` (32-byte secret, mode 0600).
-The public key is the iroh `EndpointId`. Contacts are added by exchanging
-a `glyph1:` ticket: packed, signed `InviteTicket` with endpoint id, home
-relay URL, and any known IP addresses.
+### 1. Cloud Mode (`ChatType::CloudDirect`, `ChatType::CloudGroup`)
+* Addressed to `glyph-server` using the ticket in `GLYPH_SERVER_TICKET` or UI settings.
+* When sending a message, the client packages the MLS ciphertext into a `ServerEnvelope` and sends it to `glyph-server`.
+* The server writes the envelope to `glyph-server.redb`, assigns a monotonic sequence number (`seq_id`), and immediately pushes it over active subscription streams to online recipients.
+* Recipients that were offline retrieve pending envelopes upon connecting using incremental `ChatCursor` requests.
+* **Confidentiality**: The server only sees metadata (`chat_id`, `sender`, `timestamp_ms`, `seq_id`) and opaque MLS ciphertext. Plaintext is never exposed to the server.
 
-Direct-message chat ids are deterministic:
+### 2. P2P Secret Mode (`ChatType::P2PSecret`)
+* Initiated by selecting **«Секретный P2P чат»** in the chat menu.
+* Messages **completely bypass** `glyph-server` and are transmitted directly to the remote peer's iroh endpoint.
+* If the remote peer is unreachable, the message waits in the local outbox table (`redb`) and is transmitted once a direct QUIC session is established.
+* Messages are stored exclusively in local client storage.
 
-```
-blake3("glyph-dm-v1" || min(id_a, id_b) || max(id_a, id_b))
-```
+## Calls (Voice & Video)
 
-Group chat ids are random 32-byte values and are also iroh-gossip topic
-ids.
-
-## Delivery model
-
-There is no store-and-forward server. If a peer is offline, the message
-stays in the local outbox (`redb`) and is sent when a QUIC session is
-established. Group messages reach whoever is currently in the gossip
-swarm; members who join later do not automatically receive history (a
-future history-sync protocol can be added on the same ALPN without
-breaking clients that ignore unknown payload variants).
-
-Relays see only QUIC ciphertext. Gossip is topic-visible at the
-transport layer, but application payloads are MLS-encrypted so only
-current group members can read them. Envelope signatures still bind
-each datagram to an endpoint id.
+Calls are strictly **peer-to-peer (1:1)** and do not route media through the sync server:
+- **Signaling**: `Payload::CallInvite`, `CallAccept`, `CallReject`, and `CallHangup` travel over direct DM streams (`glyph/dm/1`).
+- **Audio media**: When connected, both peers exchange 20 ms frames of 16 kHz mono PCM16 over `glyph/call/1`.
+- **Video media**: When video is enabled (`CallMedia::AudioVideo`), peers stream captured camera frames processed by FFmpeg pipelines (`NetEvent::VideoFrameReceived`).
+- **Telemetry & Quality**: Bitrate and dimensions adapt according to `VideoQualityMode` (Auto, SD 480p, HD 720p, FHD 1080p).
 
 ## Persistence
 
-`~/.local/share/glyph/` (or `GLYPH_DATA_DIR`):
-
+### Client (`~/.local/share/glyph/` or `GLYPH_DATA_DIR`):
 ```
-identity.key      # ed25519 secret (iroh + envelope signatures)
-mls/mls_signer.bin  # MLS signature key pair
-glyph.redb        # contacts, chats, messages, outbox
-settings.json     # appearance preferences (theme, type, surfaces)
-blobs/            # iroh-blobs filesystem store
+identity.key        # Ed25519 secret (iroh endpoint ID + signatures)
+mls/mls_signer.bin  # OpenMLS signature key pair
+glyph.redb          # Contacts, chats, messages, outbox, sync cursors
+settings.json       # UI theme, audio/video devices, server ticket
+blobs/              # iroh-blobs filesystem store
 ```
 
-Override the directory with `GLYPH_DATA_DIR` to run two local instances.
+### Server (`./glyph-server-data` or `DATA_DIR`):
+```
+identity.key        # Server Ed25519 secret and iroh endpoint ID
+server.ticket       # Base32/ticket string for client connections
+glyph-server.redb   # Devices, key_packages, chat_seqs, envelopes
+blobs/              # Server-hosted blobs
+```
 
 ## UI runtime
 
-GPUI owns the main thread. A dedicated multi-thread Tokio runtime owns
-iroh. The two sides communicate over `async-channel` / `tokio::mpsc`.
-Never run iroh I/O on the GPUI executor.
-
-## Profile, media, calls
-
-- **Profile** is local (`redb` meta) and gossiped as a signed `Payload::Profile`
-  (name, bio, status, avatar blob hash). Avatars are BLAKE3 blobs.
-- **Media** is stored in iroh-blobs. A chat message carries `Attachment`
-  metadata; the receiver fetches the blob from the sender's endpoint and
-  caches it under `data_dir/media/<hash>`.
-- **Calls** are 1:1. Invite/accept/reject/hangup travel on `glyph/dm/1`.
-  After accept the caller dials `glyph/call/1` and both sides exchange
-  20 ms frames of 16 kHz mono PCM16. Opus can replace the codec without
-  changing signaling. Video uses the same invite (`CallMedia::audioVideo`)
-  with a future second stream.
-
-## Extending
-
-- New message kinds: add a union variant in `schemas/glyph.capnp`
-  (never reuse ordinals), map it in `glyph-protocol::Payload`, handle it
-  in `glyph-core`.
-- New transports: implement `iroh::protocol::ProtocolHandler` and
-  `.accept(ALPN, handler)` on the router.
-- Multi-device: treat additional endpoint ids as members of the same
-  profile document (future); do not share `identity.key` across devices.
+GPUI owns the main UI thread. A multi-threaded Tokio runtime runs iroh networking, call pipelines, and sync workers. The layers communicate asynchronously via `async-channel` and `tokio::sync::mpsc`.

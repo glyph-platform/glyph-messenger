@@ -1,28 +1,43 @@
 # Glyph
 
-Peer-to-peer messenger. No application server. Clients find each other by
-public key (iroh), talk over QUIC, and encode every payload with Cap'n Proto.
+Desktop messenger with a hybrid delivery architecture: **Cloud Sync** for reliable offline message delivery and **P2P Secret mode** for purely direct peer-to-peer communication, voice, and video calls.
 
-```
+Clients talk over [iroh](https://iroh.computer) QUIC connections, encode payloads with Cap'n Proto, and protect messages with MLS (RFC 9420) end-to-end encryption.
+
+```bash
 cargo run -p glyph
 ```
 
 ## What you get
 
-- **1:1 chats** over a dedicated iroh protocol (`glyph/dm/1`)
-- **Group chats** (iroh-gossip fanout, MLS membership)
-- **MLS (RFC 9420)** end-to-end encryption for 1:1 and groups
-- **Voice calls** over `glyph/call/1` (16 kHz PCM, signaling on the DM stream)
-- **Media** (images, files) via iroh-blobs (BLAKE3)
+- **Cloud chats (1:1 & Groups)** synced via `glyph-server` (`glyph/sync/1`) with offline delivery and real-time push
+- **Secret P2P chats** (`glyph/secret/1`) that bypass any server and store data strictly on endpoints
+- **Voice & Video calls** over `glyph/call/1` (16 kHz PCM audio, camera video streaming up to 1080p)
+- **MLS (RFC 9420)** end-to-end encryption for both cloud and P2P chats (servers only relay ciphertext)
+- **Media transfer** (images, video, files) via iroh-blobs (BLAKE3)
 - **Profile** — name, bio, status, avatar
-- **Invite tickets** (`glyph1:…`) instead of phone numbers or emails
+- **Invite tickets** (`glyph1:…`) for contacts and sync server connection
 - **Local history** in redb
 - **Native UI** in [gpui-kit](https://gpui-kit.com) (gpui-component)
 
 Relays operated by n0 are used for hole punching. They forward encrypted
 QUIC packets and cannot read messages.
 
-## Two local users
+## Running Glyph
+
+### 1. (Optional) Run the Sync Server
+
+To enable offline message delivery and cloud synchronization:
+
+```bash
+cargo run -p glyph-server
+```
+
+The server generates a connection ticket in `glyph-server-data/server.ticket`.
+
+### 2. Run Clients
+
+Two local users on the same machine:
 
 ```bash
 # terminal 1
@@ -32,23 +47,25 @@ GLYPH_DATA_DIR=/tmp/glyph-a cargo run -p glyph
 GLYPH_DATA_DIR=/tmp/glyph-b cargo run -p glyph
 ```
 
+To connect clients to your sync server, set `GLYPH_SERVER_TICKET="glyph1:…"` or enter the ticket in the app's **Settings → Network / Server**.
+
 In the first window click **copy invite ticket**. In the second window click
-**+ add**, paste the ticket, send a message.
+**+ add**, paste the ticket, send a message. You can also start a **Secret P2P chat** or initiate a **voice/video call** from the chat header.
 
-Shortcuts: `Ctrl-N` add contact, `Ctrl-G` new group, `Ctrl-Shift-C` copy ticket, `Ctrl-,` profile, `Ctrl-Shift-,` settings, `Ctrl-U` attach file, `Ctrl-Shift-E` call, `Ctrl-Q` quit. Click **group** in the sidebar, name the room, pick contacts. Members must be online once so their MLS key packages can be collected.
-
-Settings (gear in the sidebar, or `Ctrl-Shift-,`) has **Appearance** (theme, font size, radius, shadows) and **Data** (local folder, backup/restore of `settings.json`).
+Shortcuts: `Ctrl-N` add contact, `Ctrl-G` new group, `Ctrl-Shift-C` copy ticket, `Ctrl-,` profile, `Ctrl-Shift-,` settings, `Ctrl-U` attach file, `Ctrl-Shift-E` call, `Ctrl-Q` quit.
 
 ## Workspace
 
 | Crate | Responsibility |
 |---|---|
-| `glyph-protocol` | Cap'n Proto schemas, ids, codec, tickets |
-| `glyph-crypto` | Ed25519 identity (also the iroh endpoint key) |
-| `glyph-store` | redb: contacts, chats, messages, outbox |
-| `glyph-net` | iroh endpoint, DM handler, gossip, blobs |
-| `glyph-core` | session façade the UI talks to |
-| `glyph` | gpui-kit (gpui-component) application |
+| `glyph-protocol` | Cap'n Proto schemas, ids, codec, tickets, chat/call types |
+| `glyph-crypto` | Ed25519 identity (iroh endpoint key), MLS engine |
+| `glyph-store` | redb: contacts, chats, messages, outbox, cursors |
+| `glyph-net` | iroh endpoint, DM/secret router, gossip, blobs, calls |
+| `glyph-sync` | QUIC sync client for communication with `glyph-server` |
+| `glyph-server` | Iroh QUIC sync server: envelope store, push streams, blobs |
+| `glyph-core` | Session façade coordinating sync, net, store, and UI |
+| `glyph` | Native UI application built with gpui-kit (gpui-component) |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
