@@ -9,30 +9,23 @@ use gpui_kit::{ClipboardItem, Context, ParentElement, Styled, Window, div, prelu
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    pub fn open_peer_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat_id) = self.active else { return };
-        let Some(active_chat) = self.chats.iter().find(|c| c.id == chat_id) else { return };
-
-        let peer_id = match active_chat.peer {
-            Some(peer) => peer,
-            None => {
-                if let Some(p) =
-                    active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
-                {
-                    p
-                } else if let Some(p) = active_chat.members.first().copied() {
-                    p
-                } else {
-                    return;
-                }
-            }
-        };
-
+    pub fn open_peer_profile_by_id(
+        &mut self,
+        peer_id: glyph_core::EndpointId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let contact = self.contacts.iter().find(|c| c.endpoint_id == peer_id).cloned();
         let display_name = contact
             .as_ref()
             .map(|c| c.display_name.clone())
-            .unwrap_or_else(|| active_chat.title.clone());
+            .or_else(|| {
+                self.chats
+                    .iter()
+                    .find(|c| c.peer == Some(peer_id))
+                    .map(|c| c.title.clone())
+            })
+            .unwrap_or_else(|| peer_id.fmt_short());
         let bio = contact.as_ref().map(|c| c.bio.clone()).unwrap_or_default();
         let custom_status = contact.as_ref().map(|c| c.status.clone()).unwrap_or_default();
         let relay_url = contact.as_ref().and_then(|c| c.relay_url.clone());
@@ -42,16 +35,21 @@ impl GlyphApp {
         } else {
             PresenceStatus::Offline
         };
+        let last_seen_ms = contact.as_ref().map(|c| c.last_seen_ms).unwrap_or(0);
+        let show_custom_status = !custom_status.trim().is_empty()
+            && !crate::app::status::UserStatus::is_generic(&custom_status);
         let endpoint_full = peer_id.to_string();
         let has_contact = contact.is_some();
         let commands = self.commands.clone();
 
         window.open_dialog(cx, move |dialog, _, cx| {
             let (presence_color, presence_text) = match presence {
-                PresenceStatus::Online => (cx.theme().chart_bullish, "В сети"),
-                PresenceStatus::Busy => (cx.theme().danger, "Занят"),
-                PresenceStatus::Away => (cx.theme().warning, "Отошёл"),
-                PresenceStatus::Offline => (cx.theme().muted_foreground, "Не в сети"),
+                PresenceStatus::Online => (cx.theme().chart_bullish, "В сети".to_string()),
+                PresenceStatus::Busy => (cx.theme().danger, "Занят".to_string()),
+                PresenceStatus::Away => (cx.theme().warning, "Отошёл".to_string()),
+                PresenceStatus::Offline => {
+                    (cx.theme().muted_foreground, crate::app::state::format_last_seen(last_seen_ms))
+                }
             };
             let endpoint_full_clone = endpoint_full.clone();
             let commands_del = commands.clone();
@@ -86,7 +84,7 @@ impl GlyphApp {
                                                 .child(presence_text),
                                         ),
                                 )
-                                .when(!custom_status.is_empty(), |el| {
+                                .when(show_custom_status, |el| {
                                     el.child(
                                         div()
                                             .text_xs()
@@ -213,5 +211,27 @@ impl GlyphApp {
                         ),
                 )
         });
+    }
+
+    pub fn open_peer_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.active else { return };
+        let Some(active_chat) = self.chats.iter().find(|c| c.id == chat_id) else { return };
+
+        let peer_id = match active_chat.peer {
+            Some(peer) => peer,
+            None => {
+                if let Some(p) =
+                    active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
+                {
+                    p
+                } else if let Some(p) = active_chat.members.first().copied() {
+                    p
+                } else {
+                    return;
+                }
+            }
+        };
+
+        self.open_peer_profile_by_id(peer_id, window, cx);
     }
 }

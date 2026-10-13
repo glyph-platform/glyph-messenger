@@ -8,6 +8,69 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     pub fn render_sidebar_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let is_contacts = self.sidebar_tab == crate::app::components::sidebar::SidebarTab::Contacts;
+        let title = if is_contacts { "Контакты" } else { "Чаты" };
+
+        let action_buttons = if is_contacts {
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(
+                    Button::new("add-contact-btn")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::UserPlus)
+                        .tooltip("Добавить контакт (Ctrl+N)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_add_contact(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("open-settings-btn")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Settings)
+                        .tooltip("Настройки (Ctrl+,)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings(window, cx);
+                        })),
+                )
+        } else {
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(
+                    Button::new("add-chat-btn")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::UserPlus)
+                        .tooltip("Новый диалог (Ctrl+N)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_add_contact(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("new-group-btn")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Users)
+                        .tooltip("Новая группа (Ctrl+G)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_new_group(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("open-settings-btn")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Settings)
+                        .tooltip("Настройки (Ctrl+,)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings(window, cx);
+                        })),
+                )
+        };
+
         v_flex()
             .w_full()
             .p_3()
@@ -24,43 +87,9 @@ impl GlyphApp {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child("Чаты"),
+                            .child(title),
                     )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .child(
-                                Button::new("add-chat-btn")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::UserPlus)
-                                    .tooltip("Новый диалог (Ctrl+N)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_add_contact(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("new-group-btn")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Users)
-                                    .tooltip("Новая группа (Ctrl+G)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_new_group(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("open-settings-btn")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Settings)
-                                    .tooltip("Настройки (Ctrl+,)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_settings(window, cx);
-                                    })),
-                            ),
-                    ),
+                    .child(action_buttons),
             )
             .child(
                 Input::new(&self.search).small().cleanable(true).prefix(

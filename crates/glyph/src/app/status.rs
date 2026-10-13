@@ -39,6 +39,24 @@ impl UserStatus {
             _ => UserStatus::Online,
         }
     }
+
+    pub fn is_generic(s: &str) -> bool {
+        let trimmed = s.trim().to_lowercase();
+        matches!(
+            trimmed.as_str(),
+            "" | "онлайн"
+                | "online"
+                | "в сети"
+                | "свободен"
+                | "free"
+                | "не в сети"
+                | "offline"
+                | "занят"
+                | "busy"
+                | "отошёл"
+                | "away"
+        )
+    }
 }
 
 #[derive(IntoElement)]
@@ -114,5 +132,24 @@ pub mod tests {
         assert!(online.matches("он"));
         assert!(busy.matches("ЗАН"));
         assert!(!offline.matches("привет"));
+    }
+
+    #[test]
+    pub fn test_user_status_is_generic() {
+        assert!(UserStatus::is_generic(""));
+        assert!(UserStatus::is_generic("   "));
+        assert!(UserStatus::is_generic("Онлайн"));
+        assert!(UserStatus::is_generic("online"));
+        assert!(UserStatus::is_generic("В сети"));
+        assert!(UserStatus::is_generic("Не в сети"));
+        assert!(UserStatus::is_generic("offline"));
+        assert!(UserStatus::is_generic("Занят"));
+        assert!(UserStatus::is_generic("busy"));
+        assert!(UserStatus::is_generic("Отошёл"));
+        assert!(UserStatus::is_generic("away"));
+
+        assert!(!UserStatus::is_generic("Работаю"));
+        assert!(!UserStatus::is_generic("Пишу код"));
+        assert!(!UserStatus::is_generic("AFK 15m"));
     }
 }

@@ -43,7 +43,13 @@ impl GlyphApp {
                 PresenceStatus::Online => (cx.theme().chart_bullish, "В сети".to_string()),
                 PresenceStatus::Busy => (cx.theme().danger, "Занят".to_string()),
                 PresenceStatus::Away => (cx.theme().warning, "Отошёл".to_string()),
-                PresenceStatus::Offline => (cx.theme().muted_foreground, "Не в сети".to_string()),
+                PresenceStatus::Offline => {
+                    let last_seen_ms = contact.map(|c| c.last_seen_ms).unwrap_or(0);
+                    (
+                        cx.theme().muted_foreground,
+                        crate::app::state::format_last_seen(last_seen_ms),
+                    )
+                }
             };
             (color, text, avatar)
         } else {

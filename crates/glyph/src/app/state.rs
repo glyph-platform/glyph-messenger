@@ -18,6 +18,7 @@ use gpui_kit::{
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
 
+use crate::app::components::sidebar::SidebarTab;
 use crate::app::pages::AppPage;
 use crate::app::status::UserStatus;
 use crate::call_window::{CallViewModel, open_call_window};
@@ -25,6 +26,7 @@ use crate::call_window::{CallViewModel, open_call_window};
 pub struct GlyphApp {
     pub(crate) commands: mpsc::Sender<AppCommand>,
     pub(crate) current_page: AppPage,
+    pub(crate) sidebar_tab: SidebarTab,
     pub(crate) previous_page: Option<AppPage>,
     pub(crate) ticket: String,
     pub(crate) display_name: String,
@@ -67,7 +69,7 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Поиск чатов…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Поиск…"));
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)")
@@ -128,6 +130,7 @@ impl GlyphApp {
         Self {
             commands,
             current_page: AppPage::Chats,
+            sidebar_tab: SidebarTab::Chats,
             previous_page: None,
             ticket: String::new(),
             display_name: "anon".into(),
@@ -572,6 +575,38 @@ impl GlyphApp {
             .collect()
     }
 
+    pub fn filtered_contacts(&self, cx: &App) -> Vec<ContactRecord> {
+        let q = self.search_query(cx).to_lowercase();
+        self.contacts
+            .iter()
+            .filter(|c| {
+                q.is_empty()
+                    || c.display_name.to_lowercase().contains(&q)
+                    || c.status.to_lowercase().contains(&q)
+                    || c.bio.to_lowercase().contains(&q)
+                    || c.endpoint_id.fmt_short().to_lowercase().contains(&q)
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        self.sidebar_tab = tab;
+        cx.notify();
+    }
+
+    pub fn start_chat_with_contact(&mut self, peer: EndpointId, cx: &mut Context<Self>) {
+        let _ = self.commands.try_send(AppCommand::StartDirectChat { peer });
+        self.sidebar_tab = SidebarTab::Chats;
+        cx.notify();
+    }
+
+    pub fn start_secret_chat_with_contact(&mut self, peer: EndpointId, cx: &mut Context<Self>) {
+        let _ = self.commands.try_send(AppCommand::StartSecretChat { peer });
+        self.sidebar_tab = SidebarTab::Chats;
+        cx.notify();
+    }
+
     pub fn active_chat(&self) -> Option<&ChatRecord> {
         let id = self.active?;
         self.chats.iter().find(|c| c.id == id)
@@ -796,3 +831,47 @@ pub fn format_date_separator(ms: u64) -> String {
         }
     }
 }
+
+pub fn format_last_seen(ms: u64) -> String {
+    use chrono::{DateTime, Local};
+    if ms == 0 {
+        return "Не в сети".to_string();
+    }
+    let dt = match DateTime::from_timestamp_millis(ms as i64) {
+        Some(d) => d.with_timezone(&Local),
+        None => return "Не в сети".to_string(),
+    };
+    let now = Local::now();
+    let diff = now.signed_duration_since(dt);
+    if diff.num_seconds() <= 60 {
+        "Был(а) только что".to_string()
+    } else if diff.num_minutes() < 60 {
+        format!("Был(а) {} мин. назад", diff.num_minutes())
+    } else if dt.date_naive() == now.date_naive() {
+        format!("Был(а) в сети в {}", dt.format("%H:%M"))
+    } else if dt.date_naive() == now.date_naive().pred_opt().unwrap_or(now.date_naive()) {
+        format!("Был(а) вчера в {}", dt.format("%H:%M"))
+    } else {
+        "Не в сети".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_last_seen() {
+        assert_eq!(format_last_seen(0), "Не в сети");
+
+        let now_ms = chrono::Local::now().timestamp_millis() as u64;
+        assert_eq!(format_last_seen(now_ms), "Был(а) только что");
+
+        let five_min_ago = now_ms - (5 * 60 * 1000);
+        assert_eq!(format_last_seen(five_min_ago), "Был(а) 5 мин. назад");
+
+        let old_ms = 1_000_000_000_000; // Year 2001
+        assert_eq!(format_last_seen(old_ms), "Не в сети");
+    }
+}
+

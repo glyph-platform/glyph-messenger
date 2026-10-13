@@ -1,0 +1,188 @@
+use glyph_core::{ContactRecord, PresenceStatus};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::avatar::Avatar;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::{
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::*, px,
+};
+
+use crate::app::state::GlyphApp;
+
+impl GlyphApp {
+    pub fn render_contact_item(
+        &self,
+        contact: &ContactRecord,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let peer = contact.endpoint_id;
+        let is_online = self.online.contains(&peer);
+        let presence = if is_online {
+            contact.presence
+        } else {
+            PresenceStatus::Offline
+        };
+        let (presence_dot_color, is_present) = match presence {
+            PresenceStatus::Online => (cx.theme().chart_bullish, true),
+            PresenceStatus::Busy => (cx.theme().danger, true),
+            PresenceStatus::Away => (cx.theme().warning, true),
+            PresenceStatus::Offline => (cx.theme().muted_foreground, false),
+        };
+        let avatar = contact
+            .avatar_hash
+            .and_then(|h| self.media.get(&h.0).cloned());
+        let name = if contact.display_name.trim().is_empty() {
+            peer.fmt_short()
+        } else {
+            contact.display_name.clone()
+        };
+        let subtitle = if is_present {
+            if !contact.status.trim().is_empty()
+                && !crate::app::status::UserStatus::is_generic(&contact.status)
+            {
+                contact.status.clone()
+            } else if !contact.bio.trim().is_empty() {
+                contact.bio.clone()
+            } else {
+                match presence {
+                    PresenceStatus::Online => "В сети".to_string(),
+                    PresenceStatus::Busy => "Занят".to_string(),
+                    PresenceStatus::Away => "Отошёл".to_string(),
+                    PresenceStatus::Offline => "Не в сети".to_string(),
+                }
+            }
+        } else {
+            crate::app::state::format_last_seen(contact.last_seen_ms)
+        };
+
+        let app_view = cx.entity().clone();
+        let app_direct = app_view.clone();
+        let app_secret = app_view.clone();
+        let app_profile = app_view.clone();
+        let app_del = app_view.clone();
+
+        div()
+            .w_full()
+            .context_menu(move |menu, _, _| {
+                let app_direct = app_direct.clone();
+                let app_secret = app_secret.clone();
+                let app_profile = app_profile.clone();
+                let app_del = app_del.clone();
+
+                menu.item(
+                    PopupMenuItem::new("Написать сообщение")
+                        .icon(IconName::MessageSquare)
+                        .on_click(move |_, _, cx| {
+                            app_direct.update(cx, |this, cx| {
+                                this.start_chat_with_contact(peer, cx);
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new("Секретный P2P чат")
+                        .icon(IconName::Lock)
+                        .on_click(move |_, _, cx| {
+                            app_secret.update(cx, |this, cx| {
+                                this.start_secret_chat_with_contact(peer, cx);
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new("Профиль контакта")
+                        .icon(IconName::User)
+                        .on_click(move |_, window, cx| {
+                            app_profile.update(cx, |this, cx| {
+                                this.open_peer_profile_by_id(peer, window, cx);
+                            });
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new("Удалить контакт")
+                        .icon(IconName::Trash)
+                        .on_click(move |_, window, cx| {
+                            app_del.update(cx, |this, _| {
+                                let _ = this
+                                    .commands
+                                    .try_send(glyph_core::AppCommand::DeleteContact(peer));
+                            });
+                            window.push_notification("Контакт удален", cx);
+                        }),
+                )
+            })
+            .child(
+                h_flex()
+                    .id(format!("contact-card-{}", peer.fmt_short()))
+                    .w_full()
+                    .gap_3()
+                    .p_2()
+                    .rounded(cx.theme().radius)
+                    .cursor_pointer()
+                    .hover(|h| h.bg(cx.theme().tokens.sidebar_accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.start_chat_with_contact(peer, cx);
+                    }))
+                    // Avatar with presence indicator
+                    .child(
+                        div()
+                            .relative()
+                            .size(px(40.))
+                            .child(
+                                Avatar::new()
+                                    .name(name.clone())
+                                    .with_size(px(40.))
+                                    .when_some(avatar, |a, p| a.src(p)),
+                            )
+                            .when(is_present, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(0.))
+                                        .right(px(0.))
+                                        .size(px(10.))
+                                        .rounded_full()
+                                        .bg(presence_dot_color)
+                                        .border_2()
+                                        .border_color(cx.theme().tokens.sidebar),
+                                )
+                            }),
+                    )
+                    // Contact name & status
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(subtitle),
+                            ),
+                    )
+                    // Quick chat button on trailing side
+                    .child(
+                        Button::new(format!("contact-chat-btn-{}", peer.fmt_short()))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::MessageSquare)
+                            .tooltip("Открыть чат")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_chat_with_contact(peer, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}
