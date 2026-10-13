@@ -364,3 +364,110 @@ fn dirs_fallback() -> std::path::PathBuf {
         })
         .unwrap_or_else(|| Path::new(".").join("data"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glyph_protocol::Payload;
+
+    #[tokio::test]
+    async fn test_p2p_node_connection() {
+        let dir1 = std::env::temp_dir().join(format!("glyph-node-1-{}", glyph_protocol::unix_now_ms()));
+        let dir2 = std::env::temp_dir().join(format!("glyph-node-2-{}", glyph_protocol::unix_now_ms()));
+
+        let id1 = Identity::generate();
+        let id2 = Identity::generate();
+
+        let node1 = Node::start(NodeConfig {
+            identity: id1.clone(),
+            display_name: "Alice".into(),
+            data_dir: dir1.clone(),
+        })
+        .await
+        .unwrap();
+
+        let node2 = Node::start(NodeConfig {
+            identity: id2.clone(),
+            display_name: "Bob".into(),
+            data_dir: dir2.clone(),
+        })
+        .await
+        .unwrap();
+
+        let ev1 = node1.events.recv().await.unwrap();
+        let ticket1 = match ev1 {
+            NetEvent::Listening { ticket, .. } => ticket,
+            other => panic!("expected listening, got {other:?}"),
+        };
+
+        let ev2 = node2.events.recv().await.unwrap();
+        let ticket2 = match ev2 {
+            NetEvent::Listening { ticket, .. } => ticket,
+            other => panic!("expected listening, got {other:?}"),
+        };
+
+        println!("Ticket 1 addrs: {:?}, relay: {:?}", ticket1.addrs, ticket1.relay_url);
+        println!("Ticket 2 addrs: {:?}, relay: {:?}", ticket2.addrs, ticket2.relay_url);
+
+        node1.connect_ticket(ticket2.clone()).await.unwrap();
+
+        let mut node1_online = false;
+        let mut node2_online = false;
+
+        let timeout = std::time::Duration::from_secs(5);
+        let start = std::time::Instant::now();
+
+        while start.elapsed() < timeout && (!node1_online || !node2_online) {
+            tokio::select! {
+                ev = node1.events.recv() => {
+                    if let Ok(NetEvent::PeerOnline { endpoint_id, .. }) = ev {
+                        if endpoint_id == node2.endpoint_id {
+                            node1_online = true;
+                        }
+                    }
+                }
+                ev = node2.events.recv() => {
+                    if let Ok(NetEvent::PeerOnline { endpoint_id, .. }) = ev {
+                        if endpoint_id == node1.endpoint_id {
+                            node2_online = true;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(node1_online, "node1 did not see node2 online");
+        assert!(node2_online, "node2 did not see node1 online");
+
+        let (_, packed) = id1.sign_envelope(Payload::Chat {
+            chat_id: glyph_protocol::ChatId::random(),
+            message_id: glyph_protocol::MessageId::new(),
+            body: "Hello Bob".into(),
+            reply_to: None,
+            attachments: vec![],
+        }).unwrap();
+
+        node1.send_direct(node2.endpoint_id, packed).await.unwrap();
+
+        let ev_bob = tokio::time::timeout(std::time::Duration::from_secs(5), node2.events.recv())
+            .await
+            .expect("timeout waiting for msg")
+            .expect("recv error");
+
+        match ev_bob {
+            NetEvent::Incoming { envelope, .. } => {
+                match envelope.payload {
+                    Payload::Chat { body, .. } => assert_eq!(body, "Hello Bob"),
+                    other => panic!("expected chat, got {other:?}"),
+                }
+            }
+            other => panic!("expected incoming, got {other:?}"),
+        }
+
+        let _ = node1.shutdown().await;
+        let _ = node2.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+}

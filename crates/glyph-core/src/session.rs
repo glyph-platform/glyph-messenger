@@ -27,7 +27,10 @@ pub struct Session {
 
 impl Session {
     pub async fn start(display_name: Option<String>) -> Result<Self> {
-        let data_dir = data_dir();
+        Self::start_with_dir(data_dir(), display_name).await
+    }
+
+    pub async fn start_with_dir(data_dir: PathBuf, display_name: Option<String>) -> Result<Self> {
         std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Other(e.to_string()))?;
 
         let identity = Identity::load_or_create(&data_dir.join("identity.key"))?;
@@ -110,7 +113,7 @@ struct RunState {
     store: Store,
     node: Node,
     mls: MlsEngine,
-    key_packages: HashMap<EndpointId, Vec<u8>>,
+    key_packages: HashMap<EndpointId, Vec<Vec<u8>>>,
     app_tx: async_channel::Sender<AppEvent>,
     cmd_rx: mpsc::Receiver<AppCommand>,
     profile: Profile,
@@ -250,7 +253,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                         .await;
                     emit_contacts(state).await;
                     let _ = send_own_profile(state, Some(envelope.sender)).await;
-                    let _ = send_key_package(state, envelope.sender).await;
+                    let _ = send_initial_key_packages(state, envelope.sender).await;
                     let _ = maybe_bootstrap_dm_mls(state, envelope.sender).await;
                 }
                 Payload::HandshakeAck { display_name, .. } => {
@@ -261,7 +264,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                         .await;
                     emit_contacts(state).await;
                     let _ = send_own_profile(state, Some(envelope.sender)).await;
-                    let _ = send_key_package(state, envelope.sender).await;
+                    let _ = send_initial_key_packages(state, envelope.sender).await;
                     let _ = maybe_bootstrap_dm_mls(state, envelope.sender).await;
                 }
                 Payload::Presence { status, .. } => {
@@ -357,8 +360,13 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                         let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
                     }
                 }
+                Payload::KeyQuery(query) => {
+                    if query.endpoint_id == state.identity.endpoint_id() {
+                        let _ = send_key_package(state, envelope.sender).await;
+                    }
+                }
                 Payload::MlsKeyPackage { package } => {
-                    state.key_packages.insert(envelope.sender, package);
+                    state.key_packages.entry(envelope.sender).or_default().push(package);
                     let _ = maybe_bootstrap_dm_mls(state, envelope.sender).await;
                     let _ = add_pending_group_members(state, envelope.sender).await;
                 }
@@ -374,7 +382,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
         }
         NetEvent::PeerOnline { endpoint_id, display_name } => {
             upsert_online(state, endpoint_id, display_name.clone());
-            let _ = send_key_package(state, endpoint_id).await;
+            let _ = send_initial_key_packages(state, endpoint_id).await;
             if let Ok(pending) = state.store.peek_outbox(endpoint_id) {
                 let mut sent_keys = Vec::new();
                 for (key, packed) in pending {
@@ -644,6 +652,9 @@ async fn start_secret_chat(state: &mut RunState, peer: EndpointId) -> Result<Cha
     let title = name;
     let chat = ChatRecord::secret(state.identity.endpoint_id(), peer, title);
     state.store.upsert_chat(&chat)?;
+    if !state.mls.has_group(chat.id) {
+        let _ = maybe_bootstrap_dm_mls(state, peer).await;
+    }
     Ok(chat.id)
 }
 
@@ -671,6 +682,7 @@ async fn send_text(state: &mut RunState, chat_id: ChatId, body: String) -> Resul
     };
     state.store.insert_message(&msg)?;
     if let Err(err) = seal_and_send(state, &chat, env.payload.clone()).await {
+        println!("send_text seal_and_send error: {err:?}");
         let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
         let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
         return Err(err);
@@ -998,24 +1010,40 @@ async fn send_key_package(state: &mut RunState, peer: EndpointId) -> Result<()> 
     Ok(())
 }
 
+async fn send_initial_key_packages(state: &mut RunState, peer: EndpointId) -> Result<()> {
+    for _ in 0..3 {
+        let _ = send_key_package(state, peer).await;
+    }
+    Ok(())
+}
+
 async fn maybe_bootstrap_dm_mls(state: &mut RunState, peer: EndpointId) -> Result<()> {
     let me = state.identity.endpoint_id();
-    if me.0 >= peer.0 {
-        return Ok(());
-    }
-    let Some(kp) = state.key_packages.get(&peer).cloned() else {
-        return Ok(());
-    };
     let direct_id = ChatId::direct(me, peer);
     let secret_id = ChatId::secret(me, peer);
 
-    for (chat_id, is_secret) in [(direct_id, false), (secret_id, true)] {
+    for (chat_id, is_secret) in [(secret_id, true), (direct_id, false)] {
         if state.store.get_chat(chat_id)?.is_none() {
             continue;
         }
         if state.mls.has_group(chat_id) {
             continue;
         }
+        if !is_secret && me.0 >= peer.0 {
+            continue;
+        }
+        let kp = match state.key_packages.get_mut(&peer) {
+            Some(list) if !list.is_empty() => list.remove(0),
+            _ => {
+                // Request fresh key package from peer
+                if let Ok((_, packed)) = state.identity.sign_envelope(Payload::KeyQuery(
+                    glyph_protocol::KeyPackageQuery { endpoint_id: peer },
+                )) {
+                    let _ = state.node.send_direct(peer, packed).await;
+                }
+                break;
+            }
+        };
         if state.mls.create_group(chat_id).is_ok() {
             if let Ok(added) = state.mls.add_member(chat_id, &kp) {
                 let chat = state
@@ -1041,10 +1069,12 @@ async fn maybe_bootstrap_dm_mls(state: &mut RunState, peer: EndpointId) -> Resul
 }
 
 async fn add_pending_group_members(state: &mut RunState, peer: EndpointId) -> Result<()> {
-    let Some(kp) = state.key_packages.get(&peer).cloned() else {
-        return Ok(());
+    let kp = match state.key_packages.get_mut(&peer) {
+        Some(list) if !list.is_empty() => list.remove(0),
+        _ => return Ok(()),
     };
     let chats = state.store.chats().unwrap_or_default();
+    let mut used = false;
     for chat in chats {
         if chat.kind != ChatKind::Group || !chat.members.contains(&peer) {
             continue;
@@ -1065,7 +1095,12 @@ async fn add_pending_group_members(state: &mut RunState, peer: EndpointId) -> Re
                 ratchet_tree: added.ratchet_tree,
             })?;
             let _ = state.node.send_direct(peer, packed).await;
+            used = true;
+            break;
         }
+    }
+    if !used {
+        state.key_packages.entry(peer).or_default().push(kp);
     }
     Ok(())
 }
@@ -1079,8 +1114,21 @@ async fn ingest_mls(
 ) -> Result<()> {
     if !state.mls.has_group(chat_id) {
         state.mls.join_welcome(chat_id, &wire, &ratchet_tree)?;
-        let is_direct = chat_id == ChatId::direct(state.identity.endpoint_id(), sender);
-        if !is_direct && state.store.get_chat(chat_id)?.is_none() {
+        let me = state.identity.endpoint_id();
+        let is_direct = chat_id == ChatId::direct(me, sender);
+        let is_secret = chat_id == ChatId::secret(me, sender);
+        if is_secret && state.store.get_chat(chat_id)?.is_none() {
+            let title = state
+                .store
+                .get_contact(sender)
+                .ok()
+                .flatten()
+                .map(|c| c.display_name)
+                .unwrap_or_else(|| sender.fmt_short());
+            let chat = ChatRecord::secret(me, sender, title);
+            let _ = state.store.upsert_chat(&chat);
+            emit_chats(state).await;
+        } else if !is_direct && !is_secret && state.store.get_chat(chat_id)?.is_none() {
             let title = state
                 .store
                 .get_contact(sender)
@@ -1089,11 +1137,12 @@ async fn ingest_mls(
                 .map(|c| c.display_name)
                 .unwrap_or_else(|| "group".into());
             let chat =
-                ChatRecord::group(chat_id, title, vec![state.identity.endpoint_id(), sender]);
+                ChatRecord::group(chat_id, title, vec![me, sender]);
             let _ = state.store.upsert_chat(&chat);
             let _ = state.node.join_group(chat_id, vec![sender]).await;
             emit_chats(state).await;
         }
+        let _ = send_key_package(state, sender).await;
         return Ok(());
     }
     match state.mls.decrypt(chat_id, &wire)? {
@@ -1165,7 +1214,11 @@ async fn invite_to_group(
         if let Err(_err) = state.node.send_direct(peer, packed.clone()).await {
             let _ = state.store.enqueue_outbox(&packed, peer);
         }
-        if let Some(kp) = state.key_packages.get(&peer).cloned() {
+        let kp = match state.key_packages.get_mut(&peer) {
+            Some(list) if !list.is_empty() => Some(list.remove(0)),
+            _ => None,
+        };
+        if let Some(kp) = kp {
             match state.mls.add_member(chat_id, &kp) {
                 Ok(added) => {
                     let _ = send_payload(
@@ -1857,5 +1910,218 @@ mod tests {
         assert_eq!(store.messages(chat.id, 10).unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_p2p_session_communication() {
+        let dir1 = std::env::temp_dir().join(format!("glyph-session-1-{}", unix_now_ms()));
+        let dir2 = std::env::temp_dir().join(format!("glyph-session-2-{}", unix_now_ms()));
+
+        let s1 = Session::start_with_dir(dir1.clone(), Some("Alice".into())).await.unwrap();
+        let s2 = Session::start_with_dir(dir2.clone(), Some("Bob".into())).await.unwrap();
+
+        let mut ticket2 = None;
+        while let Ok(ev) = s2.events.recv().await {
+            if let AppEvent::Ready { ticket, .. } = ev {
+                ticket2 = Some(ticket);
+                break;
+            }
+        }
+        let ticket2 = ticket2.expect("bob ready");
+
+        s1.commands().send(AppCommand::AddContact(ticket2)).await.unwrap();
+
+        let timeout = std::time::Duration::from_secs(5);
+        let start = std::time::Instant::now();
+        let mut s1_saw_s2_online = false;
+        let mut s2_saw_s1_online = false;
+        let mut chat_id = None;
+
+        while start.elapsed() < timeout && (!s1_saw_s2_online || !s2_saw_s1_online || chat_id.is_none()) {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    match ev {
+                        Ok(AppEvent::PeerOnline { endpoint_id, .. }) if endpoint_id == s2.endpoint_id => {
+                            s1_saw_s2_online = true;
+                        }
+                        Ok(AppEvent::ChatOpened(cid)) => {
+                            chat_id = Some(cid);
+                        }
+                        _ => {}
+                    }
+                }
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev {
+                        if endpoint_id == s1.endpoint_id {
+                            s2_saw_s1_online = true;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        println!("s1 saw s2 online: {s1_saw_s2_online}, s2 saw s1 online: {s2_saw_s1_online}");
+        let chat_id = chat_id.expect("chat opened on s1");
+
+        s1.commands().send(AppCommand::SendText { chat_id, body: "Hello Bob".into() }).await.unwrap();
+
+        let mut received = false;
+        let start = std::time::Instant::now();
+        while start.elapsed() < timeout && !received {
+            tokio::select! {
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::IncomingMessage { message, .. }) = ev {
+                        if message.body == "Hello Bob" {
+                            received = true;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(received, "Bob did not receive message from Alice!");
+
+        let _ = s1.commands().send(AppCommand::Shutdown).await;
+        let _ = s2.commands().send(AppCommand::Shutdown).await;
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[tokio::test]
+    async fn test_p2p_secret_chat_communication() {
+        let dir1 = std::env::temp_dir().join(format!("glyph-secret-1-{}", unix_now_ms()));
+        let dir2 = std::env::temp_dir().join(format!("glyph-secret-2-{}", unix_now_ms()));
+
+        let (mut id1, mut id2) = (Identity::generate(), Identity::generate());
+        // Specifically ensure s1 > s2 to test the tie-breaking bug where initiator ID is greater than peer ID
+        if id1.endpoint_id().0 <= id2.endpoint_id().0 {
+            std::mem::swap(&mut id1, &mut id2);
+        }
+        std::fs::create_dir_all(&dir1).unwrap();
+        std::fs::create_dir_all(&dir2).unwrap();
+        id1.save(&dir1.join("identity.key")).unwrap();
+        id2.save(&dir2.join("identity.key")).unwrap();
+
+        let s1 = Session::start_with_dir(dir1.clone(), Some("Alice".into())).await.unwrap();
+        let s2 = Session::start_with_dir(dir2.clone(), Some("Bob".into())).await.unwrap();
+
+        assert!(s1.endpoint_id.0 > s2.endpoint_id.0, "s1 must be greater than s2");
+
+        let mut ticket2 = None;
+        while let Ok(ev) = s2.events.recv().await {
+            if let AppEvent::Ready { ticket, .. } = ev {
+                ticket2 = Some(ticket);
+                break;
+            }
+        }
+        let ticket2 = ticket2.expect("bob ready");
+
+        s1.commands().send(AppCommand::AddContact(ticket2)).await.unwrap();
+
+        let timeout = std::time::Duration::from_secs(5);
+        let start = std::time::Instant::now();
+        let mut s1_saw_s2_online = false;
+        let mut s2_saw_s1_online = false;
+
+        while start.elapsed() < timeout && (!s1_saw_s2_online || !s2_saw_s1_online) {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev {
+                        if endpoint_id == s2.endpoint_id {
+                            s1_saw_s2_online = true;
+                        }
+                    }
+                }
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev {
+                        if endpoint_id == s1.endpoint_id {
+                            s2_saw_s1_online = true;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(s1_saw_s2_online);
+        assert!(s2_saw_s1_online);
+
+        // Start secret chat from Alice (who has endpoint_id > Bob's endpoint_id)
+        s1.commands().send(AppCommand::StartSecretChat { peer: s2.endpoint_id }).await.unwrap();
+
+        let mut secret_chat_id = None;
+        let start = std::time::Instant::now();
+        while start.elapsed() < timeout && secret_chat_id.is_none() {
+            if let Ok(AppEvent::ChatOpened(cid)) = s1.events.recv().await {
+                secret_chat_id = Some(cid);
+            }
+        }
+        let secret_chat_id = secret_chat_id.expect("secret chat opened on s1");
+
+        // Send a message from s1
+        s1.commands().send(AppCommand::SendText { chat_id: secret_chat_id, body: "Secret P2P msg".into() }).await.unwrap();
+
+        let mut received = false;
+        let mut delivery_failed = false;
+        let start = std::time::Instant::now();
+        while start.elapsed() < timeout && !received && !delivery_failed {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    match ev {
+                        Ok(AppEvent::MessageDeliveryFailed { .. }) => {
+                            delivery_failed = true;
+                        }
+                        Ok(AppEvent::Error(err)) => {
+                            println!("s1 error: {err}");
+                        }
+                        _ => {}
+                    }
+                }
+                ev = s2.events.recv() => {
+                    match ev {
+                        Ok(AppEvent::IncomingMessage { message, .. }) => {
+                            if message.body == "Secret P2P msg" {
+                                received = true;
+                            }
+                        }
+                        Ok(AppEvent::Error(err)) => {
+                            println!("s2 error: {err}");
+                        }
+                        _ => {}
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(!delivery_failed, "Delivery failed!");
+        assert!(received, "Bob did not receive secret message!");
+
+        // Now Bob replies back to Alice in the same secret chat
+        s2.commands().send(AppCommand::SendText { chat_id: secret_chat_id, body: "Secret reply from Bob".into() }).await.unwrap();
+
+        let mut reply_received = false;
+        let start = std::time::Instant::now();
+        while start.elapsed() < timeout && !reply_received {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    if let Ok(AppEvent::IncomingMessage { message, .. }) = ev {
+                        if message.body == "Secret reply from Bob" {
+                            reply_received = true;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(reply_received, "Alice did not receive Bob's reply!");
+
+        let _ = s1.commands().send(AppCommand::Shutdown).await;
+        let _ = s2.commands().send(AppCommand::Shutdown).await;
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 }

@@ -153,6 +153,7 @@ impl MlsEngine {
         let bundle = KeyPackage::builder()
             .build(CIPHERSUITE, &self.provider, &self.signer, self.credential.clone())
             .map_err(|e| CryptoError::Mls(e.to_string()))?;
+        self.flush_storage()?;
         bundle.key_package().tls_serialize_detached().map_err(|e| CryptoError::Mls(e.to_string()))
     }
 
