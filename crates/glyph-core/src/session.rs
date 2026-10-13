@@ -330,6 +330,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 Payload::CallInvite { call_id, chat_id, media } => {
                     state.call =
                         CallPhase::Incoming { call_id, chat_id, peer: envelope.sender, media };
+                    let _ = state.node.prepare_call(envelope.sender, media).await;
                     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
                 }
                 Payload::CallAccept { call_id } => {
@@ -338,7 +339,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                     {
                         state.call =
                             CallPhase::Active { call_id, chat_id, peer, media, muted: false };
-                        let _ = state.node.dial_call(peer).await;
+                        let _ = state.node.dial_call(peer, media).await;
                         let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
                     }
                 }
@@ -1469,6 +1470,7 @@ async fn start_call(state: &mut RunState, chat_id: ChatId, video: bool) -> Resul
     let peer = chat.peer.ok_or_else(|| CoreError::Other("calls are 1:1 only".into()))?;
     let call_id = CallId::new();
     let media = if video { CallMedia::AudioVideo } else { CallMedia::Audio };
+    let _ = state.node.prepare_call(peer, media).await;
     send_payload(state, &chat, Payload::CallInvite { call_id, chat_id, media }).await?;
     state.call = CallPhase::Outgoing { call_id, chat_id, peer, media };
     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
@@ -1481,6 +1483,7 @@ async fn accept_call(state: &mut RunState) -> Result<()> {
     };
     let chat =
         state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
+    let _ = state.node.prepare_call(peer, media).await;
     send_payload(state, &chat, Payload::CallAccept { call_id }).await?;
     state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;

@@ -36,50 +36,76 @@ pub struct DecodedVideoFrame {
 }
 
 #[cfg(target_os = "windows")]
-const ENCODER_CANDIDATES: &[&str] = &[
-    "h264_nvenc",
-    "h264_mf",
-    "h264_amf",
-    "h264_qsv",
-    "libx264",
-    "libopenh264",
-];
+fn is_nvenc_available() -> bool {
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    std::path::Path::new(&system_root).join("System32").join("nvcuda.dll").exists()
+}
 
-#[cfg(target_os = "macos")]
-const ENCODER_CANDIDATES: &[&str] = &[
-    "h264_videotoolbox",
-    "libx264",
-    "libopenh264",
-];
+#[cfg(not(target_os = "windows"))]
+fn is_nvenc_available() -> bool {
+    true
+}
 
-#[cfg(target_os = "linux")]
-const ENCODER_CANDIDATES: &[&str] = &[
-    "h264_vaapi",
-    "h264_nvenc",
-    "libx264",
-    "libopenh264",
-];
+/// Returns prioritized list of H.264 video encoders available on this hardware.
+pub fn get_encoder_candidates() -> Vec<&'static str> {
+    #[cfg(target_os = "windows")]
+    {
+        if is_nvenc_available() {
+            vec![
+                "h264_nvenc",
+                "h264_mf",
+                "h264_amf",
+                "h264_qsv",
+                "libx264",
+                "libopenh264",
+            ]
+        } else {
+            vec![
+                "h264_mf",
+                "h264_amf",
+                "h264_qsv",
+                "libx264",
+                "libopenh264",
+            ]
+        }
+    }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-const ENCODER_CANDIDATES: &[&str] = &["libx264", "libopenh264"];
+    #[cfg(target_os = "macos")]
+    {
+        vec!["h264_videotoolbox", "libx264", "libopenh264"]
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        vec!["h264_vaapi", "h264_nvenc", "libx264", "libopenh264"]
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        vec!["libx264", "libopenh264"]
+    }
+}
+
+pub fn encoder_label(name: &str) -> &'static str {
+    match name {
+        "h264_nvenc" => "NVIDIA NVENC (Hardware)",
+        "h264_mf" => "Windows Media Foundation (Hardware)",
+        "h264_amf" => "AMD AMF (Hardware)",
+        "h264_qsv" => "Intel QuickSync (Hardware)",
+        "h264_videotoolbox" => "Apple VideoToolbox (Hardware)",
+        "h264_vaapi" => "Linux VAAPI (Hardware)",
+        "libx264" => "x264 (Software CPU)",
+        "libopenh264" => "Cisco OpenH264 (Software CPU)",
+        _ => "H.264",
+    }
+}
 
 /// Detect the active hardware or software H.264 video encoder on this system.
 pub fn detect_hardware_encoder_name() -> String {
     ensure_ffmpeg_init();
-    for name in ENCODER_CANDIDATES {
+    for name in get_encoder_candidates() {
         if ffmpeg_next::encoder::find_by_name(name).is_some() {
-            let label = match *name {
-                "h264_nvenc" => "NVIDIA NVENC (Hardware)",
-                "h264_mf" => "Windows Media Foundation (Hardware)",
-                "h264_amf" => "AMD AMF (Hardware)",
-                "h264_qsv" => "Intel QuickSync (Hardware)",
-                "h264_videotoolbox" => "Apple VideoToolbox (Hardware)",
-                "h264_vaapi" => "Linux VAAPI (Hardware)",
-                "libx264" => "x264 (Software CPU)",
-                "libopenh264" => "Cisco OpenH264 (Software CPU)",
-                _ => name,
-            };
-            return label.to_string();
+            return encoder_label(name).to_string();
         }
     }
     "H.264 (Default)".to_string()
@@ -90,6 +116,7 @@ pub fn detect_hardware_encoder_name() -> String {
 pub struct VideoEncoder {
     width: usize,
     height: usize,
+    encoder_name: String,
     encoder: ffmpeg_next::codec::encoder::video::Encoder,
     rgba_scaler: SwsContext,
     seq: u32,
@@ -101,6 +128,10 @@ unsafe impl Send for VideoEncoder {}
 unsafe impl Sync for VideoEncoder {}
 
 impl VideoEncoder {
+    pub fn encoder_name(&self) -> &str {
+        &self.encoder_name
+    }
+
     pub fn new(width: usize, height: usize) -> Result<Self, String> {
         ensure_ffmpeg_init();
 
@@ -109,11 +140,11 @@ impl VideoEncoder {
 
         let mut opened_encoder = None;
 
-        for name in ENCODER_CANDIDATES {
+        for name in get_encoder_candidates() {
             if let Some(codec) = ffmpeg_next::encoder::find_by_name(name) {
                 match try_open_encoder(codec, name, width, height) {
                     Ok(pair) => {
-                        opened_encoder = Some(pair);
+                        opened_encoder = Some((pair.0, pair.1, name.to_string()));
                         break;
                     }
                     Err(e) => {
@@ -123,12 +154,13 @@ impl VideoEncoder {
             }
         }
 
-        let (encoder, enc_pixel_fmt) = match opened_encoder {
-            Some(pair) => pair,
+        let (encoder, enc_pixel_fmt, encoder_name) = match opened_encoder {
+            Some(t) => t,
             None => {
                 let codec = ffmpeg_next::encoder::find(CodecId::H264)
                     .ok_or_else(|| "No H.264 encoder found in FFmpeg".to_string())?;
-                try_open_encoder(codec, "h264", width, height)?
+                let (enc, fmt) = try_open_encoder(codec, "h264", width, height)?;
+                (enc, fmt, "h264".to_string())
             }
         };
 
@@ -146,6 +178,7 @@ impl VideoEncoder {
         Ok(Self {
             width,
             height,
+            encoder_name,
             encoder,
             rgba_scaler,
             seq: 0,
@@ -572,15 +605,24 @@ pub fn spawn_video_pipeline(
     stop: Arc<AtomicBool>,
     width: usize,
     height: usize,
-) -> (tokio::sync::mpsc::Receiver<EncodedVideoPacket>, Arc<AtomicBool>) {
+) -> (
+    tokio::sync::mpsc::Receiver<EncodedVideoPacket>,
+    Arc<AtomicBool>,
+    Arc<parking_lot::RwLock<String>>,
+) {
     let (tx, rx) = tokio::sync::mpsc::channel(16);
     let pli_signal = Arc::new(AtomicBool::new(false));
     let pli_signal_clone = pli_signal.clone();
+    let active_encoder = Arc::new(parking_lot::RwLock::new(String::new()));
+    let active_encoder_clone = active_encoder.clone();
 
     std::thread::spawn(move || {
         let mut camera = CameraSource::new(width, height);
         let mut encoder = match VideoEncoder::new(width, height) {
-            Ok(enc) => enc,
+            Ok(enc) => {
+                *active_encoder_clone.write() = encoder_label(enc.encoder_name()).to_string();
+                enc
+            }
             Err(e) => {
                 warn!(%e, "failed to initialize video encoder");
                 return;
@@ -616,7 +658,7 @@ pub fn spawn_video_pipeline(
         debug!("video capture pipeline terminated");
     });
 
-    (rx, pli_signal)
+    (rx, pli_signal, active_encoder)
 }
 
 #[cfg(test)]

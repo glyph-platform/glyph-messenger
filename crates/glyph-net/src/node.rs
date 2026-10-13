@@ -178,8 +178,12 @@ impl Node {
             .map_err(|_| NetError::Closed)
     }
 
-    pub async fn dial_call(&self, peer: EndpointId) -> Result<()> {
-        self.cmd_tx.send(NetCommand::DialCall { peer }).await.map_err(|_| NetError::Closed)
+    pub async fn dial_call(&self, peer: EndpointId, media: glyph_protocol::CallMedia) -> Result<()> {
+        self.cmd_tx.send(NetCommand::DialCall { peer, media }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn prepare_call(&self, peer: EndpointId, media: glyph_protocol::CallMedia) -> Result<()> {
+        self.cmd_tx.send(NetCommand::PrepareCall { peer, media }).await.map_err(|_| NetError::Closed)
     }
 
     pub async fn hangup_call(&self) -> Result<()> {
@@ -321,7 +325,8 @@ async fn command_loop(
                     }
                 });
             }
-            NetCommand::DialCall { peer } => {
+            NetCommand::DialCall { peer, media } => {
+                calls.set_call_media(peer, media);
                 let calls_cloned = calls.clone();
                 let events_cloned = events.clone();
                 tokio::spawn(async move {
@@ -330,6 +335,9 @@ async fn command_loop(
                             events_cloned.send(NetEvent::Error { message: err.to_string() }).await;
                     }
                 });
+            }
+            NetCommand::PrepareCall { peer, media } => {
+                calls.set_call_media(peer, media);
             }
             NetCommand::HangupCall => {
                 calls.hangup().await;

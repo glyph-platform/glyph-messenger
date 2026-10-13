@@ -8,7 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use glyph_protocol::{AudioChannelsMode, CALL_ALPN, CallMediaStats, EndpointId, MediaConfig};
+use std::collections::HashMap;
+
+use glyph_protocol::{
+    AudioChannelsMode, CALL_ALPN, CallMedia, CallMediaStats, EndpointId, MediaConfig,
+};
 use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -44,6 +48,7 @@ struct CallInner {
     audio_devices: Arc<parking_lot::RwLock<(Option<String>, Option<String>)>>,
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
     peer_book: PeerBook,
+    active_media: Arc<parking_lot::RwLock<HashMap<EndpointId, CallMedia>>>,
 }
 
 struct LiveCall {
@@ -72,8 +77,13 @@ impl CallProtocol {
                 audio_devices: Arc::new(parking_lot::RwLock::new((None, None))),
                 media_config: Arc::new(parking_lot::RwLock::new(MediaConfig::default())),
                 peer_book,
+                active_media: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             }),
         }
+    }
+
+    pub fn set_call_media(&self, peer: EndpointId, media: CallMedia) {
+        self.inner.active_media.write().insert(peer, media);
     }
 
     pub fn set_audio_devices(&self, input: Option<String>, output: Option<String>) {
@@ -94,6 +104,7 @@ impl CallProtocol {
     }
 
     pub async fn hangup(&self) {
+        self.inner.active_media.write().clear();
         if let Some(live) = self.inner.session.lock().await.take() {
             live.stop.store(true, Ordering::Relaxed);
         }
@@ -146,10 +157,30 @@ impl CallProtocol {
         let (in_dev, out_dev) = self.inner.audio_devices.read().clone();
         let media_config = self.inner.media_config.clone();
 
+        let media = self
+            .inner
+            .active_media
+            .read()
+            .get(&peer)
+            .copied()
+            .unwrap_or(CallMedia::Audio);
+        let video_enabled = matches!(media, CallMedia::AudioVideo);
+
         tokio::spawn(async move {
             let _ = events.send(NetEvent::CallConnected { peer }).await;
-            if let Err(err) =
-                pump_media(peer, send, recv, stop.clone(), muted, events.clone(), in_dev, out_dev, media_config).await
+            if let Err(err) = pump_media(
+                peer,
+                send,
+                recv,
+                stop.clone(),
+                muted,
+                events.clone(),
+                in_dev,
+                out_dev,
+                media_config,
+                video_enabled,
+            )
+            .await
             {
                 debug!(%peer, %err, "call media ended");
             }
@@ -188,6 +219,7 @@ async fn pump_media(
     in_device: Option<String>,
     out_device: Option<String>,
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
+    video_enabled: bool,
 ) -> Result<()> {
     let media_cfg = media_config.read().clone();
     let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
@@ -199,13 +231,18 @@ async fn pump_media(
     let (capture_rx, playback_tx, _audio) = spawn_audio(stop.clone(), muted, in_device, out_device);
     let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
     let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
-    let mut video_dec = VideoDecoder::new().ok();
+    let mut video_dec = if video_enabled { VideoDecoder::new().ok() } else { None };
     let mut filter_proc = AudioFilterProcessor::new(media_cfg.ffmpeg_filters.clone(), SAMPLE_RATE as f32);
 
     let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
 
     let (video_w, video_h) = media_cfg.video_quality.dimensions();
-    let (mut video_rx, pli_signal) = spawn_video_pipeline(stop.clone(), video_w, video_h);
+    let (mut video_rx, pli_signal, active_encoder_label) = if video_enabled {
+        let (rx, pli, label) = spawn_video_pipeline(stop.clone(), video_w, video_h);
+        (Some(rx), pli, label)
+    } else {
+        (None, Arc::new(AtomicBool::new(false)), Arc::new(parking_lot::RwLock::new(String::new())))
+    };
 
     let mut audio_ticker = interval(Duration::from_millis(20));
     let mut stats_ticker = interval(Duration::from_millis(1000));
@@ -238,6 +275,17 @@ async fn pump_media(
                     0.0
                 };
 
+                let enc_name = if video_enabled {
+                    let name = active_encoder_label.read().clone();
+                    if name.is_empty() {
+                        detect_hardware_encoder_name()
+                    } else {
+                        name
+                    }
+                } else {
+                    "Disabled".to_string()
+                };
+
                 let stats = CallMediaStats {
                     audio_tx_bitrate_kbps: (sec_audio_tx_bytes * 8) / 1000,
                     audio_tx_channels: channels_u16 as u8,
@@ -248,13 +296,13 @@ async fn pump_media(
                     audio_rx_packets_per_sec: sec_audio_rx_packets,
                     audio_rx_loss_percent: loss_pct,
                     audio_jitter_ms: 40,
-                    video_tx_enabled: sec_video_tx_frames > 0,
-                    video_tx_width: video_w as u32,
-                    video_tx_height: video_h as u32,
+                    video_tx_enabled: video_enabled && sec_video_tx_frames > 0,
+                    video_tx_width: if video_enabled { video_w as u32 } else { 0 },
+                    video_tx_height: if video_enabled { video_h as u32 } else { 0 },
                     video_tx_fps: sec_video_tx_frames,
                     video_tx_bitrate_kbps: (sec_video_tx_bytes * 8) / 1000,
-                    video_tx_encoder: detect_hardware_encoder_name(),
-                    video_rx_enabled: sec_video_rx_frames > 0,
+                    video_tx_encoder: enc_name,
+                    video_rx_enabled: video_enabled && sec_video_rx_frames > 0,
                     video_rx_width: last_rx_w,
                     video_rx_height: last_rx_h,
                     video_rx_fps: sec_video_rx_frames,
@@ -343,7 +391,13 @@ async fn pump_media(
             }
 
             // Video transmit (as soon as video encoder finishes a frame)
-            video_pkt = video_rx.recv() => {
+            video_pkt = async {
+                if let Some(ref mut rx) = video_rx {
+                    rx.recv().await
+                } else {
+                    std::future::pending().await
+                }
+            } => {
                 if let Some(pkt) = video_pkt {
                     let mut packet = Vec::with_capacity(1 + 4 + 1 + pkt.data.len());
                     packet.push(TAG_VIDEO_FRAME);

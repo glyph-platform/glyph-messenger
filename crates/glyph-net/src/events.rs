@@ -49,6 +49,11 @@ pub enum NetCommand {
     },
     DialCall {
         peer: EndpointId,
+        media: glyph_protocol::CallMedia,
+    },
+    PrepareCall {
+        peer: EndpointId,
+        media: glyph_protocol::CallMedia,
     },
     HangupCall,
     MuteCall {
