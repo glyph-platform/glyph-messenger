@@ -10,12 +10,9 @@ use crate::app::state::GlyphApp;
 use crate::prefs::Preferences;
 
 impl GlyphApp {
-    pub fn open_ffmpeg_filters(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.current_page != AppPage::FfmpegFilters {
-            self.previous_page = Some(self.current_page);
-        }
-        self.current_page = AppPage::FfmpegFilters;
-        cx.notify();
+    #[allow(dead_code)]
+    pub fn open_ffmpeg_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_page(crate::app::pages::settings::PAGE_FFMPEG, window, cx);
     }
 
     pub fn close_ffmpeg_filters(&mut self, cx: &mut Context<Self>) {

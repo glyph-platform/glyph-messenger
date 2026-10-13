@@ -66,8 +66,8 @@ pub(crate) fn render_ffmpeg_controls_field(
                                 .outline()
                                 .small()
                                 .icon(IconName::SlidersHorizontal)
-                                .label("Настройка фильтров в отдельной вкладке →")
-                                .tooltip("Перейти в отдельную вкладку настройки цепочки фильтров FFmpeg")
+                                .label("Настройка фильтров →")
+                                .tooltip("Перейти в раздел детальной настройки цепочки фильтров")
                                 .on_click(|_, window, cx| {
                                     window.dispatch_action(
                                         Box::new(crate::app::actions::OpenFfmpegFilters),
@@ -329,20 +329,6 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                 .gap_2()
                 .items_center()
                 .child(
-                    Button::new("btn-open-full-filter-page")
-                        .outline()
-                        .small()
-                        .icon(IconName::SlidersHorizontal)
-                        .label("Открыть в отдельной вкладке")
-                        .tooltip("Перейти в полноэкранный режим настройки фильтров")
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(
-                                Box::new(crate::app::actions::OpenFfmpegFilters),
-                                cx,
-                            );
-                        }),
-                )
-                .child(
                     Button::new("btn-reset-to-ref-settings")
                         .ghost()
                         .small()
@@ -402,8 +388,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                         .items_center()
                         .child(
                             div()
-                                .text_color(theme.muted_foreground)
-                                .cursor_grab()
+                                .text_color(theme.muted_foreground.opacity(0.6))
                                 .child(IconName::GripVertical),
                         )
                         .child(

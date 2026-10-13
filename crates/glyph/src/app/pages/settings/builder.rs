@@ -3,7 +3,8 @@ use glyph_protocol::{AudioChannelsMode, AudioQualityMode, VideoQualityMode};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::setting::{
-    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
+    Settings,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex,
@@ -26,13 +27,22 @@ use crate::prefs::{
 use crate::updater;
 
 /// Builds the interactive Settings page navigation tree for Glyph.
-pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
+pub fn settings_ui(
+    commands: mpsc::Sender<AppCommand>,
+    selected_page: usize,
+    nav_token: usize,
+    cx: &App,
+) -> Settings {
     let devices = AudioDevicesState::global(cx);
     let input_options = devices.inputs.clone();
     let output_options = devices.outputs.clone();
 
-    Settings::new("glyph-settings")
-        .sidebar_width(px(200.))
+    Settings::new(format!("glyph-settings-{}", nav_token))
+        .sidebar_width(px(220.))
+        .default_selected_index(SelectIndex {
+            page_ix: selected_page,
+            group_ix: None,
+        })
         .page(
             SettingPage::new("Внешний вид")
                 .icon(IconName::Sun)
@@ -283,6 +293,7 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                         let commands = commands.clone();
                                         move |value, cx| {
                                             let val_str = value.to_string();
+                                            crate::prefs::stop_all_audio_tests(cx);
                                             Preferences::update(cx, |prefs| {
                                                 prefs.audio_input_device = val_str.clone();
                                             });
@@ -327,6 +338,7 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                         let commands = commands.clone();
                                         move |value, cx| {
                                             let val_str = value.to_string();
+                                            crate::prefs::stop_all_audio_tests(cx);
                                             Preferences::update(cx, |prefs| {
                                                 prefs.audio_output_device = val_str.clone();
                                             });
@@ -402,6 +414,7 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                 .group(
                     SettingGroup::new()
                         .title("Проверка звука")
+                        .description("Проверка работы динамиков и уровня микрофона.")
                         .item(
                             SettingItem::new(
                                 "Динамики",
@@ -413,24 +426,18 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                             .keywords(["тест", "динамики", "звук", "проверка", "test", "sound"]),
                         )
                         .item(
-                            SettingItem::new(
-                                "Микрофон",
-                                SettingField::render(|_, _, cx| render_mic_test_field(cx)),
-                            )
-                            .description(
-                                "Проверьте чувствительность микрофона и услышьте собственный голос в реальном времени.",
-                            )
-                            .keywords([
-                                "тест",
-                                "микрофон",
-                                "уровень",
-                                "громкость",
-                                "чувствительность",
-                                "голос",
-                                "mic",
-                                "test",
-                                "level",
-                            ]),
+                            SettingItem::render(|_, _, cx| render_mic_test_field(cx))
+                                .keywords([
+                                    "тест",
+                                    "микрофон",
+                                    "уровень",
+                                    "громкость",
+                                    "чувствительность",
+                                    "голос",
+                                    "mic",
+                                    "test",
+                                    "level",
+                                ]),
                         ),
                 )
                 .group(
@@ -556,33 +563,27 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                 "video",
                             ]),
                         )
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Монитор качества и потоков")
+                        .description("Сводные параметры исходящего аудио/видео сигнала и статус кодеков.")
                         .item(
-                            SettingItem::new(
-                                "Монитор качества и потоков",
-                                SettingField::render(|_, _, cx| render_media_telemetry_field(cx)),
-                            )
-                            .description(
-                                "Сводные параметры исходящего аудио/видео сигнала и статус кодеков.",
-                            )
-                            .keywords(["монитор", "параметры", "битрейт", "качество", "stats"]),
+                            SettingItem::render(|_, _, cx| render_media_telemetry_field(cx))
+                                .keywords(["монитор", "параметры", "битрейт", "качество", "stats"]),
                         ),
                 )
                 .group(
                     SettingGroup::new()
                         .title("FFmpeg фильтры и обработка звука")
+                        .description("Включение фильтрации и быстрая калибровка цепочки.")
                         .item(
-                            SettingItem::new(
-                                "Аудио-фильтры FFmpeg",
-                                SettingField::render({
-                                    let commands = commands.clone();
-                                    move |_, window, cx| {
-                                        render_ffmpeg_controls_field(commands.clone(), window, cx)
-                                    }
-                                }),
-                            )
-                            .description(
-                                "Включение фильтрации и расширенная настройка цепочки (шумоподавление, срезы, компрессия, лимитер).",
-                            )
+                            SettingItem::render({
+                                let commands = commands.clone();
+                                move |_, window, cx| {
+                                    render_ffmpeg_controls_field(commands.clone(), window, cx)
+                                }
+                            })
                             .keywords([
                                 "фильтры",
                                 "ffmpeg",
@@ -604,17 +605,14 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                 .group(
                     SettingGroup::new()
                         .title("Управление цепочкой фильтрации")
+                        .description("Интерактивная настройка порядка фильтров, параметров и эталона.")
                         .item(
-                            SettingItem::new(
-                                "Параметры фильтров FFmpeg",
-                                SettingField::render({
-                                    let commands = commands.clone();
-                                    move |_, window, cx| {
-                                        render_ffmpeg_full_settings_panel(commands.clone(), window, cx)
-                                    }
-                                }),
-                            )
-                            .description("Интерактивная настройка порядка фильтров, параметров и эталона.")
+                            SettingItem::render({
+                                let commands = commands.clone();
+                                move |_, window, cx| {
+                                    render_ffmpeg_full_settings_panel(commands.clone(), window, cx)
+                                }
+                            })
                             .keywords([
                                 "фильтры",
                                 "ffmpeg",
@@ -660,6 +658,34 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                 "cloud",
                                 "iroh",
                             ]),
+                        )
+                        .item(
+                            SettingItem::render(|_, _, cx| {
+                                let prefs = Preferences::global(cx);
+                                let needs_restart = !prefs.startup_server_ticket.is_empty()
+                                    && prefs.server_ticket != prefs.startup_server_ticket;
+                                if needs_restart {
+                                    h_flex()
+                                        .w_full()
+                                        .gap_2()
+                                        .items_center()
+                                        .p_2p5()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().warning.opacity(0.12))
+                                        .border_1()
+                                        .border_color(cx.theme().warning.opacity(0.35))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_medium()
+                                                .text_color(cx.theme().warning)
+                                                .child("⚠️ Новый тикет сохранён. Перезапустите Glyph для подключения к новому серверу."),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    div().into_any_element()
+                                }
+                            }),
                         )
                         .item(
                             SettingItem::new(
@@ -899,20 +925,19 @@ pub fn settings_ui(commands: mpsc::Sender<AppCommand>, cx: &App) -> Settings {
                                 "релиз",
                                 "github",
                             ]),
-                        )
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Состояние обновления")
+                        .description("Проверка наличия новых сборок и автоматическая установка.")
                         .item(
-                            SettingItem::new(
-                                "Обновление",
-                                SettingField::render(|_, _, cx| render_updater_field(cx)),
-                            )
-                            .description(
-                                "Проверка наличия новых сборок и автоматическая установка.",
-                            )
-                            .keywords([
-                                "update",
-                                "обновление",
-                                "проверка",
-                            ]),
+                            SettingItem::render(|_, _, cx| render_updater_field(cx))
+                                .keywords([
+                                    "update",
+                                    "обновление",
+                                    "проверка",
+                                ]),
                         ),
                 )
                 .group(

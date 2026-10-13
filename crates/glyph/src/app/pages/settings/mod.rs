@@ -3,6 +3,19 @@ pub mod builder;
 pub mod ffmpeg_panel;
 pub mod updater_field;
 
+#[allow(dead_code)]
+pub const PAGE_APPEARANCE: usize = 0;
+#[allow(dead_code)]
+pub const PAGE_AUDIO: usize = 1;
+#[allow(dead_code)]
+pub const PAGE_FFMPEG: usize = 2;
+#[allow(dead_code)]
+pub const PAGE_SERVER: usize = 3;
+#[allow(dead_code)]
+pub const PAGE_DATA: usize = 4;
+#[allow(dead_code)]
+pub const PAGE_UPDATES: usize = 5;
+
 #[allow(unused_imports)]
 pub use audio_fields::MicMeterView;
 #[allow(unused_imports)]
@@ -17,10 +30,24 @@ use crate::app::pages::AppPage;
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_settings_page(
+        &mut self,
+        page_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         crate::prefs::ensure_audio_devices_loaded(window, cx);
+        if page_ix != PAGE_AUDIO {
+            crate::prefs::stop_all_audio_tests(cx);
+        }
+        self.settings_selected_page = page_ix;
+        self.settings_nav_token = self.settings_nav_token.wrapping_add(1);
         self.current_page = AppPage::Settings;
         cx.notify();
+    }
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_page(PAGE_APPEARANCE, window, cx);
     }
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
@@ -51,7 +78,7 @@ impl GlyphApp {
 
         let header = h_flex()
             .id("settings-page-header")
-            .h(px(56.))
+            .h(px(46.))
             .px_4()
             .items_center()
             .justify_between()
@@ -103,7 +130,12 @@ impl GlyphApp {
             .size_full()
             .flex_1()
             .overflow_hidden()
-            .child(self::settings_ui(self.commands.clone(), cx));
+            .child(self::settings_ui(
+                self.commands.clone(),
+                self.settings_selected_page,
+                self.settings_nav_token,
+                cx,
+            ));
 
         let content = v_flex()
             .size_full()
