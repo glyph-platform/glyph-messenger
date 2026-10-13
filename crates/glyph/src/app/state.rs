@@ -11,8 +11,9 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Entity, Focusable, Pixels, ScrollHandle, SharedString, Subscription, Window,
+    AnyWindowHandle, App, Context, Entity, Focusable, Pixels, SharedString, Subscription, Window,
     prelude::*, px,
 };
 use tokio::sync::mpsc;
@@ -35,7 +36,7 @@ pub struct GlyphApp {
     pub(crate) chats: Vec<ChatRecord>,
     pub(crate) contacts: Vec<ContactRecord>,
     pub(crate) messages: Vec<MessageRecord>,
-    pub(crate) messages_scroll: ScrollHandle,
+    pub(crate) messages_scroller: Entity<MessageScrollerState>,
     pub(crate) active: Option<ChatId>,
     pub(crate) search: Entity<InputState>,
     pub(crate) composer: Entity<TextareaState>,
@@ -80,8 +81,10 @@ impl GlyphApp {
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Ваше имя"));
         let profile_bio = cx.new(|cx| InputState::new(window, cx).placeholder("О себе"));
         let group_title = cx.new(|cx| InputState::new(window, cx).placeholder("Название группы"));
+        let messages_scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
 
         let mut subscriptions = Vec::new();
+        subscriptions.push(cx.observe(&messages_scroller, |_this, _state, cx| cx.notify()));
         subscriptions.push(cx.subscribe_in(&search, window, |_this, _state, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -141,7 +144,7 @@ impl GlyphApp {
             chats: Vec::new(),
             contacts: Vec::new(),
             messages: Vec::new(),
-            messages_scroll: ScrollHandle::new(),
+            messages_scroller,
             active: None,
             search,
             composer,
@@ -210,6 +213,9 @@ impl GlyphApp {
                     if !self.chats.iter().any(|c| c.id == active_id) {
                         self.active = self.chats.first().map(|c| c.id);
                         self.messages.clear();
+                        self.messages_scroller.update(cx, |state, cx| {
+                            state.reset(0, cx);
+                        });
                         if let Some(new_id) = self.active {
                             let _ = self.commands.try_send(AppCommand::OpenChat(new_id));
                         }
@@ -237,19 +243,30 @@ impl GlyphApp {
             }
             AppEvent::Messages { chat_id, messages } => {
                 if self.active == Some(chat_id) {
+                    let count = messages.len();
                     self.messages = messages;
-                    if !self.messages.is_empty() {
-                        self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
-                    }
+                    self.messages_scroller.update(cx, |state, cx| {
+                        state.reset(count, cx);
+                    });
                 }
             }
             AppEvent::IncomingMessage { chat_id, message } => {
                 if self.active == Some(chat_id) {
                     self.messages.push(message);
-                    self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
+                    self.messages_scroller.update(cx, |state, cx| {
+                        let _ = state.append(1, cx);
+                    });
                 }
             }
-            AppEvent::MessageDeliveryFailed { .. } => {
+            AppEvent::MessageDeliveryFailed { chat_id, message_id } => {
+                if self.active == Some(chat_id) {
+                    if let Some(pos) = self.messages.iter().position(|m| m.id == message_id) {
+                        self.messages[pos].status = glyph_core::MessageStatus::Failed;
+                        self.messages_scroller.update(cx, |state, cx| {
+                            let _ = state.remeasure_items(pos..pos + 1, cx);
+                        });
+                    }
+                }
                 self.status = "Сообщение не доставлено · Нажмите «Отправить снова»".into();
             }
             AppEvent::PeerOnline { endpoint_id, display_name } => {
@@ -290,6 +307,13 @@ impl GlyphApp {
                         cx.notify();
                     });
                 }
+                for (idx, msg) in self.messages.iter().enumerate() {
+                    if msg.attachments.iter().any(|a| a.blob_hash.0 == hash) {
+                        self.messages_scroller.update(cx, |state, cx| {
+                            let _ = state.remeasure_items(idx..idx + 1, cx);
+                        });
+                    }
+                }
             }
             AppEvent::Call(phase) => {
                 self.handle_call_phase(phase, cx);
@@ -317,6 +341,9 @@ impl GlyphApp {
             AppEvent::ChatOpened(chat_id) => {
                 self.active = Some(chat_id);
                 self.messages.clear();
+                self.messages_scroller.update(cx, |state, cx| {
+                    state.reset(0, cx);
+                });
             }
         }
         cx.notify();
@@ -344,9 +371,9 @@ impl GlyphApp {
                 state.set_value("", window, cx);
             });
         }
-        if !self.messages.is_empty() {
-            self.messages_scroll.scroll_to_item(self.messages.len().saturating_sub(1));
-        }
+        self.messages_scroller.update(cx, |state, cx| {
+            state.scroll_to_end(cx);
+        });
         cx.notify();
     }
 
@@ -421,6 +448,9 @@ impl GlyphApp {
         }
         self.active = Some(id);
         self.messages.clear();
+        self.messages_scroller.update(cx, |state, cx| {
+            state.reset(0, cx);
+        });
         let _ = self.commands.try_send(AppCommand::OpenChat(id));
         if let Some(chat) = self.chats.iter().find(|c| c.id == id) {
             let placeholder = if chat.chat_type == glyph_core::ChatType::P2PSecret {
@@ -711,6 +741,9 @@ impl GlyphApp {
         if self.active == Some(chat_id) {
             self.active = self.chats.first().map(|c| c.id);
             self.messages.clear();
+            self.messages_scroller.update(cx, |state, cx| {
+                state.reset(0, cx);
+            });
             if let Some(new_id) = self.active {
                 let _ = self.commands.try_send(glyph_core::AppCommand::OpenChat(new_id));
             }
