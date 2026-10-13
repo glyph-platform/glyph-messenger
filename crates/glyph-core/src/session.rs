@@ -680,14 +680,20 @@ async fn send_text(state: &mut RunState, chat_id: ChatId, body: String) -> Resul
         attachments: vec![],
     };
     state.store.insert_message(&msg)?;
-    if let Err(err) = seal_and_send(state, &chat, env.payload.clone()).await {
-        println!("send_text seal_and_send error: {err:?}");
-        let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
-        let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
-        return Err(err);
-    }
+    let sent_via_cloud = match seal_and_send(state, &chat, env.payload.clone()).await {
+        Ok(cloud) => cloud,
+        Err(err) => {
+            warn!(%err, "send_text seal_and_send failed");
+            let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
+            let _ =
+                state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+            return Err(err);
+        }
+    };
     let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Sent);
-    spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, msg.id);
+    if !sent_via_cloud {
+        spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, msg.id);
+    }
     Ok(())
 }
 
@@ -710,13 +716,19 @@ async fn retry_message(state: &mut RunState, chat_id: ChatId, message_id: Messag
         attachments: msg.attachments.clone(),
     };
     let (env, _) = state.identity.sign_envelope(payload)?;
-    if let Err(err) = seal_and_send(state, &chat, env.payload).await {
-        let _ = state.store.set_message_status(chat_id, message_id, MessageStatus::Failed);
-        let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
-        return Err(err);
-    }
+    let sent_via_cloud = match seal_and_send(state, &chat, env.payload).await {
+        Ok(cloud) => cloud,
+        Err(err) => {
+            let _ = state.store.set_message_status(chat_id, message_id, MessageStatus::Failed);
+            let _ =
+                state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+            return Err(err);
+        }
+    };
     let _ = state.store.set_message_status(chat_id, message_id, MessageStatus::Sent);
-    spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, message_id);
+    if !sent_via_cloud {
+        spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, message_id);
+    }
     Ok(())
 }
 
@@ -945,7 +957,7 @@ async fn emit_messages(state: &RunState, chat_id: ChatId) {
     }
 }
 
-async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
+async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<bool> {
     let is_receipt = matches!(&payload, Payload::Receipt { .. });
     if !state.mls.has_group(chat.id)
         && let Some(peer) = chat.peer
@@ -999,7 +1011,7 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
     } else if is_receipt {
         let _ = send_payload(state, chat, to_send).await;
     }
-    Ok(())
+    Ok(sent_via_cloud)
 }
 
 async fn send_key_package(state: &mut RunState, peer: EndpointId) -> Result<()> {
@@ -1445,13 +1457,19 @@ async fn send_media(state: &mut RunState, chat_id: ChatId, path: PathBuf) -> Res
         attachments: vec![att],
     };
     state.store.insert_message(&msg)?;
-    if let Err(err) = seal_and_send(state, &chat, env.payload.clone()).await {
-        let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
-        let _ = state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
-        return Err(err);
-    }
+    let sent_via_cloud = match seal_and_send(state, &chat, env.payload.clone()).await {
+        Ok(cloud) => cloud,
+        Err(err) => {
+            let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Failed);
+            let _ =
+                state.app_tx.send(AppEvent::MessageDeliveryFailed { chat_id, message_id }).await;
+            return Err(err);
+        }
+    };
     let _ = state.store.set_message_status(chat_id, msg.id, MessageStatus::Sent);
-    spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, msg.id);
+    if !sent_via_cloud {
+        spawn_delivery_timeout(state.store.clone(), state.app_tx.clone(), chat_id, msg.id);
+    }
     Ok(())
 }
 
