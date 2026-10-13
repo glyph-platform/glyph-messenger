@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 use tokio::time::interval;
 use tracing::{debug, info, warn};
 
-use crate::addr::{glyph_id, iroh_id};
+use crate::addr::{PeerBook, glyph_id};
 use crate::error::{NetError, Result};
 use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
@@ -43,6 +43,7 @@ struct CallInner {
     muted: Arc<AtomicBool>,
     audio_devices: Arc<parking_lot::RwLock<(Option<String>, Option<String>)>>,
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
+    peer_book: PeerBook,
 }
 
 struct LiveCall {
@@ -57,7 +58,11 @@ impl std::fmt::Debug for CallProtocol {
 }
 
 impl CallProtocol {
-    pub fn new(endpoint: Endpoint, events: async_channel::Sender<NetEvent>) -> Self {
+    pub fn new(
+        endpoint: Endpoint,
+        events: async_channel::Sender<NetEvent>,
+        peer_book: PeerBook,
+    ) -> Self {
         Self {
             inner: Arc::new(CallInner {
                 endpoint,
@@ -66,6 +71,7 @@ impl CallProtocol {
                 muted: Arc::new(AtomicBool::new(false)),
                 audio_devices: Arc::new(parking_lot::RwLock::new((None, None))),
                 media_config: Arc::new(parking_lot::RwLock::new(MediaConfig::default())),
+                peer_book,
             }),
         }
     }
@@ -95,8 +101,8 @@ impl CallProtocol {
 
     /// Caller side: dial the callee after they accepted.
     pub async fn dial(&self, peer: EndpointId) -> Result<()> {
-        let addr = iroh::EndpointAddr::new(iroh_id(peer)?);
-        info!(%peer, "dialing call media");
+        let addr = self.inner.peer_book.get_or_create(peer)?;
+        info!(%peer, ?addr, "dialing call media");
         let conn = self
             .inner
             .endpoint
@@ -114,6 +120,17 @@ impl CallProtocol {
         send: SendStream,
         recv: RecvStream,
     ) -> Result<()> {
+        for path in conn.paths().iter() {
+            match path.remote_addr() {
+                iroh::TransportAddr::Ip(ip) => {
+                    self.inner.peer_book.add_ip(peer, *ip);
+                }
+                iroh::TransportAddr::Relay(relay) => {
+                    self.inner.peer_book.add_relay(peer, relay.clone());
+                }
+                _ => {}
+            }
+        }
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut slot = self.inner.session.lock().await;

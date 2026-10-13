@@ -13,7 +13,7 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use tokio::sync::{Mutex, mpsc};
 use tracing::{debug, info, warn};
 
-use crate::addr::{glyph_id, iroh_id};
+use crate::addr::{PeerBook, glyph_id};
 use crate::error::{NetError, Result};
 use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
@@ -36,6 +36,7 @@ struct DirectInner {
     events: async_channel::Sender<NetEvent>,
     sessions: Mutex<HashMap<EndpointId, mpsc::Sender<Vec<u8>>>>,
     replay_filter: Arc<ReplayFilter>,
+    peer_book: PeerBook,
 }
 
 impl DirectProtocol {
@@ -45,6 +46,7 @@ impl DirectProtocol {
         endpoint: Endpoint,
         events: async_channel::Sender<NetEvent>,
         replay_filter: Arc<ReplayFilter>,
+        peer_book: PeerBook,
     ) -> Self {
         Self {
             inner: Arc::new(DirectInner {
@@ -54,6 +56,7 @@ impl DirectProtocol {
                 events,
                 sessions: Mutex::new(HashMap::new()),
                 replay_filter,
+                peer_book,
             }),
         }
     }
@@ -68,6 +71,7 @@ impl DirectProtocol {
 
     pub async fn connect_peer(&self, addr: iroh::EndpointAddr) -> Result<()> {
         let peer = glyph_id(addr.id);
+        self.inner.peer_book.update(addr.clone());
         if self.inner.sessions.lock().await.contains_key(&peer) {
             return Ok(());
         }
@@ -75,7 +79,7 @@ impl DirectProtocol {
     }
 
     async fn dial(&self, peer: EndpointId, first: Vec<u8>) -> Result<()> {
-        let addr = iroh::EndpointAddr::new(iroh_id(peer)?);
+        let addr = self.inner.peer_book.get_or_create(peer)?;
         self.dial_addr(addr, Some(first)).await
     }
 
@@ -101,6 +105,18 @@ impl DirectProtocol {
         we_opened: bool,
         first: Option<Vec<u8>>,
     ) -> Result<()> {
+        for path in conn.paths().iter() {
+            match path.remote_addr() {
+                iroh::TransportAddr::Ip(ip) => {
+                    self.inner.peer_book.add_ip(peer, *ip);
+                }
+                iroh::TransportAddr::Relay(relay) => {
+                    self.inner.peer_book.add_relay(peer, relay.clone());
+                }
+                _ => {}
+            }
+        }
+
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
         {
             let mut sessions = self.inner.sessions.lock().await;

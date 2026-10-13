@@ -9,7 +9,7 @@ use iroh::protocol::Router;
 use tokio::sync::{Semaphore, mpsc};
 use tracing::info;
 
-use crate::addr::ticket_from_endpoint;
+use crate::addr::{PeerBook, ticket_from_endpoint};
 use crate::blobs::BlobStore;
 use crate::call::CallProtocol;
 use crate::dm::DirectProtocol;
@@ -22,6 +22,7 @@ pub struct Node {
     cmd_tx: mpsc::Sender<NetCommand>,
     pub endpoint_id: EndpointId,
     pub endpoint: Endpoint,
+    pub peer_book: PeerBook,
 }
 
 pub struct NodeConfig {
@@ -56,6 +57,7 @@ impl Node {
         let blobs_proto = blobs.protocol();
 
         let replay_filter = Arc::new(glyph_crypto::ReplayFilter::default());
+        let peer_book = PeerBook::new();
 
         let dm = DirectProtocol::new(
             config.identity.clone(),
@@ -63,9 +65,10 @@ impl Node {
             endpoint.clone(),
             event_tx.clone(),
             replay_filter.clone(),
+            peer_book.clone(),
         );
         let rooms = GossipRooms::new(gossip.clone(), event_tx.clone(), replay_filter);
-        let calls = CallProtocol::new(endpoint.clone(), event_tx.clone());
+        let calls = CallProtocol::new(endpoint.clone(), event_tx.clone(), peer_book.clone());
 
         let router = Router::builder(endpoint.clone())
             .accept(ALPN, dm.clone())
@@ -90,11 +93,28 @@ impl Node {
             event_tx,
         ));
 
-        Ok(Self { events: event_rx, cmd_tx, endpoint_id, endpoint })
+        Ok(Self { events: event_rx, cmd_tx, endpoint_id, endpoint, peer_book })
     }
 
     pub fn commands(&self) -> mpsc::Sender<NetCommand> {
         self.cmd_tx.clone()
+    }
+
+    pub fn update_peer_addr(
+        &self,
+        peer: EndpointId,
+        relay_url: Option<String>,
+        addrs: Vec<String>,
+    ) {
+        let _ = self.peer_book.update_raw(peer, relay_url.as_deref(), &addrs);
+    }
+
+    pub fn add_peer_addr(&self, addr: iroh::EndpointAddr) {
+        self.peer_book.update(addr);
+    }
+
+    pub fn peer_book(&self) -> &PeerBook {
+        &self.peer_book
     }
 
     pub async fn send_direct(&self, peer: EndpointId, packed: Vec<u8>) -> Result<()> {
@@ -107,6 +127,9 @@ impl Node {
     }
 
     pub async fn connect_ticket(&self, ticket: InviteTicket) -> Result<()> {
+        if let Ok(addr) = crate::addr::endpoint_addr_from_ticket(&ticket) {
+            self.peer_book.update(addr);
+        }
         self.cmd_tx.send(NetCommand::Connect { ticket }).await.map_err(|_| NetError::Closed)
     }
 

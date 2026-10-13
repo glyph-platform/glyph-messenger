@@ -46,6 +46,21 @@ impl Session {
         })
         .await?;
 
+        if let Ok(contacts) = store.contacts() {
+            for c in contacts {
+                node.update_peer_addr(c.endpoint_id, c.relay_url.clone(), c.addrs.clone());
+                if !c.addrs.is_empty() || c.relay_url.is_some() {
+                    let ticket = glyph_protocol::InviteTicket::unsigned(
+                        c.endpoint_id,
+                        c.relay_url,
+                        c.addrs,
+                        c.display_name,
+                    );
+                    let _ = node.connect_ticket(ticket).await;
+                }
+            }
+        }
+
         let (app_tx, app_rx) = async_channel::bounded(256);
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let endpoint_id = node.endpoint_id;
@@ -610,6 +625,7 @@ async fn add_contact(state: &mut RunState, ticket: InviteTicket) -> Result<ChatI
         ticket.display_name.clone(),
     );
     state.store.upsert_chat(&chat)?;
+    state.node.update_peer_addr(ticket.endpoint_id, ticket.relay_url.clone(), ticket.addrs.clone());
     let _ = state.node.connect_ticket(ticket).await;
     Ok(chat.id)
 }
@@ -740,6 +756,9 @@ async fn handle_incoming_chat(
     timestamp_ms: u64,
     via_gossip: bool,
 ) {
+    if let Ok(Some(_)) = state.store.find_message(message_id) {
+        return;
+    }
     let msg = MessageRecord {
         id: message_id,
         chat_id,
@@ -856,7 +875,12 @@ fn ensure_incoming_chat(state: &RunState, sender: EndpointId, chat_id: ChatId, v
             .flatten()
             .map(|c| c.display_name)
             .unwrap_or_else(|| sender.fmt_short());
-        let chat = ChatRecord::direct(state.identity.endpoint_id(), sender, name);
+        let is_secret = chat_id == ChatId::secret(state.identity.endpoint_id(), sender);
+        let chat = if is_secret {
+            ChatRecord::secret(state.identity.endpoint_id(), sender, name)
+        } else {
+            ChatRecord::direct(state.identity.endpoint_id(), sender, name)
+        };
         let _ = state.store.upsert_chat(&chat);
     }
 }
@@ -911,6 +935,7 @@ async fn emit_messages(state: &RunState, chat_id: ChatId) {
 }
 
 async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
+    let is_receipt = matches!(&payload, Payload::Receipt { .. });
     if !state.mls.has_group(chat.id)
         && let Some(peer) = chat.peer
     {
@@ -938,7 +963,8 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
         }
     };
 
-    if chat.chat_type.is_cloud() {
+    let mut sent_via_cloud = false;
+    if chat.chat_type.is_cloud() && state.sync_client.server_endpoint_id().is_some() {
         let ciphertext = match &to_send {
             Payload::Mls { wire, .. } => wire.clone(),
             other => glyph_protocol::encode_payload(other).map_err(CoreError::from)?,
@@ -953,9 +979,14 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
         if let Ok(saved) = state.sync_client.send_envelope(env).await {
             let _ = state.store.update_sync_cursor(chat.id, saved.seq_id);
             let _ = state.store.set_chat_seq_id(chat.id, saved.seq_id);
+            sent_via_cloud = true;
         }
-    } else {
+    }
+
+    if !sent_via_cloud {
         send_payload(state, chat, to_send).await?;
+    } else if is_receipt {
+        let _ = send_payload(state, chat, to_send).await;
     }
     Ok(())
 }
@@ -975,25 +1006,37 @@ async fn maybe_bootstrap_dm_mls(state: &mut RunState, peer: EndpointId) -> Resul
     let Some(kp) = state.key_packages.get(&peer).cloned() else {
         return Ok(());
     };
-    let chat_id = ChatId::direct(me, peer);
-    if state.store.get_chat(chat_id)?.is_none() {
-        return Ok(());
+    let direct_id = ChatId::direct(me, peer);
+    let secret_id = ChatId::secret(me, peer);
+
+    for (chat_id, is_secret) in [(direct_id, false), (secret_id, true)] {
+        if state.store.get_chat(chat_id)?.is_none() {
+            continue;
+        }
+        if state.mls.has_group(chat_id) {
+            continue;
+        }
+        if state.mls.create_group(chat_id).is_ok() {
+            if let Ok(added) = state.mls.add_member(chat_id, &kp) {
+                let chat = state
+                    .store
+                    .get_chat(chat_id)?
+                    .unwrap_or_else(|| {
+                        if is_secret {
+                            ChatRecord::secret(me, peer, peer.fmt_short())
+                        } else {
+                            ChatRecord::direct(me, peer, peer.fmt_short())
+                        }
+                    });
+                let _ = send_payload(
+                    state,
+                    &chat,
+                    Payload::Mls { chat_id, wire: added.welcome, ratchet_tree: added.ratchet_tree },
+                )
+                .await;
+            }
+        }
     }
-    if state.mls.has_group(chat_id) {
-        return Ok(());
-    }
-    state.mls.create_group(chat_id)?;
-    let added = state.mls.add_member(chat_id, &kp)?;
-    let chat = state
-        .store
-        .get_chat(chat_id)?
-        .unwrap_or_else(|| ChatRecord::direct(me, peer, peer.fmt_short()));
-    send_payload(
-        state,
-        &chat,
-        Payload::Mls { chat_id, wire: added.welcome, ratchet_tree: added.ratchet_tree },
-    )
-    .await?;
     Ok(())
 }
 
@@ -1783,6 +1826,35 @@ mod tests {
         // Chat must stay deleted and not be resurrected
         assert_eq!(store.chats().unwrap().len(), 0);
         assert!(store.get_chat(chat.id).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_incoming_message_deduplication() {
+        let dir = std::env::temp_dir().join(format!("glyph-dedup-test-{}", unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let me = EndpointId([10u8; 32]);
+        let peer = EndpointId([20u8; 32]);
+        let chat = ChatRecord::direct(me, peer, "Bob".into());
+        store.upsert_chat(&chat).unwrap();
+
+        let msg_id = MessageId::new();
+        let msg = MessageRecord {
+            id: msg_id,
+            chat_id: chat.id,
+            sender: peer,
+            body: "Direct P2P hello".into(),
+            timestamp_ms: unix_now_ms(),
+            status: MessageStatus::Delivered,
+            outgoing: false,
+            attachments: vec![],
+        };
+        store.insert_message(&msg).unwrap();
+
+        // Check that find_message detects the existing message so duplicate delivery is ignored
+        assert!(store.find_message(msg_id).unwrap().is_some());
+        assert_eq!(store.messages(chat.id, 10).unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
