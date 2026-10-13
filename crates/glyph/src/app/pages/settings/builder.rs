@@ -3,8 +3,7 @@ use glyph_protocol::{AudioChannelsMode, AudioQualityMode, VideoQualityMode};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::setting::{
-    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
-    Settings,
+    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex,
@@ -13,6 +12,7 @@ use gpui_kit::{App, ClipboardItem, SharedString, div, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::app::dialogs::backup::{do_restore, open_backup_dialog};
+use crate::app::dialogs::clear_data::open_clear_data_dialog;
 use crate::app::pages::settings::audio_fields::{
     render_media_telemetry_field, render_mic_test_field, render_output_test_field,
 };
@@ -787,47 +787,129 @@ pub fn settings_ui(
                 .icon(IconName::Folder)
                 .description("Локальные файлы хранилища и резервное копирование.")
                 .group(
-                    SettingGroup::new().title("Хранилище").item(
-                        SettingItem::new(
-                            "Папка данных",
-                            SettingField::render(|_, _, cx| {
-                                let path = glyph_core::data_dir().display().to_string();
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(path.clone()),
-                                    )
-                                    .child(
-                                        Button::new("copy-data-dir")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Copy)
-                                            .tooltip("Скопировать путь")
+                    SettingGroup::new()
+                        .title("Хранилище")
+                        .item(
+                            SettingItem::new(
+                                "Папка данных",
+                                SettingField::render(|_, _, cx| {
+                                    let path = glyph_core::data_dir().display().to_string();
+                                    let path_for_open = path.clone();
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(path.clone()),
+                                        )
+                                        .child(
+                                            Button::new("copy-data-dir")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Copy)
+                                                .tooltip("Скопировать путь")
+                                                .on_click(move |_, window, cx| {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                                        path.clone(),
+                                                    ));
+                                                    window.push_notification("Путь скопирован", cx);
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("open-data-dir")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Folder)
+                                                .tooltip("Открыть папку в проводнике")
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = open::that(&path_for_open);
+                                                    window.push_notification("Папка открыта", cx);
+                                                }),
+                                        )
+                                }),
+                            )
+                            .description(
+                                "Здесь хранятся ключи идентификации, история чатов, медиа и настройки.",
+                            )
+                            .keywords([
+                                "папка",
+                                "путь",
+                                "директория",
+                                "хранилище",
+                                "folder",
+                                "path",
+                                "appdata",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Очистить кэш",
+                                SettingField::render(|_, _, _| {
+                                    Button::new("btn-quick-clear-cache")
+                                        .outline()
+                                        .label("Очистить кэш…")
+                                        .on_click(|_, window, cx| {
+                                            let dir = glyph_core::data_dir();
+                                            let report = glyph_core::clear_cache(&dir);
+                                            let freed_str = glyph_core::format_bytes(report.freed_bytes);
+                                            window.push_notification(
+                                                format!(
+                                                    "Кэш очищен: освобождено {freed_str} ({} файлов)",
+                                                    report.deleted_files
+                                                ),
+                                                cx,
+                                            );
+                                        })
+                                }),
+                            )
+                            .description(
+                                "Удаляет загруженные медиавложения и обновления. Ваши переписки, контакты и аккаунт сохранятся.",
+                            )
+                            .keywords([
+                                "кэш",
+                                "очистка",
+                                "медиа",
+                                "память",
+                                "вложения",
+                                "cache",
+                                "clean",
+                                "clear",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Очистить папку данных",
+                                SettingField::render({
+                                    let commands = commands.clone();
+                                    move |_, _, _| {
+                                        let commands = commands.clone();
+                                        Button::new("btn-open-clear-data-dialog")
+                                            .danger()
+                                            .label("Очистить данные…")
+                                            .icon(IconName::Trash)
                                             .on_click(move |_, window, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    path.clone(),
-                                                ));
-                                                window.push_notification("Путь скопирован", cx);
-                                            }),
-                                    )
-                            }),
-                        )
-                        .description(
-                            "Здесь хранятся ключи идентификации, история чатов, медиа и настройки.",
-                        )
-                        .keywords([
-                            "папка",
-                            "путь",
-                            "директория",
-                            "хранилище",
-                            "folder",
-                            "path",
-                        ]),
-                    ),
+                                                open_clear_data_dialog(window, cx, commands.clone());
+                                            })
+                                    }
+                                }),
+                            )
+                            .description(
+                                "Очистка папки appdata/glyph или полный сброс аккаунта, истории сообщений и настроек.",
+                            )
+                            .keywords([
+                                "очистка",
+                                "сброс",
+                                "удалить",
+                                "данные",
+                                "appdata",
+                                "glyph",
+                                "reset",
+                                "clear",
+                                "wipe",
+                            ]),
+                        ),
                 )
                 .group(
                     SettingGroup::new()

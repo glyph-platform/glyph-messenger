@@ -66,6 +66,33 @@ fn main() {
         )
         .init();
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--clear-data" || a == "--clean-data") {
+        let dir = glyph_core::data_dir();
+        eprintln!("Clearing Glyph data directory: {}", dir.display());
+        let report = glyph_core::clear_all_data(&dir);
+        eprintln!(
+            "Data directory cleared: freed {}, removed {} files",
+            glyph_core::format_bytes(report.freed_bytes),
+            report.deleted_files
+        );
+        if args.iter().any(|a| a == "--exit") {
+            return;
+        }
+    } else if args.iter().any(|a| a == "--clear-cache" || a == "--clean-cache") {
+        let dir = glyph_core::data_dir();
+        eprintln!("Clearing Glyph cache in: {}", dir.display());
+        let report = glyph_core::clear_cache(&dir);
+        eprintln!(
+            "Cache cleared: freed {}, removed {} files",
+            glyph_core::format_bytes(report.freed_bytes),
+            report.deleted_files
+        );
+        if args.iter().any(|a| a == "--exit") {
+            return;
+        }
+    }
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("glyph-net")
