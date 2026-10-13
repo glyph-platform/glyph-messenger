@@ -258,8 +258,8 @@ pub struct AudioDevicesState {
 impl Default for AudioDevicesState {
     fn default() -> Self {
         Self {
-            inputs: vec![("default".into(), "РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (СЃРёСЃС‚РµРјРЅРѕРµ)".into())],
-            outputs: vec![("default".into(), "РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (СЃРёСЃС‚РµРјРЅРѕРµ)".into())],
+            inputs: vec![("default".into(), "По умолчанию (системное)".into())],
+            outputs: vec![("default".into(), "По умолчанию (системное)".into())],
             is_loading: false,
             loaded_once: false,
         }
@@ -301,7 +301,7 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
                         in_opts.push((dev.id.into(), dev.name.into()));
                     }
                     if in_opts.is_empty() {
-                        in_opts.push(("default".into(), "РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (СЃРёСЃС‚РµРјРЅРѕРµ)".into()));
+                        in_opts.push(("default".into(), "По умолчанию (системное)".into()));
                     }
 
                     let mut out_opts: Vec<(SharedString, SharedString)> = Vec::new();
@@ -309,7 +309,7 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
                         out_opts.push((dev.id.into(), dev.name.into()));
                     }
                     if out_opts.is_empty() {
-                        out_opts.push(("default".into(), "РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (СЃРёСЃС‚РµРјРЅРѕРµ)".into()));
+                        out_opts.push(("default".into(), "По умолчанию (системное)".into()));
                     }
 
                     (in_opts, out_opts)
@@ -326,7 +326,7 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
                 {
                     inputs.push((
                         saved_prefs.audio_input_device.clone().into(),
-                        format!("{} (РЅРµ РїРѕРґРєР»СЋС‡РµРЅРѕ)", saved_prefs.audio_input_device).into(),
+                        format!("{} (не подключено)", saved_prefs.audio_input_device).into(),
                     ));
                 }
                 if saved_prefs.audio_output_device != "default"
@@ -334,7 +334,7 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
                 {
                     outputs.push((
                         saved_prefs.audio_output_device.clone().into(),
-                        format!("{} (РЅРµ РїРѕРґРєР»СЋС‡РµРЅРѕ)", saved_prefs.audio_output_device).into(),
+                        format!("{} (не подключено)", saved_prefs.audio_output_device).into(),
                     ));
                 }
 
