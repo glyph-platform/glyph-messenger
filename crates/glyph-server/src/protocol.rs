@@ -110,15 +110,29 @@ impl ServerProtocol {
                 let subscriber_ep = env.sender;
                 let push_tx = tx.clone();
                 let push_task = tokio::spawn(async move {
-                    while let Ok(saved) = push_sub.recv().await {
-                        if saved.sender == subscriber_ep {
-                            continue;
-                        }
-                        if let Ok((_, bytes)) =
-                            push_identity.sign_envelope(Payload::ServerEnvelope(saved))
-                            && push_tx.send(bytes).await.is_err()
-                        {
-                            break;
+                    loop {
+                        match push_sub.recv().await {
+                            Ok(saved) => {
+                                if saved.sender == subscriber_ep {
+                                    continue;
+                                }
+                                if let Ok((_, bytes)) =
+                                    push_identity.sign_envelope(Payload::ServerEnvelope(saved))
+                                    && push_tx.send(bytes).await.is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(missed)) => {
+                                warn!(
+                                    subscriber = %subscriber_ep,
+                                    missed,
+                                    "push subscriber lagged behind, continuing to receive newer envelopes"
+                                );
+                            }
+                            Err(broadcast::error::RecvError::Closed) => {
+                                break;
+                            }
                         }
                     }
                 });
@@ -227,5 +241,32 @@ impl ProtocolHandler for ServerProtocol {
             }
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_broadcast_lagged_recovers() {
+        let (tx, mut rx) = broadcast::channel::<u32>(2);
+
+        // Fill capacity and overflow it
+        assert!(tx.send(1).is_ok());
+        assert!(tx.send(2).is_ok());
+        assert!(tx.send(3).is_ok()); // message 1 is now overwritten
+
+        // First recv will return Lagged(1)
+        match rx.recv().await {
+            Err(broadcast::error::RecvError::Lagged(missed)) => {
+                assert_eq!(missed, 1);
+            }
+            other => panic!("expected Lagged, got {other:?}"),
+        }
+
+        // Subsequent recv should successfully deliver message 2
+        assert_eq!(rx.recv().await.unwrap(), 2);
+        assert_eq!(rx.recv().await.unwrap(), 3);
     }
 }
