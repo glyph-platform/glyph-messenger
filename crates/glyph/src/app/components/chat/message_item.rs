@@ -1,5 +1,10 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use tokio::sync::mpsc;
+
 use glyph_core::{
-    AppCommand, MessageRecord, MessageStatus, downloads_glyph_dir, is_image_attachment,
+    AppCommand, ContactRecord, MessageRecord, MessageStatus, downloads_glyph_dir,
+    is_image_attachment,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::attachment::{
@@ -14,7 +19,7 @@ use gpui_kit::component::message::{
 };
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px,
 };
 
@@ -36,32 +41,33 @@ pub fn split_url_punctuation(word: &str) -> (&str, &str) {
     (trimmed, suffix)
 }
 
-impl GlyphApp {
-    pub fn render_message_item(
-        &self,
-        msg: &MessageRecord,
-        show_header: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let mine = msg.outgoing;
-        let sender = if mine {
-            "Вы".to_string()
-        } else {
-            self.contacts
-                .iter()
-                .find(|c| c.endpoint_id == msg.sender)
-                .map(|c| c.display_name.clone())
-                .unwrap_or_else(|| msg.sender.fmt_short())
-        };
+pub fn render_message_row(
+    msg: &MessageRecord,
+    show_header: bool,
+    contacts: &[ContactRecord],
+    media: &HashMap<[u8; 32], PathBuf>,
+    commands: &mpsc::Sender<AppCommand>,
+    cx: &App,
+) -> AnyElement {
+    let mine = msg.outgoing;
+    let sender = if mine {
+        "Вы".to_string()
+    } else {
+        contacts
+            .iter()
+            .find(|c| c.endpoint_id == msg.sender)
+            .map(|c| c.display_name.clone())
+            .unwrap_or_else(|| msg.sender.fmt_short())
+    };
 
-        let alignment = if mine { MessageAlignment::End } else { MessageAlignment::Start };
-        let mut bubble = Bubble::new()
-            .alignment(alignment)
-            .with_variant(if mine {
-                BubbleVariant::Tinted
-            } else {
-                BubbleVariant::Secondary
-            });
+    let alignment = if mine { MessageAlignment::End } else { MessageAlignment::Start };
+    let mut bubble = Bubble::new()
+        .alignment(alignment)
+        .with_variant(if mine {
+            BubbleVariant::Tinted
+        } else {
+            BubbleVariant::Secondary
+        });
 
         let mut first_url = None;
         let is_short_text = msg.attachments.is_empty()
@@ -73,7 +79,7 @@ impl GlyphApp {
 
         let time_str = format_message_time(msg.timestamp_ms);
 
-        let status_icon_widget = |mine: bool, status: MessageStatus, cx: &Context<GlyphApp>| {
+        let status_icon_widget = |mine: bool, status: MessageStatus, cx: &App| {
             if !mine {
                 return None;
             }
@@ -158,7 +164,7 @@ impl GlyphApp {
 
             // Render attachments
             for att in &msg.attachments {
-                let path = self.media.get(&att.blob_hash.0).cloned().or_else(|| {
+                let path = media.get(&att.blob_hash.0).cloned().or_else(|| {
                     let dl_dir = downloads_glyph_dir();
                     let candidate = dl_dir.join(&att.name);
                     if candidate.exists() { Some(candidate) } else { None }
@@ -255,7 +261,7 @@ impl GlyphApp {
         let chat_id = msg.chat_id;
         let message_id = msg.id;
         let body_for_copy = msg.body.clone();
-        let commands = self.commands.clone();
+        let commands_for_menu = commands.clone();
         let is_failed = msg.status == MessageStatus::Failed;
 
         let bubble_container = div()
@@ -287,7 +293,7 @@ impl GlyphApp {
                     );
                 }
                 if is_failed {
-                    let cmd = commands.clone();
+                    let cmd = commands_for_menu.clone();
                     m = m.item(
                         PopupMenuItem::new("Повторить отправку")
                             .icon(IconName::RefreshCw)
@@ -321,7 +327,7 @@ impl GlyphApp {
         }
 
         if mine && is_failed {
-            let cmd = self.commands.clone();
+            let cmd = commands.clone();
             let failed_footer = h_flex()
                 .gap_2()
                 .items_center()
@@ -350,5 +356,23 @@ impl GlyphApp {
         }
 
         msg_el.into_any_element()
+}
+
+impl GlyphApp {
+    #[allow(dead_code)]
+    pub fn render_message_item(
+        &self,
+        msg: &MessageRecord,
+        show_header: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        render_message_row(
+            msg,
+            show_header,
+            &self.contacts,
+            &self.media,
+            &self.commands,
+            cx,
+        )
     }
 }
