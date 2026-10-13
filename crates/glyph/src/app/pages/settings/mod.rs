@@ -1,3 +1,13 @@
+pub mod audio_fields;
+pub mod builder;
+pub mod ffmpeg_panel;
+pub mod updater_field;
+
+#[allow(unused_imports)]
+pub use audio_fields::MicMeterView;
+#[allow(unused_imports)]
+pub use builder::settings_ui;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
@@ -93,7 +103,7 @@ impl GlyphApp {
             .size_full()
             .flex_1()
             .overflow_hidden()
-            .child(crate::prefs::settings_ui(self.commands.clone(), cx));
+            .child(self::settings_ui(self.commands.clone(), cx));
 
         let content = v_flex()
             .size_full()

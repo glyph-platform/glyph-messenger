@@ -6,14 +6,14 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{
-    ClipboardItem, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    img, prelude::*, px,
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::*, px,
 };
 
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    pub fn render_chat_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_chat_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(active_chat) = self.active_chat() else {
             return div().into_any_element();
         };
@@ -151,21 +151,10 @@ impl GlyphApp {
                         }
                     }))
                     .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(38.))
-                            .child(if let Some(path) = peer_avatar {
-                                div()
-                                    .size_full()
-                                    .rounded_full()
-                                    .overflow_hidden()
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .child(img(path).size_full())
-                                    .into_any_element()
-                            } else {
-                                Avatar::new().name(title.clone()).size(px(38.)).into_any_element()
-                            }),
+                        Avatar::new()
+                            .name(title.clone())
+                            .with_size(px(38.))
+                            .when_some(peer_avatar, |a, p| a.src(p)),
                     )
                     .child(
                         v_flex()
@@ -203,7 +192,7 @@ impl GlyphApp {
                                     "Голосовой звонок (Ctrl+Shift+E)"
                                 } else {
                                     "Показать окно звонка"
-                                })
+                                } )
                                 .on_click(cx.listener(|this, _, _, cx| this.start_call(false, cx))),
                         )
                         .child(
@@ -215,7 +204,7 @@ impl GlyphApp {
                                     "Видеозвонок"
                                 } else {
                                     "Показать окно звонка"
-                                })
+                                } )
                                 .on_click(cx.listener(|this, _, _, cx| this.start_call(true, cx))),
                         )
                     })

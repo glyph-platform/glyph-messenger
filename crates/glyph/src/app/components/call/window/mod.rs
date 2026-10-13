@@ -1,0 +1,196 @@
+pub mod audio;
+pub mod helpers;
+pub mod video;
+
+#[allow(unused_imports)]
+pub use helpers::*;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use glyph_core::{AppCommand, CallPhase};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Icon, Root, StyledExt, TitleBar, h_flex, v_flex};
+use gpui_kit::{
+    App, Bounds, Context, Entity, IntoElement, ParentElement, Render, RenderImage, Styled,
+    Subscription, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px,
+};
+use image::{Frame, RgbaImage};
+use tokio::sync::mpsc;
+
+#[derive(Clone)]
+pub struct CallViewModel {
+    pub phase: CallPhase,
+    pub peer_name: String,
+    pub peer_short: String,
+    pub peer_avatar: Option<PathBuf>,
+    pub elapsed_seconds: u64,
+    pub local_camera_enabled: bool,
+    pub ended_message: Option<String>,
+    pub commands: mpsc::Sender<AppCommand>,
+    pub remote_video: Option<Arc<RenderImage>>,
+    pub stats: Option<glyph_protocol::CallMediaStats>,
+}
+
+impl CallViewModel {
+    pub fn update_remote_frame(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+        if let Some(img) = RgbaImage::from_raw(width, height, rgba) {
+            let frame = Frame::new(img);
+            let render_img = RenderImage::new(vec![frame]);
+            self.remote_video = Some(Arc::new(render_img));
+        }
+    }
+}
+
+pub struct CallView {
+    pub model: Entity<CallViewModel>,
+    _observe_sub: Subscription,
+    _timer_task: Option<gpui_kit::Task<()>>,
+}
+
+impl CallView {
+    pub fn new(model: Entity<CallViewModel>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let observe_sub = cx.observe(&model, |this, model, cx| {
+            let phase = model.read(cx).phase.clone();
+            if matches!(phase, CallPhase::Active { .. }) && this._timer_task.is_none() {
+                this.start_timer(cx);
+            } else if !matches!(phase, CallPhase::Active { .. }) {
+                this._timer_task = None;
+            }
+            cx.notify();
+        });
+
+        let mut view = Self { model, _observe_sub: observe_sub, _timer_task: None };
+
+        if matches!(view.model.read(cx).phase, CallPhase::Active { .. }) {
+            view.start_timer(cx);
+        }
+
+        view
+    }
+
+    fn start_timer(&mut self, cx: &mut Context<Self>) {
+        self._timer_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let active = this.update(cx, |this, cx| {
+                    if matches!(this.model.read(cx).phase, CallPhase::Active { .. }) {
+                        this.model.update(cx, |m, cx| {
+                            m.elapsed_seconds += 1;
+                            cx.notify();
+                        });
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !active.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+}
+
+impl Render for CallView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_video = self.model.read(cx).phase.is_video();
+        let cmd = self.model.read(cx).commands.clone();
+        let phase = self.model.read(cx).phase.clone();
+
+        let title_str = if is_video {
+            "GLYPH · ВИДЕОЗВОНОК"
+        } else {
+            "GLYPH · АУДИОЗВОНОК"
+        };
+
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                TitleBar::new()
+                    .on_close_window(move |_, window, _| {
+                        match &phase {
+                            CallPhase::Incoming { .. } => {
+                                let _ = cmd.try_send(AppCommand::RejectCall);
+                            }
+                            CallPhase::Outgoing { .. } | CallPhase::Active { .. } => {
+                                let _ = cmd.try_send(AppCommand::HangupCall);
+                            }
+                            _ => {}
+                        }
+                        window.remove_window();
+                    })
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .h_full()
+                            .items_center()
+                            .px_3()
+                            .gap_2()
+                            .child(
+                                Icon::new(if is_video { IconName::Video } else { IconName::Phone })
+                                    .size(px(14.))
+                                    .text_color(cx.theme().primary),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().primary)
+                                    .child(title_str),
+                            ),
+                    ),
+            )
+            .child(if is_video {
+                self.render_video_call(window, cx)
+            } else {
+                self.render_audio_call(window, cx)
+            })
+            .children(Root::render_notification_layer(window, cx))
+    }
+}
+
+pub fn open_call_window(
+    cx: &mut App,
+    model: Entity<CallViewModel>,
+) -> gpui_kit::Result<WindowHandle<Root>> {
+    let is_video = model.read(cx).phase.is_video();
+    let (width, height) = if is_video { (px(760.), px(540.)) } else { (px(440.), px(540.)) };
+    let bounds = Bounds::centered(None, gpui_kit::size(width, height), cx);
+    let min_size = if is_video {
+        gpui_kit::size(px(520.), px(420.))
+    } else {
+        gpui_kit::size(px(360.), px(460.))
+    };
+
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(min_size),
+            ..TitleBar::window_options()
+        },
+        |window, cx| {
+            crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
+            let model_clone = model.clone();
+            window.on_window_should_close(cx, move |_, cx| {
+                let m = model_clone.read(cx);
+                match &m.phase {
+                    CallPhase::Incoming { .. } => {
+                        let _ = m.commands.try_send(AppCommand::RejectCall);
+                    }
+                    CallPhase::Outgoing { .. } | CallPhase::Active { .. } => {
+                        let _ = m.commands.try_send(AppCommand::HangupCall);
+                    }
+                    _ => {}
+                }
+                true
+            });
+            let view = cx.new(|cx| CallView::new(model, window, cx));
+            window.activate_window();
+            cx.new(|cx| Root::new(view, window, cx))
+        },
+    )
+}

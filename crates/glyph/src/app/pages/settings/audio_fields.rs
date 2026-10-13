@@ -1,0 +1,386 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::{
+    AnyElement, App, Context, IntoElement, ParentElement, Render, Styled, Window, div,
+    prelude::*, px,
+};
+
+use crate::prefs::{
+    AudioTestState, Preferences, set_mic_loopback, trigger_mic_test, trigger_output_test,
+};
+
+/// Visual audio volume meter component for microphone level testing.
+pub struct MicMeterView {
+    pub level: f32,
+    pub is_ready: bool,
+}
+
+impl Render for MicMeterView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let level = self.level.clamp(0.0, 1.0);
+        let theme = cx.theme();
+        let is_testing = AudioTestState::global(cx).is_testing_mic;
+        let is_ready = self.is_ready && is_testing;
+
+        v_flex()
+            .gap_1()
+            .w_full()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if is_testing {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(if !is_testing {
+                                "Уровень сигнала:"
+                            } else if is_ready {
+                                "Говорите в микрофон:"
+                            } else {
+                                "Подключение микрофона…"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(if !is_testing || !is_ready {
+                                theme.muted_foreground
+                            } else if level > 0.85 {
+                                theme.danger
+                            } else if level > 0.05 {
+                                theme.chart_bullish
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(if is_testing && !is_ready {
+                                "⋯".to_string()
+                            } else {
+                                format!("{:.0}%", level * 100.0)
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(theme.muted.opacity(0.4))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .w(gpui_kit::relative(if is_testing && !is_ready { 0.05 } else { level }))
+                            .bg(if !is_testing {
+                                theme.muted.opacity(0.3)
+                            } else if !is_ready {
+                                theme.primary.opacity(0.5)
+                            } else if level > 0.85 {
+                                theme.danger
+                            } else if level > 0.60 {
+                                theme.chart_bullish
+                            } else {
+                                theme.primary
+                            }),
+                    ),
+            )
+    }
+}
+
+pub(crate) fn render_output_test_field(cx: &App) -> AnyElement {
+    let state = AudioTestState::global(cx);
+    let is_testing = state.is_testing_output;
+    let is_playing = state.is_output_playing;
+    let theme = cx.theme();
+
+    h_flex()
+        .gap_3()
+        .items_center()
+        .child(
+            if is_testing {
+                Button::new("btn-stop-audio-test")
+                    .danger()
+                    .icon(IconName::VolumeX)
+                    .label("Остановить")
+                    .on_click(|_, window, cx| {
+                        trigger_output_test(window, cx);
+                    })
+            } else {
+                Button::new("btn-play-audio-test")
+                    .outline()
+                    .icon(IconName::Volume2)
+                    .label("Проверить звук")
+                    .on_click(|_, window, cx| {
+                        trigger_output_test(window, cx);
+                    })
+            },
+        )
+        .when(is_testing, |this| {
+            if is_playing {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.primary)
+                        .child("Воспроизведение…"),
+                )
+            } else {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("Подключение динамиков…"),
+                )
+            }
+        })
+        .into_any_element()
+}
+
+pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
+    let (is_testing, loopback, level, existing_meter) = {
+        let state = AudioTestState::global(cx);
+        (
+            state.is_testing_mic,
+            state.mic_loopback,
+            state.mic_level.clamp(0.0, 1.0),
+            state.mic_meter.clone(),
+        )
+    };
+
+    let meter = if let Some(existing) = existing_meter {
+        existing
+    } else {
+        let m = cx.new(|_| MicMeterView { level, is_ready: false });
+        AudioTestState::global_mut(cx).mic_meter = Some(m.clone());
+        m
+    };
+
+    let theme = cx.theme();
+
+    v_flex()
+        .gap_3()
+        .w_full()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .child(
+                    if is_testing {
+                        Button::new("btn-stop-mic-test")
+                            .danger()
+                            .icon(IconName::MicOff)
+                            .label("Остановить")
+                            .on_click(|_, window, cx| {
+                                trigger_mic_test(window, cx);
+                            })
+                    } else {
+                        Button::new("btn-start-mic-test")
+                            .primary()
+                            .icon(IconName::Mic)
+                            .label("Проверить микрофон")
+                            .on_click(|_, window, cx| {
+                                trigger_mic_test(window, cx);
+                            })
+                    },
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Checkbox::new("chk-mic-loopback")
+                                .checked(loopback)
+                                .on_click(|checked, _, cx| {
+                                    set_mic_loopback(*checked, cx);
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Слышать себя"),
+                        ),
+                ),
+        )
+        .child(meter)
+        .into_any_element()
+}
+
+pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let prefs = Preferences::global(cx);
+    let channels_mode = prefs.audio_channels;
+    let quality_mode = prefs.audio_quality;
+    let video_mode = prefs.video_quality;
+    let pipeline = &prefs.ffmpeg_filters;
+    let is_ref = pipeline.is_reference();
+
+    let channels_count = channels_mode.channels();
+    let audio_bitrate = quality_mode.bitrate_bps(channels_count) / 1000;
+    let (video_w, video_h) = video_mode.dimensions();
+    let video_bitrate = video_mode.target_bitrate_kbps();
+
+    v_flex()
+        .w_full()
+        .gap_2_5()
+        .child(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .child(
+                    // Audio telemetry card
+                    v_flex()
+                        .flex_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .bg(theme.muted.opacity(0.35))
+                        .border_1()
+                        .border_color(theme.border)
+                        .gap_1_5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(theme.foreground)
+                                        .child("Исходящее аудио"),
+                                )
+                                .child(
+                                    div()
+                                        .px_1_5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(theme.primary.opacity(0.12))
+                                        .text_xs()
+                                        .text_color(theme.primary)
+                                        .child(format!("{audio_bitrate} кбит/с")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "Каналы: {} · Дискретизация: 48 кГц",
+                                    if channels_count >= 2 { "Стерео (2 кан.)" } else { "Моно (1 кан.)" }
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Кодек: Opus (RFC 6716 · 20 мс)"),
+                        ),
+                )
+                .child(
+                    // Video telemetry card
+                    v_flex()
+                        .flex_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .bg(theme.muted.opacity(0.35))
+                        .border_1()
+                        .border_color(theme.border)
+                        .gap_1_5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(theme.foreground)
+                                        .child("Исходящее видео"),
+                                )
+                                .child(
+                                    div()
+                                        .px_1_5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(theme.chart_bullish.opacity(0.12))
+                                        .text_xs()
+                                        .text_color(theme.chart_bullish)
+                                        .child(format!("{video_w}x{video_h}")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("Кадры: 30 FPS · Битрейт: до {video_bitrate} кбит/с")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Кодек: OpenH264 / VP8 (Hardware)"),
+                        ),
+                ),
+        )
+        .child(
+            // Filtergraph bar
+            h_flex()
+                .w_full()
+                .p_2_5()
+                .rounded(theme.radius)
+                .bg(theme.background)
+                .border_1()
+                .border_color(theme.border)
+                .items_center()
+                .justify_between()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(theme.muted_foreground)
+                                .child("FFmpeg цепочка:"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if pipeline.enabled { theme.foreground } else { theme.muted_foreground })
+                                .child(pipeline.to_filtergraph_desc()),
+                        ),
+                )
+                .child(
+                    if is_ref {
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(theme.chart_bullish.opacity(0.12))
+                            .text_xs()
+                            .font_medium()
+                            .text_color(theme.chart_bullish)
+                            .child("Эталонный профиль")
+                    } else {
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(theme.primary.opacity(0.12))
+                            .text_xs()
+                            .font_medium()
+                            .text_color(theme.primary)
+                            .child("Пользовательский")
+                    },
+                ),
+        )
+        .into_any_element()
+}

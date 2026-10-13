@@ -2,12 +2,12 @@ use glyph_core::{AppCommand, CallPhase};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
-use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    pub fn render_call_indicator(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_call_indicator(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.call.is_idle() {
             return div().into_any_element();
         }

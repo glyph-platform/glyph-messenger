@@ -3,13 +3,13 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
-use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
-use crate::app::components::message_item::format_size;
+use super::message_item::format_size;
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    pub fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_composer(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_text = !self.composer.read(cx).value().trim().is_empty();
         let has_attachment = self.pending_attachment.is_some();
         let can_send = has_text || has_attachment;
@@ -108,5 +108,6 @@ impl GlyphApp {
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
             )
+            .into_any_element()
     }
 }

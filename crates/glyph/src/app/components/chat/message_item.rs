@@ -14,8 +14,8 @@ use gpui_kit::component::message::{
 };
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
 use gpui_kit::{
-    ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, img, prelude::*, px,
+    AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px,
 };
 
 use crate::app::state::{GlyphApp, format_message_time};
@@ -30,7 +30,7 @@ pub fn format_size(n: u64) -> String {
     }
 }
 
-fn split_url_punctuation(word: &str) -> (&str, &str) {
+pub fn split_url_punctuation(word: &str) -> (&str, &str) {
     let trimmed = word.trim_end_matches(&[',', '.', '!', '?', ';', ':', ')', ']', '}'][..]);
     let suffix = &word[trimmed.len()..];
     (trimmed, suffix)
@@ -42,7 +42,7 @@ impl GlyphApp {
         msg: &MessageRecord,
         show_header: bool,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let mine = msg.outgoing;
         let sender = if mine {
             "Вы".to_string()
@@ -194,7 +194,7 @@ impl GlyphApp {
                                     Icon::new(IconName::Image)
                                         .small()
                                         .text_color(cx.theme().primary),
-                                ))
+                                 ))
                                 .content(
                                     AttachmentContent::new()
                                         .title(AttachmentTitle::new(att.name.clone()))
@@ -349,6 +349,6 @@ impl GlyphApp {
             );
         }
 
-        msg_el
+        msg_el.into_any_element()
     }
 }
