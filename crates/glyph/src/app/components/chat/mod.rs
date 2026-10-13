@@ -133,7 +133,7 @@ impl GlyphApp {
         )
         .size_full()
         .with_jump_button_label("К последним сообщениям")
-        .with_row_style(StyleRefinement::default().pb_2())
+        .with_row_style(StyleRefinement::default().px_4().pb_2())
         .with_bottom_fade(cx.theme().background);
 
         div()

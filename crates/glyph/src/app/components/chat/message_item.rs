@@ -10,7 +10,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::attachment::{
     Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
-use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::bubble::{Bubble, BubbleVariant};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
@@ -20,7 +19,7 @@ use gpui_kit::component::message::{
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px,
+    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px, relative,
 };
 
 use crate::app::state::{GlyphApp, format_message_time};
@@ -103,6 +102,7 @@ pub fn render_message_row(
                 .items_center()
                 .gap_1()
                 .flex_shrink_0()
+                .pr(px(6.))
                 .child(
                     div()
                         .text_xs()
@@ -246,6 +246,7 @@ pub fn render_message_row(
                 .items_center()
                 .gap_1()
                 .pt_1()
+                .pr(px(4.))
                 .child(
                     div()
                         .text_xs()
@@ -313,8 +314,42 @@ pub fn render_message_row(
             .content(MessageContent::new().child(bubble_container));
 
         if show_header && !mine {
+            let peer_avatar = contacts
+                .iter()
+                .find(|c| c.endpoint_id == msg.sender)
+                .and_then(|c| c.avatar_hash.and_then(|h| media.get(&h.0).cloned()));
+
+            let avatar_el: AnyElement = if let Some(src) = peer_avatar {
+                img(src)
+                    .size(px(24.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .into_any_element()
+            } else {
+                let initial = sender.chars().next().unwrap_or('?').to_uppercase().to_string();
+                div()
+                    .size(px(24.))
+                    .rounded_full()
+                    .bg(cx.theme().primary.opacity(0.15))
+                    .border_1()
+                    .border_color(cx.theme().border.opacity(0.4))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .line_height(relative(1.0))
+                            .text_color(cx.theme().primary)
+                            .child(initial),
+                    )
+                    .into_any_element()
+            };
+
             msg_el = msg_el
-                .avatar(Avatar::new().name(sender.clone()).small())
+                .avatar(avatar_el)
                 .header(
                     MessageHeader::new().child(
                         div()

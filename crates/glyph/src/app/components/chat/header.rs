@@ -1,13 +1,12 @@
 use glyph_core::{ChatKind, PresenceStatus};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, prelude::*, px,
+    Styled, div, img, prelude::*, px, relative,
 };
 
 use crate::app::state::GlyphApp;
@@ -69,8 +68,19 @@ impl GlyphApp {
             h_flex()
                 .gap_1_5()
                 .items_center()
-                .child(div().size(px(6.)).rounded_full().bg(peer_dot_color))
-                .child(div().text_xs().text_color(peer_dot_color).child(peer_status_text))
+                .child(
+                    div()
+                        .size(px(6.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(peer_dot_color),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(peer_dot_color)
+                        .child(peer_status_text),
+                )
                 .into_any_element()
         } else {
             div()
@@ -127,6 +137,40 @@ impl GlyphApp {
         let app_view = cx.entity().clone();
         let maybe_peer = active_chat.peer;
 
+        let avatar_el = if let Some(src) = peer_avatar.clone() {
+            img(src)
+                .size(px(38.))
+                .rounded_full()
+                .flex_shrink_0()
+                .into_any_element()
+        } else {
+            let initial = title
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string();
+            div()
+                .size(px(38.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(cx.theme().primary.opacity(0.15))
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().primary)
+                        .line_height(relative(1.0))
+                        .child(initial),
+                )
+                .into_any_element()
+        };
+
         h_flex()
             .w_full()
             .min_w_0()
@@ -141,7 +185,6 @@ impl GlyphApp {
                 h_flex()
                     .id("chat-header-user-clickable")
                     .min_w_0()
-                    .flex_1()
                     .gap_3()
                     .items_center()
                     .cursor_pointer()
@@ -156,16 +199,12 @@ impl GlyphApp {
                             }
                         }
                     }))
-                    .child(
-                        Avatar::new()
-                            .name(title.clone())
-                            .with_size(px(38.))
-                            .when_some(peer_avatar, |a, p| a.src(p)),
-                    )
+                    .child(avatar_el)
                     .child(
                         v_flex()
                             .min_w_0()
-                            .flex_1()
+                            .items_start()
+                            .gap_0p5()
                             .child(
                                 h_flex()
                                     .min_w_0()
@@ -188,6 +227,7 @@ impl GlyphApp {
                     .flex_shrink_0()
                     .gap_1_5()
                     .items_center()
+                    .pr(px(16.))
                     .when(is_direct, |el| {
                         el.child(
                             Button::new("header-call-btn")
