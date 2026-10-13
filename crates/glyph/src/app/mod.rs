@@ -1,11 +1,13 @@
 pub mod actions;
 pub mod components;
 pub mod dialogs;
+pub mod mvi;
 pub mod pages;
 pub mod state;
 pub mod status;
 
 pub use actions::*;
+pub use mvi::*;
 pub use pages::*;
 pub use state::*;
 #[allow(unused_imports)]
@@ -14,7 +16,7 @@ pub use status::*;
 use glyph_core::Session;
 use gpui_kit::component::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
+    AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Window, WindowBounds, WindowOptions, prelude::*, px,
 };
 use tray_item::{IconSource, TrayItem};
@@ -23,17 +25,17 @@ pub fn hide_window(window: &Window) {
     #[cfg(target_os = "windows")]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(handle) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-                let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-                unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
-                        hwnd,
-                        windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
-                    );
-                }
-                return;
+        if let Ok(handle) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(win32) = handle.as_raw()
+        {
+            let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    hwnd,
+                    windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                );
             }
+            return;
         }
     }
 
@@ -44,23 +46,23 @@ pub fn restore_window(window: &mut Window) {
     #[cfg(target_os = "windows")]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(handle) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-                let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-                unsafe {
-                    if windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) != 0 {
-                        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
-                            hwnd,
-                            windows_sys::Win32::UI::WindowsAndMessaging::SW_RESTORE,
-                        );
-                    } else {
-                        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
-                            hwnd,
-                            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW,
-                        );
-                    }
-                    windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+        if let Ok(handle) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(win32) = handle.as_raw()
+        {
+            let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            unsafe {
+                if windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) != 0 {
+                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd,
+                        windows_sys::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                    );
+                } else {
+                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd,
+                        windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW,
+                    );
                 }
+                windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
             }
         }
     }
@@ -119,7 +121,7 @@ pub fn start(cx: &mut App, session: Session) {
                     crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
                     let mut app = GlyphApp::new(commands, window, cx);
                     app.subscribe_events(events, cx);
-                    app._tray = tray;
+                    app.set_tray(tray);
                     if crate::prefs::Preferences::global(cx).check_updates_on_startup {
                         crate::updater::trigger_check(window, cx);
                     }
@@ -163,17 +165,22 @@ impl Render for GlyphApp {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(
-                cx.listener(|this, _: &NewContact, window, cx| this.open_add_contact(window, cx)),
+                cx.listener(|this, _: &NewContact, window, cx| {
+                    this.dispatch(Intent::OpenAddContact, window, cx);
+                }),
             )
             .on_action(cx.listener(|this, _: &CopyTicket, window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(this.ticket.clone()));
-                window.push_notification("Пригласительный билет скопирован", cx);
+                this.dispatch(Intent::CopyTicket, window, cx);
             }))
             .on_action(
-                cx.listener(|this, _: &OpenProfile, window, cx| this.open_profile(window, cx)),
+                cx.listener(|this, _: &OpenProfile, window, cx| {
+                    this.dispatch(Intent::OpenProfile, window, cx);
+                }),
             )
             .on_action(
-                cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
+                cx.listener(|this, _: &OpenSettings, window, cx| {
+                    this.dispatch(Intent::ToggleSettings, window, cx);
+                }),
             )
             .on_action(
                 cx.listener(|this, _: &CloseSettings, window, cx| {
@@ -183,40 +190,48 @@ impl Render for GlyphApp {
                     {
                         return;
                     }
-                    if this.current_page == AppPage::FfmpegFilters {
-                        this.close_ffmpeg_filters(cx);
-                    } else {
-                        this.close_settings(cx);
-                    }
+                    this.dispatch(Intent::CloseActiveOverlayOrPage, window, cx);
                 }),
             )
             .on_action(
                 cx.listener(|this, _: &OpenFfmpegFilters, window, cx| {
-                    this.open_settings_page(crate::app::pages::settings::PAGE_FFMPEG, window, cx);
+                    this.dispatch(Intent::OpenFfmpegFilters, window, cx);
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &CloseFfmpegFilters, _, cx| {
-                    this.close_ffmpeg_filters(cx);
+                cx.listener(|this, _: &CloseFfmpegFilters, window, cx| {
+                    this.dispatch(Intent::CloseFfmpegFilters, window, cx);
                 }),
             )
-            .on_action(cx.listener(|this, _: &AttachFile, _, cx| this.pick_media(cx)))
-            .on_action(cx.listener(|this, _: &StartCall, _, cx| this.start_call(false, cx)))
+            .on_action(cx.listener(|this, _: &AttachFile, window, cx| {
+                this.dispatch(Intent::PickMedia, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StartCall, window, cx| {
+                this.dispatch(Intent::StartCall { video: false }, window, cx);
+            }))
             .on_action(
-                cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
+                cx.listener(|this, _: &NewGroup, window, cx| {
+                    this.dispatch(Intent::OpenNewGroup, window, cx);
+                }),
             )
             .on_action(
-                cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)),
+                cx.listener(|this, _: &FocusSearch, window, cx| {
+                    this.dispatch(Intent::FocusSearch, window, cx);
+                }),
             )
             .on_action(
-                cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)),
+                cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                    this.dispatch(Intent::ToggleSidebar, window, cx);
+                }),
             )
             .on_action(
-                cx.listener(|this, _: &NavigateBack, window, cx| this.navigate_back(window, cx)),
+                cx.listener(|this, _: &NavigateBack, window, cx| {
+                    this.dispatch(Intent::NavigateBack, window, cx);
+                }),
             )
             .on_action(
                 cx.listener(|this, _: &NavigateForward, window, cx| {
-                    this.navigate_forward(window, cx)
+                    this.dispatch(Intent::NavigateForward, window, cx);
                 }),
             )
             .child(self.render_title_bar(window, cx))

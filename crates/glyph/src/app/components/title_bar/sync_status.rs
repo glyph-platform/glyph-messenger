@@ -36,8 +36,7 @@ impl GlyphApp {
             .py_1()
             .cursor_pointer()
             .tooltip(sync_tooltip)
-            // .child(div().size(px(6.)).rounded_full().bg(sync_color))
-            .child(div().size(px(6.)).rounded_full().bg(cx.theme().red))
+            .child(div().size(px(6.)).rounded_full().bg(sync_color))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(sync_label))
     }
 }

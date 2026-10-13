@@ -160,13 +160,13 @@ impl GlyphApp {
         let name = self.profile.display_name.clone();
         let bio = self.profile.bio.clone();
         let current_status = UserStatus::from_str(&self.profile.status);
-        self.profile_name.update(cx, |s, cx| s.set_value(&name, window, cx));
-        self.profile_bio.update(cx, |s, cx| s.set_value(&bio, window, cx));
+        self.store.profile_name.update(cx, |s, cx| s.set_value(&name, window, cx));
+        self.store.profile_bio.update(cx, |s, cx| s.set_value(&bio, window, cx));
         let initial_avatar =
             self.profile.avatar_hash.as_ref().and_then(|h| self.media.get(&h.0).cloned());
-        let commands = self.commands.clone();
-        let name_input = self.profile_name.clone();
-        let bio_input = self.profile_bio.clone();
+        let commands = self.store.commands.clone();
+        let name_input = self.store.profile_name.clone();
+        let bio_input = self.store.profile_bio.clone();
 
         let profile_view = cx.new(|_| ProfileDialogView {
             name_input,

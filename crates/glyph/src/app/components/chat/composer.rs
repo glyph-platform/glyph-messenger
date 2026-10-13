@@ -10,7 +10,7 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     pub fn render_composer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let has_text = !self.composer.read(cx).value().trim().is_empty();
+        let has_text = !self.store.composer.read(cx).value().trim().is_empty();
         let has_attachment = self.pending_attachment.is_some();
         let can_send = has_text || has_attachment;
 
@@ -76,7 +76,7 @@ impl GlyphApp {
                                 .icon(IconName::Close)
                                 .tooltip("Удалить вложение")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.clear_pending_attachment(cx);
+                                    this.dispatch_no_win(crate::app::mvi::Intent::ClearPendingAttachment, cx);
                                 })),
                         ),
                 )
@@ -92,9 +92,11 @@ impl GlyphApp {
                             .ghost()
                             .icon(IconName::Paperclip)
                             .tooltip("Прикрепить файл (Ctrl+U)")
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_media(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch_no_win(crate::app::mvi::Intent::PickMedia, cx);
+                            })),
                     )
-                    .child(div().flex_1().min_w_0().child(Textarea::new(&self.composer)))
+                    .child(div().flex_1().min_w_0().child(Textarea::new(&self.store.composer)))
                     .child(
                         Button::new("send")
                             .when(can_send, |b| b.primary())
@@ -105,7 +107,9 @@ impl GlyphApp {
                             } else {
                                 "Напишите сообщение…"
                             })
-                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(crate::app::mvi::Intent::SendMessage { text: String::new() }, window, cx);
+                            })),
                     ),
             )
             .into_any_element()

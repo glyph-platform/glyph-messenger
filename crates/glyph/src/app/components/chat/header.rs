@@ -199,7 +199,9 @@ impl GlyphApp {
                                 } else {
                                     "Показать окно звонка"
                                 } )
-                                .on_click(cx.listener(|this, _, _, cx| this.start_call(false, cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dispatch_no_win(crate::app::mvi::Intent::StartCall { video: false }, cx);
+                                })),
                         )
                         .child(
                             Button::new("header-video-btn")
@@ -211,7 +213,9 @@ impl GlyphApp {
                                 } else {
                                     "Показать окно звонка"
                                 } )
-                                .on_click(cx.listener(|this, _, _, cx| this.start_call(true, cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dispatch_no_win(crate::app::mvi::Intent::StartCall { video: true }, cx);
+                                })),
                         )
                     })
                     .child(
@@ -222,10 +226,8 @@ impl GlyphApp {
                             .tooltip("Действия с чатом")
                             .dropdown_menu({
                                 let app = app_view.clone();
-                                let chat_for_info = chat_clone.clone();
                                 move |menu, _, _| {
                                     let app = app.clone();
-                                    let chat_del = chat_for_info.clone();
                                     let mut m = menu;
 
                                     if let Some(peer) = maybe_peer
@@ -236,10 +238,11 @@ impl GlyphApp {
                                             PopupMenuItem::new("Секретный P2P чат")
                                                 .icon(IconName::Lock)
                                                 .on_click(move |_, _, cx| {
-                                                    app_sec.update(cx, |this, _| {
-                                                        let _ = this
-                                                            .commands
-                                                            .try_send(glyph_core::AppCommand::StartSecretChat { peer });
+                                                    app_sec.update(cx, |this, cx| {
+                                                        this.dispatch_no_win(
+                                                            crate::app::mvi::Intent::StartSecretChatWithContact(peer),
+                                                            cx,
+                                                        );
                                                     });
                                                 }),
                                         );
@@ -247,24 +250,28 @@ impl GlyphApp {
 
                                     if is_direct {
                                         let app_p = app.clone();
+                                        let direct_peer = maybe_peer;
                                         m = m.item(
                                             PopupMenuItem::new("Профиль собеседника")
                                                 .icon(IconName::User)
                                                 .on_click(move |_, window, cx| {
                                                     app_p.update(cx, |this, cx| {
-                                                        this.open_peer_profile(window, cx);
+                                                        if let Some(peer) = direct_peer {
+                                                            this.dispatch(crate::app::mvi::Intent::OpenPeerProfile(peer), window, cx);
+                                                        } else {
+                                                            this.open_peer_profile(window, cx);
+                                                        }
                                                     });
                                                 }),
                                         );
                                     } else {
                                         let app_g = app.clone();
-                                        let c = chat_del.clone();
                                         m = m.item(
                                             PopupMenuItem::new("Информация о группе")
                                                 .icon(IconName::Users)
                                                 .on_click(move |_, window, cx| {
                                                     app_g.update(cx, |this, cx| {
-                                                        this.open_group_info(c.clone(), window, cx);
+                                                        this.dispatch(crate::app::mvi::Intent::OpenGroupInfo(chat_id), window, cx);
                                                     });
                                                 }),
                                         );
@@ -288,7 +295,7 @@ impl GlyphApp {
                                             .icon(IconName::Trash)
                                             .on_click(move |_, window, cx| {
                                                 app_d.update(cx, |this, cx| {
-                                                    this.confirm_delete_chat(chat_id, window, cx);
+                                                    this.dispatch(crate::app::mvi::Intent::ConfirmDeleteChat(chat_id), window, cx);
                                                 });
                                             }),
                                     )

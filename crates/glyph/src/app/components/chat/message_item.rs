@@ -371,7 +371,7 @@ impl GlyphApp {
             show_header,
             &self.contacts,
             &self.media,
-            &self.commands,
+            &self.store.commands,
             cx,
         )
     }

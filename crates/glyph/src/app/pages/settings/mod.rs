@@ -26,7 +26,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
-use crate::app::pages::AppPage;
+use crate::app::mvi::Intent;
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
@@ -36,34 +36,20 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::prefs::ensure_audio_devices_loaded(window, cx);
-        if page_ix != PAGE_AUDIO {
-            crate::prefs::stop_all_audio_tests(cx);
-        }
-        self.settings_selected_page = page_ix;
-        self.settings_nav_token = self.settings_nav_token.wrapping_add(1);
-        self.current_page = AppPage::Settings;
-        cx.notify();
+        self.dispatch(Intent::OpenSettingsPage(page_ix), window, cx);
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings_page(PAGE_APPEARANCE, window, cx);
+        self.dispatch(Intent::OpenSettings, window, cx);
     }
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if self.current_page == AppPage::Settings {
-            crate::prefs::stop_all_audio_tests(cx);
-            self.current_page = AppPage::Chats;
-            cx.notify();
-        }
+        self.dispatch_no_win(Intent::CloseSettings, cx);
     }
 
+    #[allow(dead_code)]
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current_page == AppPage::Settings {
-            self.close_settings(cx);
-        } else {
-            self.open_settings(window, cx);
-        }
+        self.dispatch(Intent::ToggleSettings, window, cx);
     }
 
     pub fn render_settings_page(
@@ -131,7 +117,7 @@ impl GlyphApp {
             .flex_1()
             .overflow_hidden()
             .child(self::settings_ui(
-                self.commands.clone(),
+                self.store.commands.clone(),
                 self.settings_selected_page,
                 self.settings_nav_token,
                 cx,

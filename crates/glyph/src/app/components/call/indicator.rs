@@ -1,4 +1,4 @@
-use glyph_core::{AppCommand, CallPhase};
+use glyph_core::CallPhase;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
@@ -72,7 +72,7 @@ impl GlyphApp {
                             .small()
                             .label("Окно звонка")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.focus_call_window(cx);
+                                this.dispatch_no_win(crate::app::mvi::Intent::FocusCallWindow, cx);
                             })),
                     )
                     .child(
@@ -81,8 +81,8 @@ impl GlyphApp {
                             .small()
                             .icon(action_icon)
                             .label(action_label)
-                            .on_click(cx.listener(|this, _, _, _| {
-                                let _ = this.commands.try_send(AppCommand::HangupCall);
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch_no_win(crate::app::mvi::Intent::HangupCall, cx);
                             })),
                     ),
             )

@@ -40,7 +40,7 @@ impl GlyphApp {
             && !crate::app::status::UserStatus::is_generic(&custom_status);
         let endpoint_full = peer_id.to_string();
         let has_contact = contact.is_some();
-        let commands = self.commands.clone();
+        let commands = self.store.commands.clone();
 
         window.open_dialog(cx, move |dialog, _, cx| {
             let (presence_color, presence_text) = match presence {

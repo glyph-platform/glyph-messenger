@@ -12,8 +12,8 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     pub fn open_add_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.ticket_input.clone();
-        let commands = self.commands.clone();
+        let input = self.store.ticket_input.clone();
+        let commands = self.store.commands.clone();
         let contacts = self.contacts.clone();
         input.update(cx, |s, cx| s.set_value("", window, cx));
         window.open_dialog(cx, move |dialog, _, cx| {

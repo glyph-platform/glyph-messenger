@@ -1,11 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use glyph_core::{
-    AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId, MessageRecord,
-    PresenceStatus, Profile,
-};
+use glyph_core::{AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId};
 use gpui_kit::component::Side;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -13,57 +10,32 @@ use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader,
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Entity, Focusable, Pixels, SharedString, Subscription, Window,
-    prelude::*, px,
+    App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px,
 };
 use tokio::sync::mpsc;
-use tray_item::TrayItem;
 
 use crate::app::components::sidebar::SidebarTab;
-use crate::app::pages::AppPage;
+use crate::app::mvi::{AppState, DialogKind, Effect, Intent, Store};
 use crate::app::status::UserStatus;
 use crate::call_window::{CallViewModel, open_call_window};
 
+/// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {
-    pub(crate) commands: mpsc::Sender<AppCommand>,
-    pub(crate) current_page: AppPage,
-    pub(crate) sidebar_tab: SidebarTab,
-    pub(crate) previous_page: Option<AppPage>,
-    pub(crate) ticket: String,
-    pub(crate) display_name: String,
-    pub(crate) endpoint_short: String,
-    pub(crate) endpoint_id: Option<EndpointId>,
-    pub(crate) chats: Vec<ChatRecord>,
-    pub(crate) contacts: Vec<ContactRecord>,
-    pub(crate) messages: Vec<MessageRecord>,
-    pub(crate) messages_scroller: Entity<MessageScrollerState>,
-    pub(crate) active: Option<ChatId>,
-    pub(crate) search: Entity<InputState>,
-    pub(crate) composer: Entity<TextareaState>,
-    pub(crate) ticket_input: Entity<InputState>,
-    pub(crate) profile_name: Entity<InputState>,
-    pub(crate) profile_bio: Entity<InputState>,
-    pub(crate) group_title: Entity<InputState>,
-    pub(crate) status: SharedString,
-    pub(crate) user_status: UserStatus,
-    pub(crate) typing: Option<String>,
-    pub(crate) online: HashSet<EndpointId>,
-    pub(crate) profile: Profile,
-    pub(crate) data_dir: PathBuf,
-    pub(crate) media: HashMap<[u8; 32], PathBuf>,
-    pub(crate) pending_attachment: Option<PathBuf>,
-    pub(crate) sidebar_width: Pixels,
-    pub(crate) sidebar_collapsed: bool,
-    pub(crate) navigation_history: Vec<ChatId>,
-    pub(crate) navigation_index: usize,
-    pub(crate) call: CallPhase,
-    pub(crate) call_model: Entity<CallViewModel>,
-    pub(crate) call_window: Option<AnyWindowHandle>,
-    pub(crate) sync_status: glyph_core::SyncState,
-    pub settings_selected_page: usize,
-    pub settings_nav_token: usize,
-    pub(crate) _tray: Option<TrayItem>,
-    pub(crate) _subscriptions: Vec<Subscription>,
+    pub(crate) store: Store,
+}
+
+impl Deref for GlyphApp {
+    type Target = AppState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.store.state
+    }
+}
+
+impl DerefMut for GlyphApp {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.store.state
+    }
 }
 
 impl GlyphApp {
@@ -95,7 +67,7 @@ impl GlyphApp {
             window,
             |this, _state, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
-                    this.send(window, cx);
+                    this.dispatch(Intent::SendMessage { text: String::new() }, window, cx);
                 }
             },
         ));
@@ -132,51 +104,34 @@ impl GlyphApp {
         });
         let _ = commands.try_send(AppCommand::SetMediaConfig(prefs.media_config()));
 
-        Self {
+        let state = AppState {
+            sidebar_width,
+            ..Default::default()
+        };
+
+        let store = Store::new(
+            state,
             commands,
-            current_page: AppPage::Chats,
-            sidebar_tab: SidebarTab::Chats,
-            previous_page: None,
-            ticket: String::new(),
-            display_name: "anon".into(),
-            endpoint_short: String::new(),
-            endpoint_id: None,
-            chats: Vec::new(),
-            contacts: Vec::new(),
-            messages: Vec::new(),
-            messages_scroller,
-            active: None,
             search,
             composer,
+            messages_scroller,
             ticket_input,
             profile_name,
             profile_bio,
             group_title,
-            status: "Подключение…".into(),
-            user_status: UserStatus::Online,
-            typing: None,
-            online: HashSet::new(),
-            profile: Profile::default(),
-            data_dir: PathBuf::new(),
-            media: HashMap::new(),
-            pending_attachment: None,
-            sidebar_width,
-            sidebar_collapsed: false,
-            navigation_history: Vec::new(),
-            navigation_index: 0,
-            call: CallPhase::Idle,
             call_model,
-            call_window: None,
-            sync_status: glyph_core::SyncState::Offline,
-            settings_selected_page: 0,
-            settings_nav_token: 0,
-            _tray: None,
-            _subscriptions: subscriptions,
-        }
+            subscriptions,
+        );
+
+        Self { store }
     }
 
     pub fn has_tray(&self) -> bool {
-        self._tray.is_some()
+        self.store._tray.is_some()
+    }
+
+    pub fn set_tray(&mut self, tray: Option<tray_item::TrayItem>) {
+        self.store._tray = tray;
     }
 
     pub fn subscribe_events(
@@ -186,7 +141,11 @@ impl GlyphApp {
     ) {
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
-                let ok = this.update(cx, |this, cx| this.apply(event, cx)).is_ok();
+                let ok = this
+                    .update(cx, |this, cx| {
+                        this.dispatch_no_win(Intent::CoreEvent(event), cx);
+                    })
+                    .is_ok();
                 if !ok {
                     break;
                 }
@@ -195,513 +154,437 @@ impl GlyphApp {
         .detach();
     }
 
-    pub fn apply(&mut self, event: AppEvent, cx: &mut Context<Self>) {
+    /// Dispatches an Intent into the MVI Store, processes pure state transitions in the reducer,
+    /// executes all produced side effects, and notifies GPUI to rerender.
+    pub fn dispatch(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
+        let intent = match intent {
+            Intent::SendMessage { text } if text.is_empty() => {
+                let current_text = self.store.composer.read(cx).value().to_string();
+                Intent::SendMessage { text: current_text }
+            }
+            other => other,
+        };
+
+        // Handle specialized call media frame events directly
+        if let Intent::CoreEvent(ref ev) = intent {
+            self.handle_special_core_event(ev, cx);
+        }
+
+        let effects = self.store.process_intent(intent);
+        self.execute_effects(effects, Some(window), cx);
+        cx.notify();
+    }
+
+    /// Dispatches an Intent when a window reference is not available (e.g. background channel task).
+    pub fn dispatch_no_win(&mut self, intent: Intent, cx: &mut Context<Self>) {
+        if let Intent::CoreEvent(ref ev) = intent {
+            self.handle_special_core_event(ev, cx);
+        }
+
+        let effects = self.store.process_intent(intent);
+        self.execute_effects(effects, None, cx);
+        cx.notify();
+    }
+
+    fn handle_special_core_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
         match event {
-            AppEvent::Ready { ticket, profile, endpoint_id, data_dir } => {
-                self.ticket = ticket.to_string();
-                self.display_name = profile.display_name.clone();
-                self.user_status = UserStatus::from_str(&profile.status);
-                self.profile = profile;
-                self.endpoint_short = endpoint_id.fmt_short();
-                self.endpoint_id = Some(endpoint_id);
-                self.data_dir = data_dir;
-                self.status = "В сети · P2P".into();
-            }
-            AppEvent::Chats(chats) => {
-                self.chats = chats;
-                if let Some(active_id) = self.active {
-                    if !self.chats.iter().any(|c| c.id == active_id) {
-                        self.active = self.chats.first().map(|c| c.id);
-                        self.messages.clear();
-                        self.messages_scroller.update(cx, |state, cx| {
-                            state.reset(0, cx);
-                        });
-                        if let Some(new_id) = self.active {
-                            let _ = self.commands.try_send(AppCommand::OpenChat(new_id));
-                        }
-                    }
-                } else if let Some(first) = self.chats.first() {
-                    self.active = Some(first.id);
-                    if self.navigation_history.is_empty() {
-                        self.navigation_history.push(first.id);
-                        self.navigation_index = 0;
-                    }
-                    let _ = self.commands.try_send(AppCommand::OpenChat(first.id));
-                }
-            }
-            AppEvent::Contacts(contacts) => {
-                self.contacts = contacts;
-                self.online = self
-                    .contacts
-                    .iter()
-                    .filter(|c| {
-                        Some(c.endpoint_id) != self.endpoint_id
-                            && (c.presence == PresenceStatus::Online || c.presence == PresenceStatus::Busy)
-                    })
-                    .map(|c| c.endpoint_id)
-                    .collect();
-            }
-            AppEvent::Messages { chat_id, messages } => {
-                if self.active == Some(chat_id) {
-                    let count = messages.len();
-                    self.messages = messages;
-                    self.messages_scroller.update(cx, |state, cx| {
-                        state.reset(count, cx);
-                    });
-                }
-            }
-            AppEvent::IncomingMessage { chat_id, message } => {
-                if self.active == Some(chat_id) {
-                    self.messages.push(message);
-                    self.messages_scroller.update(cx, |state, cx| {
-                        let _ = state.append(1, cx);
-                    });
-                }
-            }
-            AppEvent::MessageDeliveryFailed { chat_id, message_id } => {
-                if self.active == Some(chat_id) {
-                    if let Some(pos) = self.messages.iter().position(|m| m.id == message_id) {
-                        self.messages[pos].status = glyph_core::MessageStatus::Failed;
-                        self.messages_scroller.update(cx, |state, cx| {
-                            let _ = state.remeasure_items(pos..pos + 1, cx);
-                        });
-                    }
-                }
-                self.status = "Сообщение не доставлено · Нажмите «Отправить снова»".into();
-            }
-            AppEvent::PeerOnline { endpoint_id, display_name } => {
-                if Some(endpoint_id) != self.endpoint_id {
-                    self.online.insert(endpoint_id);
-                }
-                if let Some(c) = self.contacts.iter_mut().find(|c| c.endpoint_id == endpoint_id) {
-                    c.presence = PresenceStatus::Online;
-                }
-                self.status = format!("{display_name} в сети").into();
-            }
-            AppEvent::PeerOffline { endpoint_id } => {
-                self.online.remove(&endpoint_id);
-                if let Some(c) = self.contacts.iter_mut().find(|c| c.endpoint_id == endpoint_id) {
-                    c.presence = PresenceStatus::Offline;
-                }
-            }
-            AppEvent::Typing { is_typing, .. } => {
-                self.typing = if is_typing { Some("печатает…".into()) } else { None };
-            }
-            AppEvent::SyncStatus(status) => {
-                self.sync_status = status;
-            }
-            AppEvent::Error(msg) => {
-                self.status = msg.into();
-            }
-            AppEvent::Profile(profile) => {
-                self.display_name = profile.display_name.clone();
-                self.user_status = UserStatus::from_str(&profile.status);
-                self.profile = profile;
-            }
-            AppEvent::MediaReady { hash, path } => {
-                self.media.insert(hash, path.clone());
-                if let Some(peer) = self.call.peer() {
-                    let (_, _, avatar) = self.resolve_peer_info(peer);
-                    self.call_model.update(cx, |m, cx| {
-                        m.peer_avatar = avatar;
-                        cx.notify();
-                    });
-                }
-                for (idx, msg) in self.messages.iter().enumerate() {
-                    if msg.attachments.iter().any(|a| a.blob_hash.0 == hash) {
-                        self.messages_scroller.update(cx, |state, cx| {
-                            let _ = state.remeasure_items(idx..idx + 1, cx);
-                        });
-                    }
-                }
-            }
-            AppEvent::Call(phase) => {
-                self.handle_call_phase(phase, cx);
-            }
             AppEvent::CallStats { peer, stats } => {
-                if let Some(active_peer) = self.call.peer()
-                    && active_peer == peer
+                if let Some(active_peer) = self.store.state.call.peer()
+                    && active_peer == *peer
                 {
-                    self.call_model.update(cx, |m, cx| {
+                    let stats = stats.clone();
+                    self.store.call_model.update(cx, |m, cx| {
                         m.stats = Some(stats);
                         cx.notify();
                     });
                 }
             }
             AppEvent::VideoFrame { peer, width, height, rgba } => {
-                if let Some(active_peer) = self.call.peer()
-                    && active_peer == peer
+                if let Some(active_peer) = self.store.state.call.peer()
+                    && active_peer == *peer
                 {
-                    self.call_model.update(cx, |m, cx| {
-                        m.update_remote_frame(width, height, rgba);
+                    let (w, h, bytes) = (*width, *height, rgba.clone());
+                    self.store.call_model.update(cx, |m, cx| {
+                        m.update_remote_frame(w, h, bytes);
                         cx.notify();
                     });
                 }
             }
-            AppEvent::ChatOpened(chat_id) => {
-                self.active = Some(chat_id);
-                self.messages.clear();
-                self.messages_scroller.update(cx, |state, cx| {
-                    state.reset(0, cx);
-                });
+            AppEvent::MediaReady { .. } => {
+                if let Some(peer) = self.store.state.call.peer() {
+                    let (_, _, avatar) = self.store.state.resolve_peer_info(peer);
+                    self.store.call_model.update(cx, |m, cx| {
+                        m.peer_avatar = avatar;
+                        cx.notify();
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn execute_effects(
+        &mut self,
+        effects: Vec<Effect>,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        for effect in effects {
+            match effect {
+                Effect::SendCommand(cmd) => {
+                    let _ = self.store.commands.try_send(cmd);
+                }
+                Effect::PushNotification(msg) => {
+                    if let Some(w) = window.as_deref_mut() {
+                        w.push_notification(msg, cx);
+                    }
+                }
+                Effect::WriteClipboard(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                Effect::RestoreWindow => {
+                    if let Some(w) = window.as_deref_mut() {
+                        crate::app::restore_window(w);
+                    }
+                    cx.activate(true);
+                }
+                Effect::QuitApp => {
+                    cx.quit();
+                }
+                Effect::OpenDialog(kind) => {
+                    if let Some(w) = window.as_deref_mut() {
+                        self.open_dialog_by_kind(kind, w, cx);
+                    }
+                }
+                Effect::CloseDialog => {
+                    if let Some(w) = window.as_deref_mut() {
+                        w.close_dialog(cx);
+                    }
+                }
+                Effect::FocusSearch => {
+                    if let Some(w) = window.as_deref_mut() {
+                        let handle = self.store.search.read(cx).focus_handle(cx);
+                        w.focus(&handle, cx);
+                    }
+                }
+                Effect::SyncComposerPlaceholder(placeholder) => {
+                    if let Some(w) = window.as_deref_mut() {
+                        self.store.composer.update(cx, |comp, cx| {
+                            comp.set_placeholder(placeholder, w, cx);
+                        });
+                    }
+                }
+                Effect::ClearComposer => {
+                    if let Some(w) = window.as_deref_mut() {
+                        self.store.composer.update(cx, |state, cx| {
+                            state.set_value("", w, cx);
+                        });
+                    }
+                }
+                Effect::ResetMessageScroller(len) => {
+                    self.store.messages_scroller.update(cx, |state, cx| {
+                        state.reset(len, cx);
+                    });
+                }
+                Effect::AppendMessageScroller(count) => {
+                    self.store.messages_scroller.update(cx, |state, cx| {
+                        let _ = state.append(count, cx);
+                    });
+                }
+                Effect::RemeasureMessageScroller(range) => {
+                    self.store.messages_scroller.update(cx, |state, cx| {
+                        let _ = state.remeasure_items(range, cx);
+                    });
+                }
+                Effect::ScrollMessagesToEnd => {
+                    self.store.messages_scroller.update(cx, |state, cx| {
+                        state.scroll_to_end(cx);
+                    });
+                }
+                Effect::PickMediaFileDialog => {
+                    cx.spawn(async move |this, cx| {
+                        let path = cx
+                            .background_spawn(async {
+                                rfd::FileDialog::new()
+                                    .add_filter(
+                                        "media",
+                                        &[
+                                            "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm",
+                                            "mp3", "wav", "pdf", "zip", "txt", "tar", "gz",
+                                        ],
+                                    )
+                                    .pick_file()
+                            })
+                            .await;
+                        if let Some(path) = path {
+                            let _ = this.update(cx, |this, cx| {
+                                this.dispatch_no_win(Intent::MediaPicked(path), cx);
+                            });
+                        }
+                    })
+                    .detach();
+                }
+                Effect::OpenCallWindow => {
+                    let mut is_open = false;
+                    if let Some(handle) = self.store.call_window
+                        && handle
+                            .update(cx, |_, window, _| {
+                                window.activate_window();
+                            })
+                            .is_ok()
+                    {
+                        is_open = true;
+                    }
+
+                    if !is_open {
+                        let model = self.store.call_model.clone();
+                        if let Ok(handle) = open_call_window(cx, model) {
+                            self.store.call_window = Some(handle.into());
+                        }
+                    }
+                }
+                Effect::FocusCallWindow => {
+                    if let Some(handle) = self.store.call_window {
+                        let ok = handle
+                            .update(cx, |_, window, _| {
+                                window.activate_window();
+                            })
+                            .is_ok();
+                        if ok {
+                            continue;
+                        }
+                    }
+                    if !self.store.state.call.is_idle() {
+                        let model = self.store.call_model.clone();
+                        if let Ok(handle) = open_call_window(cx, model) {
+                            self.store.call_window = Some(handle.into());
+                        }
+                    }
+                }
+                Effect::CloseCallWindow => {
+                    if let Some(handle) = self.store.call_window.take() {
+                        cx.spawn(async move |_this, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(1000))
+                                .await;
+                            cx.update(|cx| {
+                                let _ = handle.update(cx, |_, window, _| {
+                                    window.remove_window();
+                                });
+                            });
+                        })
+                        .detach();
+                    }
+                }
+                Effect::UpdateCallPhase(phase) => {
+                    let is_active = !phase.is_idle();
+                    crate::prefs::AudioTestState::global_mut(cx).is_call_active = is_active;
+                    if let Some(peer) = phase.peer() {
+                        let (peer_name, peer_short, peer_avatar) =
+                            self.store.state.resolve_peer_info(peer);
+                        self.store.call_model.update(cx, |m, cx| {
+                            m.phase = phase.clone();
+                            m.peer_name = peer_name;
+                            m.peer_short = peer_short;
+                            m.peer_avatar = peer_avatar;
+                            m.ended_message = None;
+                            if matches!(phase, CallPhase::Active { .. }) {
+                                m.elapsed_seconds = 0;
+                                m.remote_video = None;
+                            }
+                            cx.notify();
+                        });
+                    } else {
+                        self.store.call_model.update(cx, |m, cx| {
+                            m.ended_message = Some("Звонок завершён".into());
+                            m.phase = CallPhase::Idle;
+                            m.elapsed_seconds = 0;
+                            m.remote_video = None;
+                            cx.notify();
+                        });
+                    }
+                }
+                Effect::EnsureAudioDevicesLoaded => {
+                    if let Some(w) = window.as_deref_mut() {
+                        crate::prefs::ensure_audio_devices_loaded(w, cx);
+                    }
+                }
+                Effect::StopAudioTests => {
+                    crate::prefs::stop_all_audio_tests(cx);
+                }
+                Effect::UpdateSidebarWidthPref(w) => {
+                    crate::prefs::Preferences::update(cx, |prefs| {
+                        prefs.sidebar_width = w;
+                    });
+                }
             }
         }
-        cx.notify();
     }
 
-    pub fn search_query(&self, cx: &App) -> String {
-        self.search.read(cx).value().to_string()
-    }
-
-    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let body = self.composer.read(cx).value().to_string();
-        let body = body.trim().to_string();
-        let has_text = !body.is_empty();
-        let has_attachment = self.pending_attachment.is_some();
-        if !has_text && !has_attachment {
-            return;
-        }
-        let Some(chat_id) = self.active else { return };
-        if let Some(path) = self.pending_attachment.take() {
-            let _ = self.commands.try_send(AppCommand::SendMedia { chat_id, path });
-        }
-        if has_text {
-            let _ = self.commands.try_send(AppCommand::SendText { chat_id, body });
-            self.composer.update(cx, |state, cx| {
-                state.set_value("", window, cx);
-            });
-        }
-        self.messages_scroller.update(cx, |state, cx| {
-            state.scroll_to_end(cx);
-        });
-        cx.notify();
-    }
-
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_collapsed = !self.sidebar_collapsed;
-        cx.notify();
-    }
-
-    pub fn can_navigate_back(&self) -> bool {
-        self.current_page == AppPage::Settings
-            || self.current_page == AppPage::FfmpegFilters
-            || self.navigation_index > 0
-    }
-
-    pub fn can_navigate_forward(&self) -> bool {
-        self.current_page != AppPage::Settings
-            && self.current_page != AppPage::FfmpegFilters
-            && self.navigation_index + 1 < self.navigation_history.len()
-    }
-
-    pub fn navigate_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current_page == AppPage::FfmpegFilters {
-            self.close_ffmpeg_filters(cx);
-            return;
-        }
-        if self.current_page == AppPage::Settings {
-            self.close_settings(cx);
-            return;
-        }
-        if self.navigation_index > 0 {
-            self.navigation_index -= 1;
-            let id = self.navigation_history[self.navigation_index];
-            self.select_chat_internal(id, false, window, cx);
-        }
-    }
-
-    pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current_page != AppPage::Settings
-            && self.current_page != AppPage::FfmpegFilters
-            && self.navigation_index + 1 < self.navigation_history.len()
-        {
-            self.navigation_index += 1;
-            let id = self.navigation_history[self.navigation_index];
-            self.select_chat_internal(id, false, window, cx);
-        }
-    }
-
-    pub fn select_chat(&mut self, id: ChatId, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_chat_internal(id, true, window, cx);
-    }
-
-    fn select_chat_internal(
+    fn open_dialog_by_kind(
         &mut self,
-        id: ChatId,
-        push_history: bool,
+        kind: DialogKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.current_page != AppPage::Chats {
-            if self.current_page == AppPage::FfmpegFilters {
-                self.close_ffmpeg_filters(cx);
-            } else {
-                self.close_settings(cx);
-            }
-        }
-        if push_history && self.active != Some(id) {
-            if !self.navigation_history.is_empty() {
-                self.navigation_history.truncate(self.navigation_index + 1);
-            }
-            self.navigation_history.push(id);
-            self.navigation_index = self.navigation_history.len().saturating_sub(1);
-        }
-        self.active = Some(id);
-        self.messages.clear();
-        self.messages_scroller.update(cx, |state, cx| {
-            state.reset(0, cx);
-        });
-        let _ = self.commands.try_send(AppCommand::OpenChat(id));
-        if let Some(chat) = self.chats.iter().find(|c| c.id == id) {
-            let placeholder = if chat.chat_type == glyph_core::ChatType::P2PSecret {
-                "Секретный P2P чат (сообщения не сохраняются на сервере)…"
-            } else {
-                "Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)"
-            };
-            self.composer.update(cx, |comp, cx| {
-                comp.set_placeholder(placeholder, window, cx);
-            });
-        }
-        cx.notify();
-    }
-
-    pub fn pick_media(&mut self, cx: &mut Context<Self>) {
-        if self.active.is_none() {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let path = cx
-                .background_spawn(async {
-                    rfd::FileDialog::new()
-                        .add_filter(
-                            "media",
-                            &[
-                                "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mp3", "wav",
-                                "pdf", "zip", "txt", "tar", "gz",
-                            ],
-                        )
-                        .pick_file()
-                })
-                .await;
-            if let Some(path) = path {
-                let _ = this.update(cx, |this, cx| {
-                    this.pending_attachment = Some(path);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn clear_pending_attachment(&mut self, cx: &mut Context<Self>) {
-        self.pending_attachment = None;
-        cx.notify();
-    }
-
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let handle = self.search.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
-    }
-
-    pub fn resolve_peer_info(&self, peer: EndpointId) -> (String, String, Option<PathBuf>) {
-        let contact = self.contacts.iter().find(|c| c.endpoint_id == peer);
-        let name = contact.map(|c| c.display_name.clone()).unwrap_or_else(|| peer.fmt_short());
-        let short = peer.fmt_short();
-        let avatar =
-            contact.and_then(|c| c.avatar_hash.and_then(|hash| self.media.get(&hash.0).cloned()));
-        (name, short, avatar)
-    }
-
-    pub fn focus_call_window(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.call_window {
-            let ok = handle
-                .update(cx, |_, window, _| {
-                    window.activate_window();
-                })
-                .is_ok();
-            if ok {
-                return;
-            }
-        }
-        if !self.call.is_idle() {
-            let model = self.call_model.clone();
-            if let Ok(handle) = open_call_window(cx, model) {
-                self.call_window = Some(handle.into());
-            }
-        }
-    }
-
-    pub fn handle_call_phase(&mut self, phase: CallPhase, cx: &mut Context<Self>) {
-        let was_active = matches!(self.call, CallPhase::Active { .. });
-        let is_now_active = !phase.is_idle();
-        crate::prefs::AudioTestState::global_mut(cx).is_call_active = is_now_active;
-        if is_now_active {
-            crate::prefs::stop_all_audio_tests(cx);
-        }
-        self.call = phase.clone();
-
-        if let Some(peer) = phase.peer() {
-            let (peer_name, peer_short, peer_avatar) = self.resolve_peer_info(peer);
-            self.call_model.update(cx, |m, cx| {
-                m.phase = phase.clone();
-                m.peer_name = peer_name;
-                m.peer_short = peer_short;
-                m.peer_avatar = peer_avatar;
-                m.ended_message = None;
-                if !was_active && matches!(phase, CallPhase::Active { .. }) {
-                    m.elapsed_seconds = 0;
-                    m.remote_video = None;
-                }
-                cx.notify();
-            });
-
-            let mut is_open = false;
-            if let Some(handle) = self.call_window
-                && handle
-                    .update(cx, |_, window, _| {
-                        window.activate_window();
-                    })
-                    .is_ok()
-            {
-                is_open = true;
-            }
-
-            if !is_open {
-                let model = self.call_model.clone();
-                if let Ok(handle) = open_call_window(cx, model) {
-                    self.call_window = Some(handle.into());
+        match kind {
+            DialogKind::AddContact => self.open_add_contact(window, cx),
+            DialogKind::NewGroup => self.open_new_group(window, cx),
+            DialogKind::Profile => self.open_profile(window, cx),
+            DialogKind::PeerProfile(peer) => self.open_peer_profile_by_id(peer, window, cx),
+            DialogKind::GroupInfo(chat_id) => {
+                if let Some(chat) = self.store.state.chats.iter().find(|c| c.id == chat_id).cloned() {
+                    self.open_group_info(chat, window, cx);
                 }
             }
-        } else {
-            self.call_model.update(cx, |m, cx| {
-                m.ended_message = Some("Звонок завершён".into());
-                m.phase = CallPhase::Idle;
-                m.elapsed_seconds = 0;
-                m.remote_video = None;
-                cx.notify();
-            });
-
-            if let Some(handle) = self.call_window.take() {
-                cx.spawn(async move |_this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(1000)).await;
-                    cx.update(|cx| {
-                        let _ = handle.update(cx, |_, window, _| {
-                            window.remove_window();
-                        });
-                    });
-                })
-                .detach();
+            DialogKind::ClearData => self.open_clear_data(window, cx),
+            DialogKind::Backup => self.open_backup(window, cx),
+            DialogKind::ConfirmDeleteChat {
+                chat_id,
+                title,
+                is_group,
+            } => {
+                self.show_confirm_delete_chat_dialog(chat_id, title, is_group, window, cx);
             }
         }
     }
 
-    pub fn start_call(&mut self, video: bool, cx: &mut Context<Self>) {
-        if !self.call.is_idle() {
-            self.focus_call_window(cx);
-            return;
-        }
-        let Some(chat_id) = self.active else { return };
-        let _ = self.commands.try_send(AppCommand::StartCall { chat_id, video });
-        cx.notify();
+    pub fn open_clear_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let commands = self.store.commands.clone();
+        crate::app::dialogs::clear_data::open_clear_data_dialog(window, cx, commands);
+    }
+
+    pub fn open_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let commands = self.store.commands.clone();
+        crate::app::dialogs::backup::open_backup_dialog(window, cx, commands);
+    }
+
+    #[allow(dead_code)]
+    pub fn commands(&self) -> &mpsc::Sender<AppCommand> {
+        &self.store.commands
+    }
+
+    // --- Query Selectors ---
+
+    pub fn search_query(&self, cx: &App) -> String {
+        self.store.search.read(cx).value().to_string()
     }
 
     pub fn filtered_chats(&self, cx: &App) -> Vec<ChatRecord> {
-        let q = self.search_query(cx).to_lowercase();
-        self.chats
-            .iter()
-            .filter(|c| q.is_empty() || c.title.to_lowercase().contains(&q))
-            .cloned()
-            .collect()
+        let q = self.search_query(cx);
+        self.store.state.filtered_chats(&q)
     }
 
     pub fn filtered_contacts(&self, cx: &App) -> Vec<ContactRecord> {
-        let q = self.search_query(cx).to_lowercase();
-        self.contacts
-            .iter()
-            .filter(|c| {
-                q.is_empty()
-                    || c.display_name.to_lowercase().contains(&q)
-                    || c.status.to_lowercase().contains(&q)
-                    || c.bio.to_lowercase().contains(&q)
-                    || c.endpoint_id.fmt_short().to_lowercase().contains(&q)
-            })
-            .cloned()
-            .collect()
-    }
-
-    pub fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        self.sidebar_tab = tab;
-        cx.notify();
-    }
-
-    pub fn start_chat_with_contact(&mut self, peer: EndpointId, cx: &mut Context<Self>) {
-        let _ = self.commands.try_send(AppCommand::StartDirectChat { peer });
-        self.sidebar_tab = SidebarTab::Chats;
-        cx.notify();
-    }
-
-    pub fn start_secret_chat_with_contact(&mut self, peer: EndpointId, cx: &mut Context<Self>) {
-        let _ = self.commands.try_send(AppCommand::StartSecretChat { peer });
-        self.sidebar_tab = SidebarTab::Chats;
-        cx.notify();
+        let q = self.search_query(cx);
+        self.store.state.filtered_contacts(&q)
     }
 
     pub fn active_chat(&self) -> Option<&ChatRecord> {
-        let id = self.active?;
-        self.chats.iter().find(|c| c.id == id)
+        self.store.state.active_chat()
     }
 
+    pub fn can_navigate_back(&self) -> bool {
+        self.store.state.can_navigate_back()
+    }
+
+    pub fn can_navigate_forward(&self) -> bool {
+        self.store.state.can_navigate_forward()
+    }
+
+    #[allow(dead_code)]
+    pub fn resolve_peer_info(&self, peer: EndpointId) -> (String, String, Option<PathBuf>) {
+        self.store.state.resolve_peer_info(peer)
+    }
+
+    // --- Legacy / Transitional UI Actions (Forwarding to MVI Intent) ---
+
+    #[allow(dead_code)]
+    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Intent::SendMessage { text: String::new() }, window, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::ToggleSidebar, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::SetSidebarTab(tab), cx);
+    }
+
+    #[allow(dead_code)]
     pub fn set_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
-        let clamped = width.clamp(px(220.), px(600.));
-        if (self.sidebar_width.as_f32() - clamped.as_f32()).abs() > 0.5 {
-            self.sidebar_width = clamped;
-            crate::prefs::Preferences::update(cx, |prefs| {
-                prefs.sidebar_width = clamped.as_f32();
-            });
-            cx.notify();
-        }
+        self.dispatch_no_win(Intent::SetSidebarWidth(width), cx);
     }
 
     #[allow(dead_code)]
-    pub fn sidebar_side(&self, cx: &App) -> Side {
-        crate::prefs::Preferences::global(cx).sidebar_side
+    pub fn navigate_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Intent::NavigateBack, window, cx);
     }
 
     #[allow(dead_code)]
-    pub fn layout_style(&self, cx: &App) -> crate::prefs::LayoutStyle {
-        crate::prefs::Preferences::global(cx).layout_style
+    pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Intent::NavigateForward, window, cx);
     }
 
-    pub fn confirm_delete_chat(
+    #[allow(dead_code)]
+    pub fn select_chat(&mut self, id: ChatId, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Intent::SelectChat(id), window, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn pick_media(&mut self, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::PickMedia, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn clear_pending_attachment(&mut self, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::ClearPendingAttachment, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn start_chat_with_contact(&mut self, peer: EndpointId, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::StartChatWithContact(peer), cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn start_secret_chat_with_contact(&mut self, peer: EndpointId, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::StartSecretChatWithContact(peer), cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn delete_chat(
         &mut self,
         chat_id: glyph_core::ChatId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let chat = self.chats.iter().find(|c| c.id == chat_id).cloned();
-        let title = chat
-            .as_ref()
-            .map(|c| c.title.clone())
-            .unwrap_or_else(|| "чат".to_string());
-        let is_group = chat
-            .as_ref()
-            .map(|c| c.kind == glyph_core::ChatKind::Group)
-            .unwrap_or(false);
+        self.dispatch(Intent::DeleteChat(chat_id), window, cx);
+    }
 
+    fn show_confirm_delete_chat_dialog(
+        &mut self,
+        chat_id: glyph_core::ChatId,
+        title: String,
+        is_group: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let entity = cx.entity().clone();
+        let prompt_title = if is_group {
+            format!("Удалить группу «{title}»?")
+        } else {
+            format!("Удалить диалог с {title}?")
+        };
 
         window.open_dialog(cx, move |dialog, _, _cx| {
             let app = entity.clone();
-            let prompt_title = if is_group {
-                format!("Удалить группу «{title}»?")
-            } else {
-                format!("Удалить диалог с {title}?")
-            };
-
             dialog
                 .child(
                     DialogHeader::new()
-                        .child(DialogTitle::new().child(prompt_title))
+                        .child(DialogTitle::new().child(prompt_title.clone()))
                         .child(
                             DialogDescription::new().child(
                                 "История сообщений и все вложения этого чата будут безвозвратно удалены с вашего устройства.",
@@ -722,7 +605,7 @@ impl GlyphApp {
                                 .label("Удалить")
                                 .on_click(move |_, window, cx| {
                                     app.update(cx, |this, cx| {
-                                        this.delete_chat(chat_id, window, cx);
+                                        this.dispatch(Intent::DeleteChat(chat_id), window, cx);
                                     });
                                 }),
                         ),
@@ -730,37 +613,34 @@ impl GlyphApp {
         });
     }
 
-    pub fn delete_chat(
+    #[allow(dead_code)]
+    pub fn confirm_delete_chat(
         &mut self,
         chat_id: glyph_core::ChatId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.commands.try_send(glyph_core::AppCommand::DeleteChat(chat_id));
-        self.chats.retain(|c| c.id != chat_id);
-        if self.active == Some(chat_id) {
-            self.active = self.chats.first().map(|c| c.id);
-            self.messages.clear();
-            self.messages_scroller.update(cx, |state, cx| {
-                state.reset(0, cx);
-            });
-            if let Some(new_id) = self.active {
-                let _ = self.commands.try_send(glyph_core::AppCommand::OpenChat(new_id));
-            }
-        }
-        window.close_dialog(cx);
-        window.push_notification("Чат удален", cx);
-        cx.notify();
+        self.dispatch(Intent::ConfirmDeleteChat(chat_id), window, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn start_call(&mut self, video: bool, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::StartCall { video }, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn focus_call_window(&mut self, cx: &mut Context<Self>) {
+        self.dispatch_no_win(Intent::FocusCallWindow, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Intent::FocusSearch, window, cx);
     }
 
     #[allow(dead_code)]
     pub fn cycle_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = match self.user_status {
-            UserStatus::Online => UserStatus::Busy,
-            UserStatus::Busy => UserStatus::Offline,
-            UserStatus::Offline => UserStatus::Online,
-        };
-        self.set_user_status(next, window, cx);
+        self.dispatch(Intent::CycleStatus, window, cx);
     }
 
     #[allow(dead_code)]
@@ -770,16 +650,17 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.user_status = status;
-        self.profile.status = status.as_str().to_string();
-        let presence = match status {
-            UserStatus::Online => glyph_core::PresenceStatus::Online,
-            UserStatus::Busy => glyph_core::PresenceStatus::Busy,
-            UserStatus::Offline => glyph_core::PresenceStatus::Offline,
-        };
-        let _ = self.commands.try_send(glyph_core::AppCommand::SetPresence(presence));
-        window.push_notification(format!("Статус: {}", status.as_str()), cx);
-        cx.notify();
+        self.dispatch(Intent::SetUserStatus(status), window, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn sidebar_side(&self, cx: &App) -> Side {
+        crate::prefs::Preferences::global(cx).sidebar_side
+    }
+
+    #[allow(dead_code)]
+    pub fn layout_style(&self, cx: &App) -> crate::prefs::LayoutStyle {
+        crate::prefs::Preferences::global(cx).layout_style
     }
 }
 
@@ -916,4 +797,3 @@ mod tests {
         assert_eq!(format_last_seen(old_ms), "Не в сети");
     }
 }
-

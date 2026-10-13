@@ -76,10 +76,10 @@ impl Render for NewGroupDialogView {
 
 impl GlyphApp {
     pub fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.group_title.update(cx, |s, cx| s.set_value("", window, cx));
-        let title = self.group_title.clone();
+        self.store.group_title.update(cx, |s, cx| s.set_value("", window, cx));
+        let title = self.store.group_title.clone();
         let contacts = self.contacts.clone();
-        let commands = self.commands.clone();
+        let commands = self.store.commands.clone();
         let group_view =
             cx.new(|_| NewGroupDialogView { title, contacts, selected: HashSet::new() });
 

@@ -22,7 +22,7 @@ impl GlyphApp {
                         .icon(IconName::UserPlus)
                         .tooltip("Добавить контакт (Ctrl+N)")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_add_contact(window, cx);
+                            this.dispatch(crate::app::mvi::Intent::OpenAddContact, window, cx);
                         })),
                 )
                 .child(
@@ -32,7 +32,7 @@ impl GlyphApp {
                         .icon(IconName::Settings)
                         .tooltip("Настройки (Ctrl+,)")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings(window, cx);
+                            this.dispatch(crate::app::mvi::Intent::OpenSettings, window, cx);
                         })),
                 )
         } else {
@@ -46,7 +46,7 @@ impl GlyphApp {
                         .icon(IconName::UserPlus)
                         .tooltip("Новый диалог (Ctrl+N)")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_add_contact(window, cx);
+                            this.dispatch(crate::app::mvi::Intent::OpenAddContact, window, cx);
                         })),
                 )
                 .child(
@@ -56,7 +56,7 @@ impl GlyphApp {
                         .icon(IconName::Users)
                         .tooltip("Новая группа (Ctrl+G)")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_new_group(window, cx);
+                            this.dispatch(crate::app::mvi::Intent::OpenNewGroup, window, cx);
                         })),
                 )
                 .child(
@@ -66,7 +66,7 @@ impl GlyphApp {
                         .icon(IconName::Settings)
                         .tooltip("Настройки (Ctrl+,)")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings(window, cx);
+                            this.dispatch(crate::app::mvi::Intent::OpenSettings, window, cx);
                         })),
                 )
         };
@@ -92,7 +92,7 @@ impl GlyphApp {
                     .child(action_buttons),
             )
             .child(
-                Input::new(&self.search).small().cleanable(true).prefix(
+                Input::new(&self.store.search).small().cleanable(true).prefix(
                     Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
                 ),
             )

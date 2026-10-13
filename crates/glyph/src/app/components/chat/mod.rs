@@ -45,11 +45,11 @@ impl GlyphApp {
         let messages = Rc::new(self.messages.clone());
         let contacts = Rc::new(self.contacts.clone());
         let media = Rc::new(self.media.clone());
-        let commands = self.commands.clone();
+        let commands = self.store.commands.clone();
 
         let scroller = MessageScroller::new(
             "conversation-scroller",
-            self.messages_scroller.clone(),
+            self.store.messages_scroller.clone(),
             move |index, _window, cx| {
                 let Some(msg) = messages.get(index) else {
                     return div().into_any_element();

@@ -1,10 +1,10 @@
-use glyph_core::AppCommand;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
+use crate::app::mvi::Intent;
 use crate::app::pages::AppPage;
 use crate::app::state::GlyphApp;
 use crate::prefs::Preferences;
@@ -12,14 +12,11 @@ use crate::prefs::Preferences;
 impl GlyphApp {
     #[allow(dead_code)]
     pub fn open_ffmpeg_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings_page(crate::app::pages::settings::PAGE_FFMPEG, window, cx);
+        self.dispatch(Intent::OpenFfmpegFilters, window, cx);
     }
 
     pub fn close_ffmpeg_filters(&mut self, cx: &mut Context<Self>) {
-        if self.current_page == AppPage::FfmpegFilters {
-            self.current_page = self.previous_page.take().unwrap_or(AppPage::Chats);
-            cx.notify();
-        }
+        self.dispatch_no_win(Intent::CloseFfmpegFilters, cx);
     }
 
     pub fn render_ffmpeg_filters_page(
@@ -275,8 +272,7 @@ impl GlyphApp {
                                     p.ffmpeg_filters.enabled = *checked;
                                 });
                                 let cfg = Preferences::global(cx).media_config();
-                                let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                cx.notify();
+                                this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                             })),
                     )
                     .child(
@@ -313,9 +309,8 @@ impl GlyphApp {
                             p.ffmpeg_filters.reset_to_reference();
                         });
                         let cfg = Preferences::global(cx).media_config();
-                        let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
+                        this.dispatch(crate::app::mvi::Intent::UpdateMediaConfig(cfg), window, cx);
                         window.push_notification("Тракт фильтров сброшен к эталонной калибровке", cx);
-                        cx.notify();
                     })),
             );
 
@@ -386,8 +381,7 @@ impl GlyphApp {
                                                     p.ffmpeg_filters.move_up(ix);
                                                 });
                                                 let cfg = Preferences::global(cx).media_config();
-                                                let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                cx.notify();
+                                                this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                             })),
                                     )
                                     .child(
@@ -402,8 +396,7 @@ impl GlyphApp {
                                                     p.ffmpeg_filters.move_down(ix);
                                                 });
                                                 let cfg = Preferences::global(cx).media_config();
-                                                let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                cx.notify();
+                                                this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                             })),
                                     ),
                             ),
@@ -513,8 +506,7 @@ impl GlyphApp {
                                                             }
                                                         });
                                                         let cfg = Preferences::global(cx).media_config();
-                                                        let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                        cx.notify();
+                                                        this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                                     })),
                                             )
                                             .child(
@@ -530,8 +522,7 @@ impl GlyphApp {
                                                             }
                                                         });
                                                         let cfg = Preferences::global(cx).media_config();
-                                                        let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                        cx.notify();
+                                                        this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                                     })),
                                             )
                                             .child(
@@ -547,8 +538,7 @@ impl GlyphApp {
                                                             }
                                                         });
                                                         let cfg = Preferences::global(cx).media_config();
-                                                        let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                        cx.notify();
+                                                        this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                                     })),
                                             )
                                             .child(
@@ -564,8 +554,7 @@ impl GlyphApp {
                                                             }
                                                         });
                                                         let cfg = Preferences::global(cx).media_config();
-                                                        let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                                        cx.notify();
+                                                        this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                                     })),
                                             ),
                                     ),
@@ -580,8 +569,7 @@ impl GlyphApp {
                                             }
                                         });
                                         let cfg = Preferences::global(cx).media_config();
-                                        let _ = this.commands.try_send(AppCommand::SetMediaConfig(cfg));
-                                        cx.notify();
+                                        this.dispatch_no_win(crate::app::mvi::Intent::UpdateMediaConfig(cfg), cx);
                                     })),
                             ),
                     )

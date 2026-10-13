@@ -3,7 +3,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
     prelude::*, px,
@@ -76,7 +76,7 @@ impl GlyphApp {
                         .icon(IconName::MessageSquare)
                         .on_click(move |_, _, cx| {
                             app_direct.update(cx, |this, cx| {
-                                this.start_chat_with_contact(peer, cx);
+                                this.dispatch_no_win(crate::app::mvi::Intent::StartChatWithContact(peer), cx);
                             });
                         }),
                 )
@@ -85,7 +85,7 @@ impl GlyphApp {
                         .icon(IconName::Lock)
                         .on_click(move |_, _, cx| {
                             app_secret.update(cx, |this, cx| {
-                                this.start_secret_chat_with_contact(peer, cx);
+                                this.dispatch_no_win(crate::app::mvi::Intent::StartSecretChatWithContact(peer), cx);
                             });
                         }),
                 )
@@ -94,7 +94,7 @@ impl GlyphApp {
                         .icon(IconName::User)
                         .on_click(move |_, window, cx| {
                             app_profile.update(cx, |this, cx| {
-                                this.open_peer_profile_by_id(peer, window, cx);
+                                this.dispatch(crate::app::mvi::Intent::OpenPeerProfile(peer), window, cx);
                             });
                         }),
                 )
@@ -103,12 +103,9 @@ impl GlyphApp {
                     PopupMenuItem::new("Удалить контакт")
                         .icon(IconName::Trash)
                         .on_click(move |_, window, cx| {
-                            app_del.update(cx, |this, _| {
-                                let _ = this
-                                    .commands
-                                    .try_send(glyph_core::AppCommand::DeleteContact(peer));
+                            app_del.update(cx, |this, cx| {
+                                this.dispatch(crate::app::mvi::Intent::DeleteContact(peer), window, cx);
                             });
-                            window.push_notification("Контакт удален", cx);
                         }),
                 )
             })
@@ -122,7 +119,7 @@ impl GlyphApp {
                     .cursor_pointer()
                     .hover(|h| h.bg(cx.theme().tokens.sidebar_accent))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.start_chat_with_contact(peer, cx);
+                        this.dispatch_no_win(crate::app::mvi::Intent::StartChatWithContact(peer), cx);
                     }))
                     // Avatar with presence indicator
                     .child(
@@ -179,7 +176,7 @@ impl GlyphApp {
                             .icon(IconName::MessageSquare)
                             .tooltip("Открыть чат")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.start_chat_with_contact(peer, cx);
+                                this.dispatch_no_win(crate::app::mvi::Intent::StartChatWithContact(peer), cx);
                             })),
                     ),
             )
