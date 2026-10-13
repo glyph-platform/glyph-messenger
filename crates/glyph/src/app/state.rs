@@ -146,6 +146,38 @@ impl GlyphApp {
         .detach();
     }
 
+    pub fn subscribe_video_frames(
+        &mut self,
+        video_frames: async_channel::Receiver<glyph_core::VideoFrame>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(frame) = video_frames.recv().await {
+                let mut latest = frame;
+                while let Ok(f) = video_frames.try_recv() {
+                    latest = f;
+                }
+                let ok = this
+                    .update(cx, |this, cx| {
+                        if let Some(active_peer) = this.store.state.call.peer()
+                            && active_peer == latest.peer
+                        {
+                            this.store.call_model.update(cx, |m, cx| {
+                                m.update_remote_frame(latest.width, latest.height, latest.rgba);
+                                cx.notify();
+                            });
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Dispatches an Intent into the MVI Store, processes pure state transitions in the reducer,
     /// executes all produced side effects, and notifies GPUI to rerender.
     pub fn dispatch(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {

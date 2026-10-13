@@ -12,8 +12,15 @@ pub enum NetEvent {
     CallConnected { peer: EndpointId },
     CallEnded { peer: EndpointId },
     CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
-    VideoFrameReceived { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     Error { message: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct VideoFrame {
+    pub peer: EndpointId,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 pub enum NetCommand {

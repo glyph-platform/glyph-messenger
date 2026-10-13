@@ -99,6 +99,7 @@ pub fn start(cx: &mut App, session: Session) {
 
     let bounds = Bounds::centered(None, gpui_kit::size(px(1100.), px(720.)), cx);
     let events = session.events.clone();
+    let video_frames = session.video_frames.clone();
     let commands = session.commands();
     let window_handle = cx
         .open_window(
@@ -121,6 +122,7 @@ pub fn start(cx: &mut App, session: Session) {
                     crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
                     let mut app = GlyphApp::new(commands, window, cx);
                     app.subscribe_events(events, cx);
+                    app.subscribe_video_frames(video_frames, cx);
                     app.set_tray(tray);
                     if crate::prefs::Preferences::global(cx).check_updates_on_startup {
                         crate::updater::trigger_check(window, cx);

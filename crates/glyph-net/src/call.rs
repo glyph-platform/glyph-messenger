@@ -43,6 +43,7 @@ pub struct CallProtocol {
 struct CallInner {
     endpoint: Endpoint,
     events: async_channel::Sender<NetEvent>,
+    video_tx: async_channel::Sender<crate::events::VideoFrame>,
     session: Mutex<Option<LiveCall>>,
     muted: Arc<AtomicBool>,
     audio_devices: Arc<parking_lot::RwLock<(Option<String>, Option<String>)>>,
@@ -66,12 +67,14 @@ impl CallProtocol {
     pub fn new(
         endpoint: Endpoint,
         events: async_channel::Sender<NetEvent>,
+        video_tx: async_channel::Sender<crate::events::VideoFrame>,
         peer_book: PeerBook,
     ) -> Self {
         Self {
             inner: Arc::new(CallInner {
                 endpoint,
                 events,
+                video_tx,
                 session: Mutex::new(None),
                 muted: Arc::new(AtomicBool::new(false)),
                 audio_devices: Arc::new(parking_lot::RwLock::new((None, None))),
@@ -160,6 +163,8 @@ impl CallProtocol {
         let media = self.inner.active_media.read().get(&peer).copied().unwrap_or(CallMedia::Audio);
         let video_enabled = matches!(media, CallMedia::AudioVideo);
 
+        let video_tx = self.inner.video_tx.clone();
+
         tokio::spawn(async move {
             let _ = events.send(NetEvent::CallConnected { peer }).await;
             if let Err(err) = pump_media(
@@ -169,6 +174,7 @@ impl CallProtocol {
                 stop.clone(),
                 muted,
                 events.clone(),
+                video_tx,
                 in_dev,
                 out_dev,
                 media_config,
@@ -210,6 +216,7 @@ async fn pump_media(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     events: async_channel::Sender<NetEvent>,
+    video_tx: async_channel::Sender<crate::events::VideoFrame>,
     in_device: Option<String>,
     out_device: Option<String>,
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
@@ -435,12 +442,12 @@ async fn pump_media(
                                         Ok(Some(video_frame)) => {
                                             last_rx_w = video_frame.width;
                                             last_rx_h = video_frame.height;
-                                            let _ = events.send(NetEvent::VideoFrameReceived {
+                                            let _ = video_tx.try_send(crate::events::VideoFrame {
                                                 peer,
                                                 width: video_frame.width,
                                                 height: video_frame.height,
                                                 rgba: video_frame.rgba,
-                                            }).await;
+                                            });
                                         }
                                         Ok(None) => {}
                                         Err(err) => {

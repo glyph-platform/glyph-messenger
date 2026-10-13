@@ -19,6 +19,7 @@ use crate::gossip::GossipRooms;
 
 pub struct Node {
     pub events: async_channel::Receiver<NetEvent>,
+    pub video_frames: async_channel::Receiver<crate::events::VideoFrame>,
     cmd_tx: mpsc::Sender<NetCommand>,
     pub endpoint_id: EndpointId,
     pub endpoint: Endpoint,
@@ -34,6 +35,7 @@ pub struct NodeConfig {
 impl Node {
     pub async fn start(config: NodeConfig) -> Result<Self> {
         let (event_tx, event_rx) = async_channel::bounded(256);
+        let (video_tx, video_rx) = async_channel::bounded(2);
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
 
         let endpoint = Endpoint::builder(presets::N0)
@@ -68,7 +70,8 @@ impl Node {
             peer_book.clone(),
         );
         let rooms = GossipRooms::new(gossip.clone(), event_tx.clone(), replay_filter);
-        let calls = CallProtocol::new(endpoint.clone(), event_tx.clone(), peer_book.clone());
+        let calls =
+            CallProtocol::new(endpoint.clone(), event_tx.clone(), video_tx, peer_book.clone());
 
         let router = Router::builder(endpoint.clone())
             .accept(ALPN, dm.clone())
@@ -93,7 +96,14 @@ impl Node {
             event_tx,
         ));
 
-        Ok(Self { events: event_rx, cmd_tx, endpoint_id, endpoint, peer_book })
+        Ok(Self {
+            events: event_rx,
+            video_frames: video_rx,
+            cmd_tx,
+            endpoint_id,
+            endpoint,
+            peer_book,
+        })
     }
 
     pub fn commands(&self) -> mpsc::Sender<NetCommand> {

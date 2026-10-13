@@ -22,7 +22,7 @@ pub use addr::{
     ticket_from_endpoint,
 };
 pub use error::{NetError, Result};
-pub use events::{NetCommand, NetEvent};
+pub use events::{NetCommand, NetEvent, VideoFrame};
 pub use media::{
     AudioDecoder, AudioEncoder, Av1Decoder, Av1Encoder, DecodedVideoFrame, EncodedVideoPacket,
     H264Decoder, H264Encoder, JitterBuffer, JitterOutput, VideoDecoder, VideoEncoder,

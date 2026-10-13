@@ -20,6 +20,7 @@ use crate::events::{AppCommand, AppEvent, CallPhase, ImportReport, StoreBackupDa
 
 pub struct Session {
     pub events: async_channel::Receiver<AppEvent>,
+    pub video_frames: async_channel::Receiver<glyph_net::VideoFrame>,
     cmd_tx: mpsc::Sender<AppCommand>,
     pub endpoint_id: EndpointId,
     pub data_dir: PathBuf,
@@ -84,6 +85,8 @@ impl Session {
         let (sync_tx, sync_rx) = async_channel::bounded(128);
         let _sync_handle = sync_client.clone().spawn_worker(store.clone(), sync_tx);
 
+        let video_frames = node.video_frames.clone();
+
         tokio::spawn(run(RunState {
             identity,
             store,
@@ -100,7 +103,7 @@ impl Session {
             sync_rx,
         }));
 
-        Ok(Self { events: app_rx, cmd_tx, endpoint_id, data_dir })
+        Ok(Self { events: app_rx, video_frames, cmd_tx, endpoint_id, data_dir })
     }
 
     pub fn commands(&self) -> mpsc::Sender<AppCommand> {
@@ -427,9 +430,6 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
         }
         NetEvent::CallStats { peer, stats } => {
             let _ = state.app_tx.send(AppEvent::CallStats { peer, stats }).await;
-        }
-        NetEvent::VideoFrameReceived { peer, width, height, rgba } => {
-            let _ = state.app_tx.send(AppEvent::VideoFrame { peer, width, height, rgba }).await;
         }
         NetEvent::Error { message } => {
             let _ = state.app_tx.send(AppEvent::Error(message)).await;
