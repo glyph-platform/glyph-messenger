@@ -34,9 +34,10 @@ impl Session {
     pub async fn start_with_dir(data_dir: PathBuf, display_name: Option<String>) -> Result<Self> {
         std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Other(e.to_string()))?;
 
+        // Open database first to acquire exclusive lock and detect another running instance
+        let store = Store::open(&data_dir.join("glyph.redb"))?;
         let identity = Identity::load_or_create(&data_dir.join("identity.key"))?;
         let mls = MlsEngine::open(&data_dir.join("mls"), identity.endpoint_id())?;
-        let store = Store::open(&data_dir.join("glyph.redb"))?;
         let _ = store.reset_all_contacts_presence();
         if let Some(name) = display_name {
             store.set_display_name(&name)?;
@@ -2147,5 +2148,26 @@ mod tests {
         let _ = s2.commands().send(AppCommand::Shutdown).await;
         let _ = std::fs::remove_dir_all(&dir1);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[tokio::test]
+    async fn test_session_concurrent_lock_fails_with_is_already_running() {
+        let dir =
+            std::env::temp_dir().join(format!("glyph-test-lock-{}", glyph_protocol::unix_now_ms()));
+        let s1 = Session::start_with_dir(dir.clone(), Some("User1".into())).await;
+        assert!(s1.is_ok(), "First session should start cleanly");
+
+        // Attempting to start a second session in the same directory should fail with is_already_running
+        let s2 = Session::start_with_dir(dir.clone(), Some("User2".into())).await;
+        assert!(s2.is_err(), "Second session should fail because DB is locked");
+        let err = s2.err().unwrap();
+        assert!(
+            err.is_already_running(),
+            "Error should be recognized as already running / database open, got: {err:?}"
+        );
+
+        let s1 = s1.unwrap();
+        let _ = s1.commands().send(AppCommand::Shutdown).await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -24,6 +24,15 @@ pub enum StoreError {
     Corrupt(&'static str),
 }
 
+impl StoreError {
+    pub fn is_already_open(&self) -> bool {
+        match self {
+            Self::RedbDb(e) => matches!(**e, redb::DatabaseError::DatabaseAlreadyOpen),
+            _ => false,
+        }
+    }
+}
+
 impl From<redb::Error> for StoreError {
     fn from(e: redb::Error) -> Self {
         Self::Redb(Box::new(e))

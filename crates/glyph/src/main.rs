@@ -166,10 +166,178 @@ fn main() {
             Ok(session) => session,
             Err(err) => {
                 tracing::error!("failed to start session: {err:#}");
-                cx.quit();
+                if err.is_already_running() && try_activate_existing_window() {
+                    tracing::info!(
+                        "Existing Glyph window brought to foreground; exiting duplicate process"
+                    );
+                    cx.quit();
+                    return;
+                }
+                show_startup_error(cx, err);
                 return;
             }
         };
         app::start(cx, session);
     });
+}
+
+#[cfg(target_os = "windows")]
+fn try_activate_existing_window() -> bool {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
+    };
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let found = lparam as *mut HWND;
+        unsafe {
+            if IsWindowVisible(hwnd) != 0 {
+                let len = GetWindowTextLengthW(hwnd);
+                if len > 0 {
+                    let mut title = vec![0u16; (len + 1) as usize];
+                    let copied = GetWindowTextW(hwnd, title.as_mut_ptr(), len + 1);
+                    if copied > 0 {
+                        let s = String::from_utf16_lossy(&title[..copied as usize]);
+                        if s.contains("Glyph") {
+                            *found = hwnd;
+                            return 0;
+                        }
+                    }
+                }
+            }
+        }
+        1
+    }
+
+    unsafe {
+        let mut target_hwnd: HWND = 0;
+        EnumWindows(Some(enum_proc), &mut target_hwnd as *mut HWND as LPARAM);
+        if target_hwnd != 0 {
+            if IsIconic(target_hwnd) != 0 {
+                ShowWindow(target_hwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(target_hwnd);
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn try_activate_existing_window() -> bool {
+    false
+}
+
+struct StartupErrorView {
+    err: String,
+    is_already_running: bool,
+}
+
+impl gpui_kit::Render for StartupErrorView {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::component::button::{Button, ButtonVariants};
+        use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+        use gpui_kit::prelude::*;
+
+        let theme = cx.theme();
+        let is_running = self.is_already_running;
+        let err_text = self.err.clone();
+
+        let (title, message) = if is_running {
+            (
+                "Glyph уже запущен",
+                "Другой экземпляр приложения уже использует базу данных.\nПроверьте системный трей или закройте второй процесс перед повторным запуском.",
+            )
+        } else {
+            (
+                "Ошибка запуска приложения",
+                "Не удалось инициализировать сессию Glyph. Проверьте права доступа к файлам или журнал сбоев.",
+            )
+        };
+
+        v_flex()
+            .w_full()
+            .h_full()
+            .p_6()
+            .gap_4()
+            .bg(theme.background)
+            .justify_between()
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(
+                        h_flex().gap_2_5().items_center().child(
+                            gpui_kit::div()
+                                .text_lg()
+                                .font_bold()
+                                .text_color(if is_running { theme.primary } else { theme.danger })
+                                .child(title),
+                        ),
+                    )
+                    .child(
+                        gpui_kit::div().text_sm().text_color(theme.muted_foreground).child(message),
+                    )
+                    .when(!is_running, |this| {
+                        this.child(
+                            gpui_kit::div()
+                                .p_2_5()
+                                .rounded(theme.radius)
+                                .bg(theme.muted.opacity(0.3))
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_xs()
+                                .text_color(theme.foreground)
+                                .child(err_text),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("btn-open-data-dir")
+                            .outline()
+                            .label("Открыть папку данных")
+                            .on_click(|_, _, _| {
+                                let _ = open::that(glyph_core::data_dir());
+                            }),
+                    )
+                    .child(Button::new("btn-close-error").primary().label("Закрыть").on_click(
+                        |_, _, cx| {
+                            cx.quit();
+                        },
+                    )),
+            )
+    }
+}
+
+fn show_startup_error(cx: &mut gpui_kit::App, err: glyph_core::CoreError) {
+    use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+    let is_already_running = err.is_already_running();
+    let err_str = err.to_string();
+    let bounds = Bounds::centered(None, size(px(480.), px(260.)), cx);
+    let _ = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(400.), px(220.))),
+            ..gpui_kit::component::TitleBar::window_options()
+        },
+        |window, cx| {
+            crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
+            window.on_window_should_close(cx, |_, cx| {
+                cx.quit();
+                true
+            });
+            let view = cx.new(|_| StartupErrorView { err: err_str, is_already_running });
+            window.activate_window();
+            cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
+        },
+    );
 }

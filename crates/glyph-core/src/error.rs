@@ -16,4 +16,13 @@ pub enum CoreError {
     Other(String),
 }
 
+impl CoreError {
+    pub fn is_already_running(&self) -> bool {
+        match self {
+            Self::Store(e) => e.is_already_open(),
+            _ => false,
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, CoreError>;
