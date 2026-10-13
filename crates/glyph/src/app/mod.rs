@@ -101,6 +101,8 @@ pub fn start(cx: &mut App, session: Session) {
     let events = session.events.clone();
     let video_frames = session.video_frames.clone();
     let commands = session.commands();
+    cx.set_global(crate::app::actions::SessionCommands(commands.clone()));
+    let tray_commands = commands.clone();
     let window_handle = cx
         .open_window(
             WindowOptions {
@@ -148,6 +150,7 @@ pub fn start(cx: &mut App, session: Session) {
                     });
                 }
                 TrayAction::Quit => {
+                    let _ = tray_commands.send(glyph_core::AppCommand::Shutdown).await;
                     cx.update(|cx| {
                         cx.quit();
                     });

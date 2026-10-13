@@ -273,6 +273,7 @@ impl GlyphApp {
                     cx.activate(true);
                 }
                 Effect::QuitApp => {
+                    let _ = self.store.commands.try_send(glyph_core::AppCommand::Shutdown);
                     cx.quit();
                 }
                 Effect::OpenDialog(kind) => {

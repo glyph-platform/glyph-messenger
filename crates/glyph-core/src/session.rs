@@ -130,8 +130,14 @@ struct RunState {
 
 async fn run(mut state: RunState) {
     emit_snapshot(&state).await;
+    let mut retry_interval = tokio::time::interval(std::time::Duration::from_secs(10));
+    retry_interval.tick().await;
+
     loop {
         tokio::select! {
+            _ = retry_interval.tick() => {
+                flush_outbox(&state).await;
+            }
             event = state.node.events.recv() => {
                 match event {
                     Ok(ev) => handle_net(&mut state, ev).await,
@@ -151,6 +157,33 @@ async fn run(mut state: RunState) {
                     None => break,
                 }
             }
+        }
+    }
+}
+
+async fn flush_peer_outbox(state: &RunState, peer: EndpointId) {
+    if let Ok(pending) = state.store.peek_outbox(peer) {
+        if pending.is_empty() {
+            return;
+        }
+        let mut sent_keys = Vec::new();
+        for (key, packed) in pending {
+            if state.node.send_direct(peer, packed).await.is_ok() {
+                sent_keys.push(key);
+            } else {
+                break;
+            }
+        }
+        if !sent_keys.is_empty() {
+            let _ = state.store.ack_outbox(&sent_keys);
+        }
+    }
+}
+
+async fn flush_outbox(state: &RunState) {
+    if let Ok(peers) = state.store.outbox_peers() {
+        for peer in peers {
+            flush_peer_outbox(state, peer).await;
         }
     }
 }
@@ -386,17 +419,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
         NetEvent::PeerOnline { endpoint_id, display_name } => {
             upsert_online(state, endpoint_id, display_name.clone());
             let _ = send_initial_key_packages(state, endpoint_id).await;
-            if let Ok(pending) = state.store.peek_outbox(endpoint_id) {
-                let mut sent_keys = Vec::new();
-                for (key, packed) in pending {
-                    if state.node.send_direct(endpoint_id, packed).await.is_ok() {
-                        sent_keys.push(key);
-                    } else {
-                        break;
-                    }
-                }
-                let _ = state.store.ack_outbox(&sent_keys);
-            }
+            flush_peer_outbox(state, endpoint_id).await;
             let _ = state.app_tx.send(AppEvent::PeerOnline { endpoint_id, display_name }).await;
             emit_contacts(state).await;
         }

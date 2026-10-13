@@ -571,6 +571,26 @@ impl Store {
         self.ack_outbox(&keys)?;
         Ok(items)
     }
+
+    /// Return all distinct peers that currently have pending messages in the outbox.
+    pub fn outbox_peers(&self) -> Result<Vec<EndpointId>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(OUTBOX)?;
+        let mut peers = Vec::new();
+        for entry in table.iter()? {
+            let (k, _) = entry?;
+            let key = k.value();
+            if key.len() >= 32 {
+                let mut peer_bytes = [0u8; 32];
+                peer_bytes.copy_from_slice(&key[0..32]);
+                let peer = EndpointId(peer_bytes);
+                if !peers.contains(&peer) {
+                    peers.push(peer);
+                }
+            }
+        }
+        Ok(peers)
+    }
 }
 
 fn message_key(chat_id: ChatId, ts: u64, id: MessageId) -> Vec<u8> {
@@ -1159,10 +1179,16 @@ mod tests {
         // Phase 2: Acknowledge only the first message key
         store.ack_outbox(&[peeked[0].0.clone()]).unwrap();
 
+        assert_eq!(store.outbox_peers().unwrap(), vec![peer]);
+
         // Remaining should be 1
         let remaining = store.peek_outbox(peer).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].1, b"envelope-2");
+
+        // Ack remaining
+        store.ack_outbox(&[remaining[0].0.clone()]).unwrap();
+        assert!(store.outbox_peers().unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

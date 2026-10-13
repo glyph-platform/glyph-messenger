@@ -237,6 +237,12 @@ impl GlyphApp {
                                 // 4. Logout / Quit
                                 .item(PopupMenuItem::new("Выйти").icon(IconName::LogOut).on_click(
                                     move |_, _, cx| {
+                                        if cx.has_global::<crate::app::actions::SessionCommands>() {
+                                            let _ = cx
+                                                .global::<crate::app::actions::SessionCommands>()
+                                                .0
+                                                .try_send(glyph_core::AppCommand::Shutdown);
+                                        }
                                         cx.quit();
                                     },
                                 ))
