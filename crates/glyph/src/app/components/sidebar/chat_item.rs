@@ -1,12 +1,11 @@
 use glyph_core::{ChatKind, ChatRecord, PresenceStatus};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::badge::Badge;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    img, prelude::*, px, relative,
 };
 
 use crate::app::state::{GlyphApp, format_chat_list_time};
@@ -58,7 +57,12 @@ impl GlyphApp {
         let (preview_text, is_preview_typing) = if is_typing_here {
             ("печатает…".to_string(), true)
         } else if !chat.last_preview.is_empty() {
-            (chat.last_preview.clone(), false)
+            let raw = &chat.last_preview;
+            if raw.starts_with("202") && raw.contains('T') && raw.ends_with('Z') {
+                ("Нет сообщений".to_string(), false)
+            } else {
+                (chat.last_preview.clone(), false)
+            }
         } else {
             ("Нет сообщений".to_string(), false)
         };
@@ -152,12 +156,41 @@ impl GlyphApp {
                         div()
                             .relative()
                             .size(px(40.))
-                            .child(
-                                Avatar::new()
-                                    .name(clean_title.clone())
-                                    .with_size(px(40.))
-                                    .when_some(peer_avatar, |a, p| a.src(p)),
-                            )
+                            .child({
+                                if let Some(src) = peer_avatar.clone() {
+                                    img(src)
+                                        .size(px(40.))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .into_any_element()
+                                } else {
+                                    let initial = clean_title
+                                        .chars()
+                                        .next()
+                                        .unwrap_or('?')
+                                        .to_uppercase()
+                                        .to_string();
+                                    div()
+                                        .size(px(40.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(cx.theme().primary.opacity(0.15))
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_semibold()
+                                                .text_color(cx.theme().primary)
+                                                .line_height(relative(1.0))
+                                                .child(initial),
+                                        )
+                                        .into_any_element()
+                                }
+                            })
                             .when(is_direct && is_present, |el| {
                                 el.child(
                                     div()
