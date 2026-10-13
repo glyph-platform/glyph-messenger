@@ -657,6 +657,7 @@ fn setup_input_stream(
         return None;
     }
 
+    // First pass: try every candidate config with the preferred format order.
     for cfg in &candidate_cfgs {
         let formats = match cfg.sample_format() {
             cpal::SampleFormat::F32 => [
@@ -704,7 +705,7 @@ fn setup_input_stream(
                     return Some(stream);
                 }
                 Err(err) => {
-                    debug!(
+                    warn!(
                         %err,
                         rate = cfg.sample_rate().0,
                         ch = cfg.channels(),
@@ -712,6 +713,41 @@ fn setup_input_stream(
                         "input stream candidate failed"
                     );
                 }
+            }
+        }
+    }
+
+    // Second pass (Windows WASAPI fallback): WASAPI shared-mode rejects format substitution and
+    // only accepts the exact native format reported by the device.  Re-try every candidate using
+    // strictly its native sample_format so that WASAPI has no reason to return
+    // StreamConfigNotSupported.
+    for cfg in &candidate_cfgs {
+        let native_fmt = cfg.sample_format();
+        match try_build_input_stream(
+            device,
+            cfg,
+            native_fmt,
+            stop.clone(),
+            muted.clone(),
+            cap_tx.clone(),
+        ) {
+            Ok(stream) => {
+                debug!(
+                    rate = cfg.sample_rate().0,
+                    ch = cfg.channels(),
+                    ?native_fmt,
+                    "input audio stream built via native-format fallback"
+                );
+                return Some(stream);
+            }
+            Err(err) => {
+                warn!(
+                    %err,
+                    rate = cfg.sample_rate().0,
+                    ch = cfg.channels(),
+                    ?native_fmt,
+                    "input stream native-format fallback also failed"
+                );
             }
         }
     }
