@@ -34,6 +34,7 @@ impl GlyphApp {
         h_flex()
             .id("user-nav-card")
             .w_full()
+            .items_center()
             .gap_1_5()
             .p_1_5()
             .rounded(cx.theme().radius)

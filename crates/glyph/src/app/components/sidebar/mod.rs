@@ -207,19 +207,17 @@ impl GlyphApp {
                         div()
                             .w_full()
                             .px_2()
-                            .pt_2()
-                            .pb_1()
-                            .child(user_card),
+                            .py_1p5()
+                            .child(nav_bar),
                     )
                     .child(
                         div()
                             .w_full()
                             .px_2()
-                            .pt_1()
-                            .pb_2()
+                            .py_1p5()
                             .border_t_1()
                             .border_color(cx.theme().border.opacity(0.3))
-                            .child(nav_bar),
+                            .child(user_card),
                     ),
             )
             .into_any_element()

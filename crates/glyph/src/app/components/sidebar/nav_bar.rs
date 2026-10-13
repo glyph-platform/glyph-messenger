@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Selectable, h_flex};
+use gpui_kit::component::{Selectable, Sizable, h_flex};
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div,
 };
@@ -15,6 +15,7 @@ impl GlyphApp {
 
         let chats_btn = Button::new("nav-tab-chats")
             .ghost()
+            .small()
             .selected(is_chats)
             .icon(IconName::MessagesSquare)
             .label("Чаты")
@@ -25,6 +26,7 @@ impl GlyphApp {
 
         let contacts_btn = Button::new("nav-tab-contacts")
             .ghost()
+            .small()
             .selected(is_contacts)
             .icon(IconName::Contact)
             .label("Контакты")
