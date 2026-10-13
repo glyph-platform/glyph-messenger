@@ -48,7 +48,11 @@ impl GlyphApp {
                                 if is_restart {
                                     let _ = crate::updater::restart_application();
                                 } else {
-                                    this.open_settings(window, cx);
+                                    this.open_settings_page(
+                                        crate::app::pages::settings::PAGE_UPDATES,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             }))
                             .child(div().size(px(6.)).rounded_full().bg(if is_restart {

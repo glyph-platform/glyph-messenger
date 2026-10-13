@@ -176,7 +176,13 @@ impl Render for GlyphApp {
                 cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &CloseSettings, _, cx| {
+                cx.listener(|this, _: &CloseSettings, window, cx| {
+                    if window.has_active_dialog(cx)
+                        || window.has_active_sheet(cx)
+                        || window.has_focused_input(cx)
+                    {
+                        return;
+                    }
                     if this.current_page == AppPage::FfmpegFilters {
                         this.close_ffmpeg_filters(cx);
                     } else {
@@ -186,7 +192,7 @@ impl Render for GlyphApp {
             )
             .on_action(
                 cx.listener(|this, _: &OpenFfmpegFilters, window, cx| {
-                    this.open_ffmpeg_filters(window, cx);
+                    this.open_settings_page(crate::app::pages::settings::PAGE_FFMPEG, window, cx);
                 }),
             )
             .on_action(
