@@ -1,5 +1,4 @@
 pub mod capsule;
-pub mod nav_controls;
 pub mod sync_status;
 pub mod updater_badge;
 pub mod window_controls;
@@ -37,13 +36,10 @@ impl GlyphApp {
         // 2. Updater badge
         let update_badge = self.render_updater_badge(cx);
 
-        // 3. Navigation capsule
-        let nav_capsule = self.render_nav_capsule(window, cx);
-
-        // 4. Window controls capsule on the right
+        // 3. Window controls capsule on the right
         let window_controls_capsule = self.render_window_controls(window, cx);
 
-        // 5. Brand & Title element
+        // 4. Brand & Title element
         let brand_element = h_flex()
             .id("titlebar-brand")
             .gap_1_5()
@@ -98,7 +94,6 @@ impl GlyphApp {
             .gap_2()
             .child(sync_capsule)
             .child(update_badge)
-            .child(nav_capsule)
             .child(window_controls_capsule);
 
         // Top title bar container
@@ -108,9 +103,7 @@ impl GlyphApp {
             .h(px(40.))
             .items_center()
             .justify_between()
-            .border_b_1()
-            .border_color(cx.theme().border.opacity(0.3))
-            .bg(cx.theme().background)
+            .bg(cx.theme().tokens.sidebar)
             .child(left_area)
             .child(center_drag_area)
             .child(right_area)
