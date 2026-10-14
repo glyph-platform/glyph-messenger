@@ -9,7 +9,7 @@ description = "Iroh networking for Glyph: direct messages, gossip rooms, blob tr
 [dependencies]
 async-channel.workspace = true
 bytes.workspace = true
-cpal.workspace = true
+maudio.workspace = true
 glyph-crypto.workspace = true
 glyph-protocol.workspace = true
 iroh.workspace = true

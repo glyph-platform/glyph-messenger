@@ -30,7 +30,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto clang libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libdbus-1-dev libfontconfig1-dev libswresample-dev libswscale-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          sudo apt-get install -y capnproto clang libasound2-dev libpulse-dev libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libdbus-1-dev libfontconfig1-dev libswresample-dev libswscale-dev libvulkan-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
           MULTIARCH=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "x86_64-linux-gnu")
           for d in /usr/include/${MULTIARCH}/libav* /usr/include/${MULTIARCH}/libsw*; do
             [ -e "$d" ] && sudo ln -sfn "$d" "/usr/include/$(basename "$d")"

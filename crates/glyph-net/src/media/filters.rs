@@ -1,5 +1,5 @@
-use std::collections::VecDeque;
 use glyph_protocol::{FfmpegFilterPipeline, FilterKind};
+use std::collections::VecDeque;
 use tracing::warn;
 
 /// Real-time audio DSP filter processor executing the FFmpeg filter pipeline.
@@ -70,7 +70,8 @@ impl AudioFilterProcessor {
     pub fn update_pipeline(&mut self, pipeline: FfmpegFilterPipeline) {
         self.pipeline = pipeline;
         self.output_fifo.clear();
-        self.ffmpeg_graph = FfmpegAudioGraph::new(&self.pipeline, self.sample_rate as u32, self.channels);
+        self.ffmpeg_graph =
+            FfmpegAudioGraph::new(&self.pipeline, self.sample_rate as u32, self.channels);
     }
 
     pub fn pipeline(&self) -> &FfmpegFilterPipeline {
@@ -114,10 +115,8 @@ impl AudioFilterProcessor {
             return samples.to_vec();
         }
 
-        let pcm: Vec<i16> = samples
-            .iter()
-            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-            .collect();
+        let pcm: Vec<i16> =
+            samples.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect();
         let processed = self.process(&pcm);
         processed.into_iter().map(|s| s as f32 / 32768.0).collect()
     }
@@ -128,10 +127,8 @@ impl AudioFilterProcessor {
             return;
         }
 
-        let pcm: Vec<i16> = samples
-            .iter()
-            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-            .collect();
+        let pcm: Vec<i16> =
+            samples.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect();
         let processed = self.process(&pcm);
         for (dst, src) in samples.iter_mut().zip(processed) {
             *dst = src as f32 / 32768.0;
@@ -381,12 +378,7 @@ impl FfmpegAudioGraph {
             }
         }
 
-        Some(Self {
-            graph,
-            sample_rate,
-            channels,
-            pts: prime_samples as i64,
-        })
+        Some(Self { graph, sample_rate, channels, pts: prime_samples as i64 })
     }
 
     pub fn process_chunk(&mut self, pcm: &[i16], out_fifo: &mut VecDeque<i16>) {
@@ -505,7 +497,10 @@ mod tests {
     fn test_ffmpeg_audio_filter_graph_active() {
         let pipeline = FfmpegFilterPipeline::default();
         let mut proc = AudioFilterProcessor::new(pipeline, 16_000.0);
-        assert!(proc.is_ffmpeg_active(), "FFmpeg filter graph should be active for default pipeline");
+        assert!(
+            proc.is_ffmpeg_active(),
+            "FFmpeg filter graph should be active for default pipeline"
+        );
 
         // Feed multiple 320-sample chunks and verify output length matches
         for _ in 0..5 {

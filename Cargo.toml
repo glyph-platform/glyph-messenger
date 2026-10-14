@@ -50,7 +50,7 @@ openmls_basic_credential = "0.6"
 openmls_rust_crypto = "0.6"
 openmls_traits = "0.6"
 tls_codec = "0.5"
-cpal = "0.15"
+maudio = { version = "0.1.15", features = ["engine", "vorbis"] }
 parking_lot = "0.12"
 rand = "0.10"
 rfd = "0.15"

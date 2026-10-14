@@ -108,8 +108,9 @@ pub fn decode_audio_file<P: AsRef<std::path::Path>>(
     use crate::media::ensure_ffmpeg_init;
 
     ensure_ffmpeg_init();
-    let mut ictx = ffmpeg_next::format::input(&path)
-        .map_err(|e| NetError::Other(format!("failed to open audio file {:?}: {e}", path.as_ref())))?;
+    let mut ictx = ffmpeg_next::format::input(&path).map_err(|e| {
+        NetError::Other(format!("failed to open audio file {:?}: {e}", path.as_ref()))
+    })?;
 
     let input_stream = ictx
         .streams()
@@ -118,8 +119,9 @@ pub fn decode_audio_file<P: AsRef<std::path::Path>>(
 
     let stream_index = input_stream.index();
 
-    let context_decoder = ffmpeg_next::codec::context::Context::from_parameters(input_stream.parameters())
-        .map_err(|e| NetError::Other(format!("failed to create decoder context: {e}")))?;
+    let context_decoder =
+        ffmpeg_next::codec::context::Context::from_parameters(input_stream.parameters())
+            .map_err(|e| NetError::Other(format!("failed to create decoder context: {e}")))?;
     let mut decoder = context_decoder
         .decoder()
         .audio()
@@ -169,7 +171,8 @@ pub fn decode_audio_file<P: AsRef<std::path::Path>>(
                 ffmpeg_next::format::Sample::F32(ffmpeg_next::format::sample::Type::Packed),
                 target_layout,
                 target_sample_rate,
-            ).map_err(|e| NetError::Other(format!("failed to create audio resampler: {e}")))?;
+            )
+            .map_err(|e| NetError::Other(format!("failed to create audio resampler: {e}")))?;
             *resampler = Some(r);
         }
 
@@ -188,14 +191,20 @@ pub fn decode_audio_file<P: AsRef<std::path::Path>>(
         if stream.index() == stream_index {
             let _ = decoder.send_packet(&packet);
             while decoder.receive_frame(&mut decoded_frame).is_ok() {
-                let _ = process_frame(&mut decoded_frame, &mut resampler, &mut samples, &mut resampled_frame);
+                let _ = process_frame(
+                    &mut decoded_frame,
+                    &mut resampler,
+                    &mut samples,
+                    &mut resampled_frame,
+                );
             }
         }
     }
 
     let _ = decoder.send_eof();
     while decoder.receive_frame(&mut decoded_frame).is_ok() {
-        let _ = process_frame(&mut decoded_frame, &mut resampler, &mut samples, &mut resampled_frame);
+        let _ =
+            process_frame(&mut decoded_frame, &mut resampler, &mut samples, &mut resampled_frame);
     }
 
     if let Some(mut r) = resampler
