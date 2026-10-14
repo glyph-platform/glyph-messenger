@@ -18,6 +18,7 @@ glyph-core.workspace = true
 glyph-net.workspace = true
 glyph-protocol.workspace = true
 glyph-sync.workspace = true
+gpui-mvi-nav.workspace = true
 gpui-kit = "0.6"
 image = { version = "0.25", default-features = false }
 iroh.workspace = true

@@ -3,6 +3,7 @@ pub mod components;
 pub mod dialogs;
 pub mod mvi;
 pub mod pages;
+pub mod routes;
 pub mod state;
 pub mod status;
 
@@ -182,6 +183,10 @@ impl Render for GlyphApp {
                 this.dispatch(Intent::ToggleSettings, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseSettings, window, cx| {
+                if this.store.overlay.is_presented() {
+                    this.store.overlay.dismiss_top_and_restore_focus(window, cx);
+                    return;
+                }
                 if window.has_active_dialog(cx)
                     || window.has_active_sheet(cx)
                     || window.has_focused_input(cx)
@@ -223,5 +228,8 @@ impl Render for GlyphApp {
             .children(Root::render_sheet_layer(window, cx))
             .children(Root::render_dialog_layer(window, cx))
             .children(Root::render_notification_layer(window, cx))
+            .children(self.store.overlay.render_overlay(Some(cx.listener(|this, _, _, cx| {
+                this.store.overlay.dismiss_top(cx);
+            }))))
     }
 }

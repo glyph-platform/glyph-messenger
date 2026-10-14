@@ -20,12 +20,20 @@ pub struct Store {
     pub search: Entity<InputState>,
     pub composer: Entity<TextareaState>,
     pub messages_scroller: Entity<MessageScrollerState>,
+    #[allow(dead_code)]
     pub ticket_input: Entity<InputState>,
+    #[allow(dead_code)]
     pub profile_name: Entity<InputState>,
+    #[allow(dead_code)]
     pub profile_bio: Entity<InputState>,
+    #[allow(dead_code)]
     pub group_title: Entity<InputState>,
     pub call_model: Entity<CallViewModel>,
     pub call_window: Option<AnyWindowHandle>,
+    pub overlay: gpui_mvi_nav::OverlayNavigator<crate::app::routes::DialogRoute, crate::app::dialogs::DialogHost>,
+    pub chat_slot: gpui_mvi_nav::SlotNavigator<crate::app::routes::ChatRoomRoute, crate::app::components::chat::ChatRoomFeature>,
+    pub sidebar: Entity<crate::app::components::sidebar::SidebarFeature>,
+    pub inspector_stack: gpui_mvi_nav::StackNavigator<crate::app::routes::InspectorRoute, crate::app::components::inspector::InspectorHost>,
 
     pub _tray: Option<TrayItem>,
     pub _subscriptions: Vec<Subscription>,
@@ -44,6 +52,7 @@ impl Store {
         profile_bio: Entity<InputState>,
         group_title: Entity<InputState>,
         call_model: Entity<CallViewModel>,
+        sidebar: Entity<crate::app::components::sidebar::SidebarFeature>,
         subscriptions: Vec<Subscription>,
     ) -> Self {
         Self {
@@ -58,6 +67,10 @@ impl Store {
             group_title,
             call_model,
             call_window: None,
+            overlay: gpui_mvi_nav::OverlayNavigator::new(),
+            chat_slot: gpui_mvi_nav::SlotNavigator::new(8),
+            sidebar,
+            inspector_stack: gpui_mvi_nav::StackNavigator::new_empty(),
             _tray: None,
             _subscriptions: subscriptions,
         }

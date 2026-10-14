@@ -39,6 +39,7 @@ impl GlyphApp {
         self.dispatch(Intent::OpenSettingsPage(page_ix), window, cx);
     }
 
+    #[allow(dead_code)]
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Intent::OpenSettings, window, cx);
     }

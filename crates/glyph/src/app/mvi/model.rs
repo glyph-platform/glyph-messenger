@@ -94,6 +94,7 @@ impl Default for AppState {
 
 impl AppState {
     /// Returns filtered chats according to search query.
+    #[allow(dead_code)]
     pub fn filtered_chats(&self, query: &str) -> Vec<ChatRecord> {
         let q = query.trim().to_lowercase();
         self.chats
@@ -104,6 +105,7 @@ impl AppState {
     }
 
     /// Returns filtered contacts according to search query.
+    #[allow(dead_code)]
     pub fn filtered_contacts(&self, query: &str) -> Vec<ContactRecord> {
         let q = query.trim().to_lowercase();
         self.contacts

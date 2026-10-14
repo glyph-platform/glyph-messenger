@@ -5,8 +5,6 @@ use std::time::Duration;
 use glyph_core::{AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId};
 use gpui_kit::component::Side;
 use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::{App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px};
@@ -16,6 +14,7 @@ use crate::app::components::sidebar::SidebarTab;
 use crate::app::mvi::{AppState, DialogKind, Effect, Intent, Store};
 use crate::app::status::UserStatus;
 use crate::call_window::{CallViewModel, open_call_window};
+use gpui_mvi_nav::MviComponent;
 
 /// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {
@@ -55,11 +54,6 @@ impl GlyphApp {
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&messages_scroller, |_this, _state, cx| cx.notify()));
-        subscriptions.push(cx.subscribe_in(&search, window, |_this, _state, event, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        }));
         subscriptions.push(cx.subscribe_in(
             &composer,
             window,
@@ -67,6 +61,21 @@ impl GlyphApp {
                 if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
                     this.dispatch(Intent::SendMessage { text: String::new() }, window, cx);
                 }
+            },
+        ));
+
+        let sidebar = cx.new(|cx| {
+            crate::app::components::sidebar::SidebarFeature::new(
+                crate::app::components::sidebar::SidebarState::default(),
+                search.clone(),
+                cx,
+            )
+        });
+        subscriptions.push(cx.subscribe_in(
+            &sidebar,
+            window,
+            |this, _child, output: &crate::app::components::sidebar::SidebarOutput, window, cx| {
+                this.handle_sidebar_output(output, window, cx);
             },
         ));
 
@@ -112,10 +121,13 @@ impl GlyphApp {
             profile_bio,
             group_title,
             call_model,
+            sidebar,
             subscriptions,
         );
 
-        Self { store }
+        let mut app = Self { store };
+        app.sync_sidebar_state(cx);
+        app
     }
 
     pub fn has_tray(&self) -> bool {
@@ -194,8 +206,30 @@ impl GlyphApp {
             self.handle_special_core_event(ev, cx);
         }
 
+        let selected_chat = if let Intent::SelectChat(id) = intent {
+            Some(id)
+        } else {
+            None
+        };
+
+        let is_core_event = if let Intent::CoreEvent(ref ev) = intent {
+            Some(ev.clone())
+        } else {
+            None
+        };
+
         let effects = self.store.process_intent(intent);
         self.execute_effects(effects, Some(window), cx);
+
+        if let Some(chat_id) = selected_chat {
+            self.activate_chat_room(chat_id, window, cx);
+        }
+        if let Some(ev) = is_core_event {
+            self.sync_chat_room_event(&ev, cx);
+        }
+
+        self.sync_sidebar_state(cx);
+
         cx.notify();
     }
 
@@ -205,8 +239,21 @@ impl GlyphApp {
             self.handle_special_core_event(ev, cx);
         }
 
+        let is_core_event = if let Intent::CoreEvent(ref ev) = intent {
+            Some(ev.clone())
+        } else {
+            None
+        };
+
         let effects = self.store.process_intent(intent);
         self.execute_effects(effects, None, cx);
+
+        if let Some(ev) = is_core_event {
+            self.sync_chat_room_event(&ev, cx);
+        }
+
+        self.sync_sidebar_state(cx);
+
         cx.notify();
     }
 
@@ -469,14 +516,636 @@ impl GlyphApp {
         }
     }
 
-    pub fn open_clear_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_dialog_route(
+        &mut self,
+        route: crate::app::routes::DialogRoute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::dialogs::*;
+        use crate::app::routes::DialogRoute;
+
+        let contacts = self.contacts.clone();
         let commands = self.store.commands.clone();
-        crate::app::dialogs::clear_data::open_clear_data_dialog(window, cx, commands);
+        let online_set = self.online.clone();
+        let my_id = self.endpoint_id;
+        let profile = self.profile.clone();
+        let avatar = profile.avatar_hash.as_ref().and_then(|h| self.media.get(&h.0).cloned());
+        let chats = self.chats.clone();
+
+        self.store.overlay.present_and_focus_in(
+            route,
+            window,
+            cx,
+            move |route, window, cx| match route {
+                DialogRoute::AddContact => {
+                    let child = cx.new(|cx| AddContactModal::new(window, contacts, cx));
+                    DialogHost::add_contact(child, cx)
+                }
+                DialogRoute::NewGroup => {
+                    let child = cx.new(|cx| NewGroupModal::new(window, contacts, cx));
+                    DialogHost::new_group(child, cx)
+                }
+                DialogRoute::UserProfile => {
+                    let status = crate::app::status::UserStatus::from_str(&profile.status);
+                    let child = cx.new(|cx| {
+                        UserProfileModal::new(
+                            &profile.display_name,
+                            &profile.bio,
+                            status,
+                            avatar,
+                            window,
+                            cx,
+                        )
+                    });
+                    DialogHost::user_profile(child, cx)
+                }
+                DialogRoute::PeerProfile(peer) => {
+                    let contact = contacts.iter().find(|c| c.endpoint_id == *peer).cloned();
+                    let is_online = online_set.contains(peer);
+                    let child = cx.new(|cx| PeerProfileModal::new(*peer, contact, is_online, cx));
+                    DialogHost::peer_profile(child, cx)
+                }
+                DialogRoute::GroupInfo(chat_id) => {
+                    let chat = chats
+                        .iter()
+                        .find(|c| c.id == *chat_id)
+                        .cloned()
+                        .unwrap_or_else(|| glyph_core::ChatRecord {
+                            id: *chat_id,
+                            title: "Группа".into(),
+                            chat_type: glyph_core::ChatType::CloudGroup,
+                            kind: glyph_core::ChatKind::Group,
+                            peer: None,
+                            members: vec![],
+                            created_ms: 0,
+                            last_message_ms: 0,
+                            last_preview: String::new(),
+                            unread: 0,
+                            last_seq_id: 0,
+                        });
+                    let child = cx.new(|cx| GroupInfoModal::new(chat, contacts, online_set, my_id, cx));
+                    DialogHost::group_info(child, cx)
+                }
+                DialogRoute::Backup => {
+                    let child = cx.new(|cx| BackupModal::new(commands, cx));
+                    DialogHost::backup(child, cx)
+                }
+                DialogRoute::ClearData => {
+                    let child = cx.new(|cx| ClearDataModal::new(commands, cx));
+                    DialogHost::clear_data(child, cx)
+                }
+                DialogRoute::ConfirmDeleteChat { chat_id, title, is_group } => {
+                    let child = cx.new(|cx| ConfirmDeleteModal::new(*chat_id, title.clone(), *is_group, cx));
+                    DialogHost::confirm_delete(child, cx)
+                }
+            },
+            |this, _child, output, cx| {
+                this.handle_dialog_output(output, cx);
+            },
+        );
+    }
+
+    pub fn handle_dialog_output(&mut self, output: &crate::app::dialogs::DialogOutput, cx: &mut Context<Self>) {
+        use crate::app::dialogs::DialogOutput;
+        match output {
+            DialogOutput::Close => {
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::AddContact(ticket) => {
+                let _ = self.store.commands.try_send(glyph_core::AppCommand::AddContact(ticket.clone()));
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::CreateGroup { title, members } => {
+                let _ = self.store.commands.try_send(glyph_core::AppCommand::CreateGroup {
+                    title: title.clone(),
+                    members: members.clone(),
+                });
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::UpdateProfile { display_name, bio, status, avatar_path } => {
+                let _ = self.store.commands.try_send(glyph_core::AppCommand::UpdateProfile {
+                    display_name: display_name.clone(),
+                    bio: bio.clone(),
+                    status: status.clone(),
+                    avatar_path: avatar_path.clone(),
+                });
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::DeleteContact(peer) => {
+                let _ = self.store.commands.try_send(glyph_core::AppCommand::DeleteContact(*peer));
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::DeleteChat(chat_id) => {
+                self.dispatch_no_win(Intent::DeleteChat(*chat_id), cx);
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::StartDirectChat { peer } => {
+                let _ = self.store.commands.try_send(glyph_core::AppCommand::StartDirectChat { peer: *peer });
+                self.store.overlay.dismiss_top(cx);
+            }
+            DialogOutput::StartSecretChat { peer } => {
+                let _ = self.store.commands.try_send(glyph_core::AppCommand::StartSecretChat { peer: *peer });
+                self.store.overlay.dismiss_top(cx);
+            }
+        }
+    }
+
+    pub fn open_add_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::AddContact, window, cx);
+    }
+
+    pub fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::NewGroup, window, cx);
+    }
+
+    pub fn open_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::UserProfile, window, cx);
+    }
+
+    pub fn open_peer_profile_by_id(&mut self, peer_id: EndpointId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::PeerProfile(peer_id), window, cx);
+    }
+
+    #[allow(dead_code)]
+    pub fn open_peer_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.active else { return };
+        let Some(active_chat) = self.chats.iter().find(|c| c.id == chat_id) else { return };
+        let peer_id = match active_chat.peer {
+            Some(peer) => peer,
+            None => {
+                if let Some(p) = active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id) {
+                    p
+                } else if let Some(p) = active_chat.members.first().copied() {
+                    p
+                } else {
+                    return;
+                }
+            }
+        };
+        self.open_peer_profile_by_id(peer_id, window, cx);
+    }
+
+    pub fn open_group_info(&mut self, chat: ChatRecord, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::GroupInfo(chat.id), window, cx);
+    }
+
+    pub fn open_clear_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::ClearData, window, cx);
     }
 
     pub fn open_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog_route(crate::app::routes::DialogRoute::Backup, window, cx);
+    }
+
+    pub fn activate_chat_room(
+        &mut self,
+        chat_id: ChatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.store.state.chats.iter().find(|c| c.id == chat_id).cloned() else {
+            return;
+        };
+        let messages = if self.store.state.active == Some(chat_id) {
+            self.store.state.messages.clone()
+        } else {
+            Vec::new()
+        };
+        let contacts = self.store.state.contacts.clone();
+        let media = self.store.state.media.clone();
+        let my_id = self.store.state.endpoint_id;
+        let online = self.store.state.online.clone();
         let commands = self.store.commands.clone();
-        crate::app::dialogs::backup::open_backup_dialog(window, cx, commands);
+
+        self.store.chat_slot.activate_and_focus_in(
+            crate::app::routes::ChatRoomRoute(chat_id),
+            window,
+            cx,
+            move |_route, window, cx| {
+                crate::app::components::chat::ChatRoomFeature::new(
+                    chat,
+                    messages,
+                    contacts,
+                    media,
+                    my_id,
+                    online,
+                    commands,
+                    window,
+                    cx,
+                )
+            },
+            |this, _child, output, window, cx| {
+                this.handle_chat_room_output(output, window, cx);
+            },
+        );
+    }
+
+    pub fn handle_chat_room_output(
+        &mut self,
+        output: &crate::app::components::chat::ChatRoomOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::components::chat::{ChatRoomIntent, ChatRoomOutput};
+        match output {
+            ChatRoomOutput::SendMessage { chat_id, text, attachment } => {
+                if let Some(path) = attachment {
+                    let _ = self.store.commands.try_send(glyph_core::AppCommand::SendMedia {
+                        chat_id: *chat_id,
+                        path: path.clone(),
+                    });
+                }
+                if !text.is_empty() {
+                    let _ = self.store.commands.try_send(glyph_core::AppCommand::SendText {
+                        chat_id: *chat_id,
+                        body: text.clone(),
+                    });
+                }
+                if let Some(active_feature) = self.store.chat_slot.active_entity() {
+                    active_feature.update(cx, |f, cx| {
+                        f.dispatch(ChatRoomIntent::ScrollToEnd, window, cx);
+                    });
+                }
+            }
+            ChatRoomOutput::PickMedia => {
+                cx.spawn(async move |this, cx| {
+                    let path = cx
+                        .background_spawn(async {
+                            rfd::FileDialog::new()
+                                .add_filter(
+                                    "media",
+                                    &[
+                                        "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm",
+                                        "mp3", "wav", "pdf", "zip", "txt", "tar", "gz",
+                                    ],
+                                )
+                                .pick_file()
+                        })
+                        .await;
+                    if let Some(path) = path {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(active_feature) = this.store.chat_slot.active_entity() {
+                                active_feature.update(cx, |f, cx| {
+                                    f.state.pending_attachment = Some(path);
+                                    cx.notify();
+                                });
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            ChatRoomOutput::StartCall { video } => {
+                self.dispatch(Intent::StartCall { video: *video }, window, cx);
+            }
+            ChatRoomOutput::OpenPeerProfile(peer) => {
+                self.open_inspector_route(crate::app::routes::InspectorRoute::PeerProfile(*peer), window, cx);
+            }
+            ChatRoomOutput::OpenGroupInfo(chat_id) => {
+                self.open_inspector_route(crate::app::routes::InspectorRoute::GroupInfo(*chat_id), window, cx);
+            }
+            ChatRoomOutput::DeleteChat(chat_id) => {
+                self.dispatch(Intent::ConfirmDeleteChat(*chat_id), window, cx);
+            }
+        }
+    }
+
+    pub fn handle_sidebar_output(
+        &mut self,
+        output: &crate::app::components::sidebar::SidebarOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::components::sidebar::SidebarOutput;
+        match output {
+            SidebarOutput::TabChanged(tab) => {
+                self.dispatch(Intent::SetSidebarTab(*tab), window, cx);
+            }
+            SidebarOutput::ChatSelected(chat_id) => {
+                self.dispatch(Intent::SelectChat(*chat_id), window, cx);
+            }
+            SidebarOutput::StartDirectChat(peer) => {
+                self.dispatch(Intent::StartChatWithContact(*peer), window, cx);
+            }
+            SidebarOutput::StartSecretChat(peer) => {
+                self.dispatch(Intent::StartSecretChatWithContact(*peer), window, cx);
+            }
+            SidebarOutput::OpenAddContact => {
+                self.open_add_contact(window, cx);
+            }
+            SidebarOutput::OpenNewGroup => {
+                self.open_new_group(window, cx);
+            }
+            SidebarOutput::OpenSettings => {
+                self.dispatch(Intent::OpenSettings, window, cx);
+            }
+            SidebarOutput::OpenProfile => {
+                self.open_profile(window, cx);
+            }
+            SidebarOutput::SetUserStatus(status) => {
+                self.dispatch(Intent::SetUserStatus(*status), window, cx);
+            }
+            SidebarOutput::CycleStatus => {
+                self.dispatch(Intent::CycleStatus, window, cx);
+            }
+            SidebarOutput::CopyTicket => {
+                self.dispatch(Intent::CopyTicket, window, cx);
+            }
+            SidebarOutput::DeleteChat(chat_id) => {
+                self.dispatch(Intent::ConfirmDeleteChat(*chat_id), window, cx);
+            }
+            SidebarOutput::DeleteContact(peer) => {
+                self.dispatch(Intent::DeleteContact(*peer), window, cx);
+            }
+        }
+    }
+
+    pub fn sync_sidebar_state(&mut self, cx: &mut Context<Self>) {
+        let app_state = &self.store.state;
+        let active_tab = app_state.sidebar_tab;
+        let chats = app_state.chats.clone();
+        let contacts = app_state.contacts.clone();
+        let online = app_state.online.clone();
+        let media = app_state.media.clone();
+        let active_chat_id = app_state.active;
+        let display_name = app_state.display_name.clone();
+        let user_status = app_state.user_status;
+        let endpoint_short = app_state.endpoint_short.clone();
+        let avatar_path = app_state.profile.avatar_hash.and_then(|h| media.get(&h.0).cloned());
+        let ticket = app_state.ticket.clone();
+        let my_id = app_state.endpoint_id;
+        let typing = app_state.typing.clone();
+
+        self.store.sidebar.update(cx, |sidebar, cx| {
+            sidebar.state.active_tab = active_tab;
+            sidebar.state.chats = chats;
+            sidebar.state.contacts = contacts;
+            sidebar.state.online = online;
+            sidebar.state.media = media;
+            sidebar.state.active_chat_id = active_chat_id;
+            sidebar.state.display_name = display_name;
+            sidebar.state.user_status = user_status;
+            sidebar.state.endpoint_short = endpoint_short;
+            sidebar.state.avatar_path = avatar_path;
+            sidebar.state.ticket = ticket;
+            sidebar.state.my_id = my_id;
+            sidebar.state.typing = typing;
+            cx.notify();
+        });
+    }
+
+    pub fn open_inspector_route(
+        &mut self,
+        route: crate::app::routes::InspectorRoute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::components::inspector::{GroupInfoView, InspectorHost, PeerProfileView, SharedMediaView};
+        use crate::app::routes::InspectorRoute;
+
+        let contacts = self.store.state.contacts.clone();
+        let chats = self.store.state.chats.clone();
+        let online_set = self.store.state.online.clone();
+        let my_id = self.store.state.endpoint_id;
+        let media_map = self.store.state.media.clone();
+
+        self.store.inspector_stack.push_and_focus_in(
+            route,
+            window,
+            cx,
+            move |route, _window, cx| match route {
+                InspectorRoute::PeerProfile(peer) => {
+                    let contact = contacts.iter().find(|c| c.endpoint_id == *peer).cloned();
+                    let is_online = online_set.contains(peer);
+                    let child = cx.new(|cx| PeerProfileView::new(*peer, contact, is_online, cx));
+                    InspectorHost::peer_profile(child, cx)
+                }
+                InspectorRoute::GroupInfo(chat_id) => {
+                    let chat = chats.iter().find(|c| c.id == *chat_id).cloned().unwrap_or_else(|| {
+                        glyph_core::ChatRecord {
+                            id: *chat_id,
+                            title: "Группа".into(),
+                            chat_type: glyph_core::ChatType::CloudGroup,
+                            kind: glyph_core::ChatKind::Group,
+                            peer: None,
+                            members: vec![],
+                            created_ms: 0,
+                            last_message_ms: 0,
+                            last_preview: String::new(),
+                            unread: 0,
+                            last_seq_id: 0,
+                        }
+                    });
+                    let child = cx.new(|cx| GroupInfoView::new(chat, contacts, online_set, my_id, cx));
+                    InspectorHost::group_info(child, cx)
+                }
+                InspectorRoute::SharedMedia(chat_id) => {
+                    let items: Vec<std::path::PathBuf> = media_map.values().cloned().collect();
+                    let child = cx.new(|cx| SharedMediaView::new(*chat_id, items, cx));
+                    InspectorHost::shared_media(child, cx)
+                }
+            },
+            |this, _child, output, window, cx| {
+                this.handle_inspector_output(output, window, cx);
+            },
+        );
+    }
+
+    pub fn handle_inspector_output(
+        &mut self,
+        output: &crate::app::components::inspector::InspectorOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::components::inspector::InspectorOutput;
+        use crate::app::routes::InspectorRoute;
+        match output {
+            InspectorOutput::Close => {
+                self.store.inspector_stack.clear(cx);
+            }
+            InspectorOutput::OpenPeerProfile(peer) => {
+                self.open_inspector_route(InspectorRoute::PeerProfile(*peer), window, cx);
+            }
+            InspectorOutput::OpenGroupInfo(chat_id) => {
+                self.open_inspector_route(InspectorRoute::GroupInfo(*chat_id), window, cx);
+            }
+            InspectorOutput::OpenSharedMedia(chat_id) => {
+                self.open_inspector_route(InspectorRoute::SharedMedia(*chat_id), window, cx);
+            }
+            InspectorOutput::StartDirectChat(peer) => {
+                self.dispatch(Intent::StartChatWithContact(*peer), window, cx);
+            }
+            InspectorOutput::StartSecretChat(peer) => {
+                self.dispatch(Intent::StartSecretChatWithContact(*peer), window, cx);
+            }
+            InspectorOutput::DeleteContact(peer) => {
+                self.dispatch(Intent::DeleteContact(*peer), window, cx);
+                self.store.inspector_stack.clear(cx);
+            }
+        }
+    }
+
+    pub fn render_inspector(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        use gpui_kit::assets::IconName;
+        use gpui_kit::component::button::{Button, ButtonVariants};
+        use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+        use gpui_kit::{div, px, IntoElement, ParentElement, Styled};
+
+        let title = self
+            .store
+            .inspector_stack
+            .active_entity()
+            .map(|e| e.read(cx).title())
+            .unwrap_or("Инспектор");
+        let can_go_back = self.store.inspector_stack.can_go_back();
+
+        v_flex()
+            .id("inspector-panel")
+            .size_full()
+            .bg(cx.theme().background)
+            .child(
+                h_flex()
+                    .h(px(48.))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .when(can_go_back, |h| {
+                                h.child(
+                                    Button::new("inspector-back")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::ArrowLeft)
+                                        .tooltip("Назад")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.store.inspector_stack.pop_and_focus(window, cx);
+                                        })),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .font_semibold()
+                                    .text_sm()
+                                    .text_color(cx.theme().foreground)
+                                    .child(title),
+                            ),
+                    )
+                    .child(
+                        Button::new("inspector-close")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .tooltip("Закрыть")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.store.inspector_stack.clear(cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("inspector-content-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(self.store.inspector_stack.render_active()),
+            )
+            .into_any_element()
+    }
+
+    pub fn sync_chat_room_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
+        let Some(active_entity) = self.store.chat_slot.active_entity().cloned() else {
+            return;
+        };
+        let active_id = self.store.chat_slot.active_config().map(|r| r.0);
+
+        match event {
+            AppEvent::Messages { chat_id, messages } => {
+                if active_id == Some(*chat_id) {
+                    let messages = messages.clone();
+                    active_entity.update(cx, |room, cx| {
+                        room.state.messages = messages.clone();
+                        let count = messages.len();
+                        room.scroller.update(cx, |s, cx| {
+                            s.reset(count, cx);
+                        });
+                        cx.notify();
+                    });
+                }
+            }
+            AppEvent::IncomingMessage { chat_id, message } => {
+                if active_id == Some(*chat_id) {
+                    let message = message.clone();
+                    active_entity.update(cx, |room, cx| {
+                        if !room.state.messages.iter().any(|m| m.id == message.id) {
+                            room.state.messages.push(message);
+                            room.scroller.update(cx, |s, cx| {
+                                let _ = s.append(1, cx);
+                            });
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+            AppEvent::MessageDeliveryFailed { chat_id, message_id } => {
+                if active_id == Some(*chat_id) {
+                    let message_id = *message_id;
+                    active_entity.update(cx, |room, cx| {
+                        if let Some(pos) = room.state.messages.iter().position(|m| m.id == message_id) {
+                            room.state.messages[pos].status = glyph_core::MessageStatus::Failed;
+                            room.scroller.update(cx, |s, cx| {
+                                let _ = s.remeasure_items(pos..pos + 1, cx);
+                            });
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+            AppEvent::MediaReady { hash, path } => {
+                let (hash, path) = (*hash, path.clone());
+                active_entity.update(cx, |room, cx| {
+                    room.state.media.insert(hash, path);
+                    for (idx, msg) in room.state.messages.iter().enumerate() {
+                        if msg.attachments.iter().any(|a| a.blob_hash.0 == hash) {
+                            room.scroller.update(cx, |s, cx| {
+                                let _ = s.remeasure_items(idx..idx + 1, cx);
+                            });
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            AppEvent::Typing { chat_id, is_typing, .. } => {
+                if active_id == Some(*chat_id) {
+                    let typing = if *is_typing { Some("печатает…".into()) } else { None };
+                    active_entity.update(cx, |room, cx| {
+                        room.state.typing = typing;
+                        cx.notify();
+                    });
+                }
+            }
+            AppEvent::Contacts(contacts) => {
+                let contacts = contacts.clone();
+                let online = self.store.state.online.clone();
+                active_entity.update(cx, |room, cx| {
+                    room.state.contacts = contacts;
+                    room.state.online = online;
+                    cx.notify();
+                });
+            }
+            AppEvent::PeerOnline { .. } | AppEvent::PeerOffline { .. } => {
+                let online = self.store.state.online.clone();
+                active_entity.update(cx, |room, cx| {
+                    room.state.online = online;
+                    cx.notify();
+                });
+            }
+            _ => {}
+        }
     }
 
     #[allow(dead_code)]
@@ -486,15 +1155,18 @@ impl GlyphApp {
 
     // --- Query Selectors ---
 
+    #[allow(dead_code)]
     pub fn search_query(&self, cx: &App) -> String {
         self.store.search.read(cx).value().to_string()
     }
 
+    #[allow(dead_code)]
     pub fn filtered_chats(&self, cx: &App) -> Vec<ChatRecord> {
         let q = self.search_query(cx);
         self.store.state.filtered_chats(&q)
     }
 
+    #[allow(dead_code)]
     pub fn filtered_contacts(&self, cx: &App) -> Vec<ContactRecord> {
         let q = self.search_query(cx);
         self.store.state.filtered_contacts(&q)
@@ -592,45 +1264,11 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entity = cx.entity().clone();
-        let prompt_title = if is_group {
-            format!("Удалить группу «{title}»?")
-        } else {
-            format!("Удалить диалог с {title}?")
-        };
-
-        window.open_dialog(cx, move |dialog, _, _cx| {
-            let app = entity.clone();
-            dialog
-                .child(
-                    DialogHeader::new()
-                        .child(DialogTitle::new().child(prompt_title.clone()))
-                        .child(
-                            DialogDescription::new().child(
-                                "История сообщений и все вложения этого чата будут безвозвратно удалены с вашего устройства.",
-                            ),
-                        ),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("cancel-delete")
-                                .outline()
-                                .label("Отмена")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("confirm-delete")
-                                .danger()
-                                .label("Удалить")
-                                .on_click(move |_, window, cx| {
-                                    app.update(cx, |this, cx| {
-                                        this.dispatch(Intent::DeleteChat(chat_id), window, cx);
-                                    });
-                                }),
-                        ),
-                )
-        });
+        self.open_dialog_route(
+            crate::app::routes::DialogRoute::ConfirmDeleteChat { chat_id, title, is_group },
+            window,
+            cx,
+        );
     }
 
     #[allow(dead_code)]

@@ -3204,6 +3204,7 @@ dependencies = [
  "glyph-protocol",
  "glyph-sync",
  "gpui-kit",
+ "gpui-mvi-nav",
  "hex",
  "image",
  "iroh",

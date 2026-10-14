@@ -14,7 +14,7 @@ impl GlyphApp {
     /// supports left/right positioning of the sidebar, and integrates a draggable
     /// splitter handle with persistent width updates.
     pub fn render_main_layout(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -35,16 +35,17 @@ impl GlyphApp {
                 .bg(cx.theme().tokens.sidebar)
                 .overflow_hidden()
                 .when(shadow, |this| this.shadow_sm())
-                .child(self.render_sidebar(cx))
+                .child(self.store.sidebar.clone())
         } else {
             div()
                 .id("sidebar-pane")
                 .size_full()
                 .bg(cx.theme().tokens.sidebar)
                 .overflow_hidden()
-                .child(self.render_sidebar(cx))
+                .child(self.store.sidebar.clone())
         };
 
+        let conversation = self.render_conversation(window, cx);
         let conversation_content = if is_card {
             div()
                 .id("conversation-block")
@@ -55,24 +56,45 @@ impl GlyphApp {
                 .bg(cx.theme().background)
                 .overflow_hidden()
                 .when(shadow, |this| this.shadow_sm())
-                .child(self.render_conversation(window, cx))
+                .child(conversation)
         } else {
             div()
                 .id("conversation-pane")
                 .size_full()
                 .bg(cx.theme().background)
                 .overflow_hidden()
-                .child(self.render_conversation(window, cx))
+                .child(conversation)
         };
 
-        if self.sidebar_collapsed {
-            let outer = div().flex_1().size_full();
-            return if is_card {
-                outer.px_2().pb_2().child(conversation_content)
+        let has_inspector = !self.store.inspector_stack.is_empty();
+        let inspector_content = if has_inspector {
+            let insp = self.render_inspector(window, cx);
+            if is_card {
+                Some(
+                    div()
+                        .id("inspector-block")
+                        .size_full()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .overflow_hidden()
+                        .when(shadow, |this| this.shadow_sm())
+                        .child(insp),
+                )
             } else {
-                outer.child(conversation_content)
-            };
-        }
+                Some(
+                    div()
+                        .id("inspector-pane")
+                        .size_full()
+                        .bg(cx.theme().background)
+                        .overflow_hidden()
+                        .child(insp),
+                )
+            }
+        } else {
+            None
+        };
 
         let handle_appearance: ResizeHandleRenderer = Rc::new(move |cx_handle, _, cx| {
             let active = cx_handle.is_active();
@@ -113,6 +135,31 @@ impl GlyphApp {
             }
         });
 
+        if self.sidebar_collapsed {
+            let outer = div().flex_1().size_full();
+            if let Some(insp) = inspector_content {
+                let collapsed_group = h_resizable("collapsed-inspector-layout")
+                    .with_handle_appearance(handle_appearance)
+                    .child(resizable_panel().child(conversation_content))
+                    .child(
+                        resizable_panel()
+                            .size(px(320.))
+                            .size_range(px(260.)..px(500.))
+                            .child(insp),
+                    );
+                return if is_card {
+                    outer.px_2().pb_2().child(collapsed_group)
+                } else {
+                    outer.child(collapsed_group)
+                };
+            }
+            return if is_card {
+                outer.px_2().pb_2().child(conversation_content)
+            } else {
+                outer.child(conversation_content)
+            };
+        }
+
         let view = cx.entity().clone();
         let mut group = h_resizable(resizable_id)
             .with_handle_appearance(handle_appearance)
@@ -135,7 +182,23 @@ impl GlyphApp {
                         .child(sidebar_content),
                 )
                 .child(resizable_panel().child(conversation_content));
+            if let Some(insp) = inspector_content {
+                group = group.child(
+                    resizable_panel()
+                        .size(px(320.))
+                        .size_range(px(260.)..px(500.))
+                        .child(insp),
+                );
+            }
         } else {
+            if let Some(insp) = inspector_content {
+                group = group.child(
+                    resizable_panel()
+                        .size(px(320.))
+                        .size_range(px(260.)..px(500.))
+                        .child(insp),
+                );
+            }
             group = group.child(resizable_panel().child(conversation_content)).child(
                 resizable_panel()
                     .size(self.sidebar_width)
