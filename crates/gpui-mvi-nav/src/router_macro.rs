@@ -41,6 +41,7 @@ macro_rules! define_route_host {
             )*
         }
 
+        #[allow(non_snake_case)]
         impl $host_name {
             $(
                 /// Creates a new variant embedding the child screen and subscribing to its output.
@@ -89,6 +90,31 @@ macro_rules! define_route_host {
                         }
                     )*
                 }
+            }
+        }
+    };
+
+    // Shorthand syntax without explicit constructor (uses Variant name):
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $host_name:ident, $output_type:ident {
+            $(
+                $variant:ident (
+                    $screen:ty,
+                    $child_output:ty => $mapper:expr
+                )
+            ),* $(,)?
+        }
+    ) => {
+        $crate::define_route_host! {
+            $(#[$meta])*
+            $vis enum $host_name, $output_type {
+                $(
+                    $variant : $variant (
+                        $screen,
+                        $child_output => $mapper
+                    )
+                ),*
             }
         }
     };

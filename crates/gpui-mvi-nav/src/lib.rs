@@ -14,6 +14,7 @@ pub mod mvi;
 pub mod overlay;
 pub mod route;
 pub mod router_macro;
+pub mod showcase;
 pub mod slot;
 pub mod stack;
 
