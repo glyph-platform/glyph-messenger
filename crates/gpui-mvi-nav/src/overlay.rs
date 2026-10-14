@@ -73,10 +73,10 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
 
         self.present(config, cx, factory, on_output);
 
-        if let Some(top) = self.entries.last() {
-            if let Some(handle) = top.entity.read(cx).focus_handle(cx) {
-                window.focus(&handle, cx);
-            }
+        if let Some(top) = self.entries.last()
+            && let Some(handle) = top.entity.read(cx).focus_handle(cx)
+        {
+            window.focus(&handle, cx);
         }
     }
 
@@ -118,10 +118,10 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
 
         self.present_in(config, window, cx, factory, on_output);
 
-        if let Some(top) = self.entries.last() {
-            if let Some(handle) = top.entity.read(cx).focus_handle(cx) {
-                window.focus(&handle, cx);
-            }
+        if let Some(top) = self.entries.last()
+            && let Some(handle) = top.entity.read(cx).focus_handle(cx)
+        {
+            window.focus(&handle, cx);
         }
     }
 
@@ -145,10 +145,10 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
         cx: &mut Context<P>,
     ) -> bool {
         let dismissed = self.dismiss_top(cx);
-        if dismissed && self.entries.is_empty() {
-            if let Some(handle) = self.saved_focus.take() {
-                window.focus(&handle, cx);
-            }
+        if dismissed && self.entries.is_empty()
+            && let Some(handle) = self.saved_focus.take()
+        {
+            window.focus(&handle, cx);
         }
         dismissed
     }

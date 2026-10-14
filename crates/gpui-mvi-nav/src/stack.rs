@@ -310,11 +310,11 @@ impl<C: RouteConfig, V: Render + 'static> StackNavigator<C, V> {
     where
         V: NavFocusable,
     {
-        if let Some(entry) = self.entries.last() {
-            if let Some(handle) = entry.entity.read(cx).focus_handle(cx) {
-                window.focus(&handle, cx);
-                return true;
-            }
+        if let Some(entry) = self.entries.last()
+            && let Some(handle) = entry.entity.read(cx).focus_handle(cx)
+        {
+            window.focus(&handle, cx);
+            return true;
         }
         false
     }

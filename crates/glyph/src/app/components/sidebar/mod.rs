@@ -97,8 +97,7 @@ impl SidebarFeature {
         search: Entity<InputState>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut subscriptions = Vec::new();
-        subscriptions.push(cx.observe(&search, |_this, _input, cx| cx.notify()));
+        let subscriptions = vec![cx.observe(&search, |_this, _input, cx| cx.notify())];
 
         Self {
             state,

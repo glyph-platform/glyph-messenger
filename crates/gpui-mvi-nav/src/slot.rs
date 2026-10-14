@@ -174,14 +174,14 @@ impl<C: RouteConfig, V: Render + 'static> SlotNavigator<C, V> {
 
     /// Shelves the current active entry into the LRU cache.
     fn shelve_active(&mut self) {
-        if let Some(old_active) = self.active.take() {
-            if self.capacity > 0 {
-                if self.cache.len() >= self.capacity {
-                    // Evict oldest (back of the queue), dropping entry and its subscription
-                    self.cache.pop_back();
-                }
-                self.cache.push_front(old_active);
+        if let Some(old_active) = self.active.take()
+            && self.capacity > 0
+        {
+            if self.cache.len() >= self.capacity {
+                // Evict oldest (back of the queue), dropping entry and its subscription
+                self.cache.pop_back();
             }
+            self.cache.push_front(old_active);
         }
     }
 
@@ -229,11 +229,11 @@ impl<C: RouteConfig, V: Render + 'static> SlotNavigator<C, V> {
     where
         V: NavFocusable,
     {
-        if let Some(active) = &self.active {
-            if let Some(handle) = active.entity.read(cx).focus_handle(cx) {
-                window.focus(&handle, cx);
-                return true;
-            }
+        if let Some(active) = &self.active
+            && let Some(handle) = active.entity.read(cx).focus_handle(cx)
+        {
+            window.focus(&handle, cx);
+            return true;
         }
         false
     }

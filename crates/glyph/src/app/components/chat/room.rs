@@ -88,6 +88,7 @@ pub struct ChatRoomFeature {
 }
 
 impl ChatRoomFeature {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         chat: ChatRecord,
         messages: Vec<MessageRecord>,

@@ -101,6 +101,12 @@ impl ChatListFeature {
     }
 }
 
+impl Default for ChatListFeature {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EventEmitter<ChatListOutput> for ChatListFeature {}
 
 impl MviComponent for ChatListFeature {
