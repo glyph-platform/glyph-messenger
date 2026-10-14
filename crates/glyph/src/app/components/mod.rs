@@ -1,5 +1,6 @@
 pub mod call;
 pub mod chat;
+pub mod inspector;
 pub mod layout;
 pub mod sidebar;
 pub mod title_bar;
@@ -8,6 +9,8 @@ pub mod title_bar;
 pub use call::*;
 #[allow(unused_imports)]
 pub use chat::*;
+#[allow(unused_imports)]
+pub use inspector::*;
 #[allow(unused_imports)]
 pub use layout::*;
 #[allow(unused_imports)]
