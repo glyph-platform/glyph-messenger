@@ -80,6 +80,51 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
         }
     }
 
+    /// Presents a new modal dialog with access to `Window`.
+    pub fn present_in<P: 'static, O: 'static>(
+        &mut self,
+        config: C,
+        window: &mut Window,
+        cx: &mut Context<P>,
+        factory: impl FnOnce(&C, &mut Window, &mut Context<V>) -> V,
+        mut on_output: impl FnMut(&mut P, Entity<V>, &O, &mut Context<P>) + 'static,
+    ) where
+        V: EventEmitter<O>,
+    {
+        let entity = cx.new(|cx| factory(&config, window, cx));
+        let subscription = cx.subscribe(&entity, move |parent, child, event: &O, cx| {
+            on_output(parent, child, event, cx);
+        });
+
+        self.entries
+            .push(NavEntry::new(config, entity, Some(subscription)));
+        cx.notify();
+    }
+
+    /// Presents a modal dialog with `Window` access and transfers keyboard focus.
+    pub fn present_and_focus_in<P: 'static, O: 'static>(
+        &mut self,
+        config: C,
+        window: &mut Window,
+        cx: &mut Context<P>,
+        factory: impl FnOnce(&C, &mut Window, &mut Context<V>) -> V,
+        on_output: impl FnMut(&mut P, Entity<V>, &O, &mut Context<P>) + 'static,
+    ) where
+        V: EventEmitter<O> + NavFocusable,
+    {
+        if self.saved_focus.is_none() {
+            self.saved_focus = window.focused(cx);
+        }
+
+        self.present_in(config, window, cx, factory, on_output);
+
+        if let Some(top) = self.entries.last() {
+            if let Some(handle) = top.entity.read(cx).focus_handle(cx) {
+                window.focus(&handle, cx);
+            }
+        }
+    }
+
     /// Dismisses the top-most modal overlay.
     ///
     /// Returns `true` if an overlay was dismissed, `false` if the stack was empty.

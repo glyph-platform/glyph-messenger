@@ -126,6 +126,53 @@ impl<C: RouteConfig, V: Render + 'static> StackNavigator<C, V> {
         }
     }
 
+    /// Pushes a new configuration with access to `Window`.
+    pub fn push_in<P: 'static, O: 'static>(
+        &mut self,
+        config: C,
+        window: &mut Window,
+        cx: &mut Context<P>,
+        factory: impl FnOnce(&C, &mut Window, &mut Context<V>) -> V,
+        mut on_output: impl FnMut(&mut P, Entity<V>, &O, &mut Window, &mut Context<P>) + 'static,
+    ) -> bool
+    where
+        V: EventEmitter<O>,
+    {
+        if self.current_config() == Some(&config) {
+            return false;
+        }
+
+        let entity = cx.new(|cx| factory(&config, window, cx));
+        let subscription = cx.subscribe_in(&entity, window, move |parent, child, event: &O, window, cx| {
+            on_output(parent, child.clone(), event, window, cx);
+        });
+
+        self.entries
+            .push(NavEntry::new(config, entity, Some(subscription)));
+        cx.notify();
+        true
+    }
+
+    /// Pushes a new configuration with `Window` access and transfers focus.
+    pub fn push_and_focus_in<P: 'static, O: 'static>(
+        &mut self,
+        config: C,
+        window: &mut Window,
+        cx: &mut Context<P>,
+        factory: impl FnOnce(&C, &mut Window, &mut Context<V>) -> V,
+        on_output: impl FnMut(&mut P, Entity<V>, &O, &mut Window, &mut Context<P>) + 'static,
+    ) -> bool
+    where
+        V: EventEmitter<O> + NavFocusable,
+    {
+        if self.push_in(config, window, cx, factory, on_output) {
+            self.focus_active(window, cx);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Pops the top screen from the stack if there is more than 1 screen.
     ///
     /// The popped `NavEntry` is dropped, immediately cancelling its subscription.
@@ -168,6 +215,25 @@ impl<C: RouteConfig, V: Render + 'static> StackNavigator<C, V> {
             self.entries.pop();
         }
         self.push(config, cx, factory, on_output);
+    }
+
+    /// Clears all screens from the stack.
+    pub fn clear<P: 'static>(&mut self, cx: &mut Context<P>) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            cx.notify();
+        }
+    }
+
+    /// Pops the top screen, allowing the stack to become empty if only 1 screen remains.
+    pub fn pop_or_clear<P: 'static>(&mut self, cx: &mut Context<P>) -> bool {
+        if !self.entries.is_empty() {
+            self.entries.pop();
+            cx.notify();
+            true
+        } else {
+            false
+        }
     }
 
     /// Clears the entire stack and pushes the given configuration as the new root.

@@ -75,6 +75,59 @@ impl<C: RouteConfig, V: Render + 'static> SlotNavigator<C, V> {
         &self.active.as_ref().unwrap().entity
     }
 
+    /// Activates a route configuration with access to `Window`.
+    pub fn activate_in<P: 'static, O: 'static>(
+        &mut self,
+        config: C,
+        window: &mut Window,
+        cx: &mut Context<P>,
+        factory: impl FnOnce(&C, &mut Window, &mut Context<V>) -> V,
+        mut on_output: impl FnMut(&mut P, Entity<V>, &O, &mut Window, &mut Context<P>) + 'static,
+    ) -> &Entity<V>
+    where
+        V: EventEmitter<O>,
+    {
+        if self.active.as_ref().map(|e| &e.config) == Some(&config) {
+            return &self.active.as_ref().unwrap().entity;
+        }
+
+        if let Some(pos) = self.cache.iter().position(|e| e.config == config) {
+            let promoted = self.cache.remove(pos).unwrap();
+            self.shelve_active();
+            self.active = Some(promoted);
+            cx.notify();
+            return &self.active.as_ref().unwrap().entity;
+        }
+
+        self.shelve_active();
+
+        let entity = cx.new(|cx| factory(&config, window, cx));
+        let subscription = cx.subscribe_in(&entity, window, move |parent, child, event: &O, window, cx| {
+            on_output(parent, child.clone(), event, window, cx);
+        });
+
+        self.active = Some(NavEntry::new(config, entity, Some(subscription)));
+        cx.notify();
+        &self.active.as_ref().unwrap().entity
+    }
+
+    /// Activates a route configuration with access to `Window` and transfers keyboard focus.
+    pub fn activate_and_focus_in<P: 'static, O: 'static>(
+        &mut self,
+        config: C,
+        window: &mut Window,
+        cx: &mut Context<P>,
+        factory: impl FnOnce(&C, &mut Window, &mut Context<V>) -> V,
+        on_output: impl FnMut(&mut P, Entity<V>, &O, &mut Window, &mut Context<P>) + 'static,
+    ) -> &Entity<V>
+    where
+        V: EventEmitter<O> + NavFocusable,
+    {
+        self.activate_in(config, window, cx, factory, on_output);
+        self.focus_active(window, cx);
+        &self.active.as_ref().unwrap().entity
+    }
+
     /// Activates a route configuration without subscribing to events.
     pub fn activate_simple<P: 'static>(
         &mut self,
