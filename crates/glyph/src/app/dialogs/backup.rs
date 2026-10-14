@@ -180,6 +180,95 @@ pub fn open_backup_dialog(window: &mut Window, cx: &mut App, commands: mpsc::Sen
     });
 }
 
+use super::host::DialogOutput;
+use super::modal_card::modal_card;
+use gpui_kit::{Entity, EventEmitter, FocusHandle};
+use gpui_mvi_nav::NavFocusable;
+
+pub struct BackupModal {
+    pub picker: Entity<BackupPickerState>,
+    pub commands: mpsc::Sender<AppCommand>,
+    pub focus_handle: FocusHandle,
+}
+
+impl BackupModal {
+    pub fn new(commands: mpsc::Sender<AppCommand>, cx: &mut Context<Self>) -> Self {
+        let picker = cx.new(|_| BackupPickerState {
+            include_profile: true,
+            include_chats: true,
+            include_settings: true,
+        });
+        Self {
+            picker,
+            commands,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+impl EventEmitter<DialogOutput> for BackupModal {}
+
+impl NavFocusable for BackupModal {
+    fn focus_handle(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.focus_handle.clone())
+    }
+}
+
+impl Render for BackupModal {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let picker = self.picker.clone();
+        let commands = self.commands.clone();
+
+        modal_card(cx)
+            .child(
+                DialogHeader::new().child(DialogTitle::new().child("Резервное копирование")).child(
+                    DialogDescription::new()
+                        .child("Выберите данные для включения в резервную копию:"),
+                ),
+            )
+            .child(picker.clone())
+            .child(
+                DialogFooter::new()
+                    .child(
+                        Button::new("backup-cancel")
+                            .outline()
+                            .label("Отмена")
+                            .on_click(cx.listener(|_this, _, _, cx| {
+                                cx.emit(DialogOutput::Close);
+                            })),
+                    )
+                    .child(
+                        Button::new("backup-import")
+                            .outline()
+                            .label("Импорт…")
+                            .on_click(cx.listener({
+                                let commands = commands.clone();
+                                move |_this, _, window, cx| {
+                                    do_restore(window, cx, commands.clone());
+                                    cx.emit(DialogOutput::Close);
+                                }
+                            })),
+                    )
+                    .child(Button::new("backup-ok").primary().label("Экспорт…").on_click(
+                        cx.listener(move |_this, _, window, cx| {
+                            let profile = picker.read(cx).include_profile;
+                            let chats = picker.read(cx).include_chats;
+                            let settings = picker.read(cx).include_settings;
+                            if !profile && !chats && !settings {
+                                window.push_notification(
+                                    "Выберите хотя бы один пункт для бекапа",
+                                    cx,
+                                );
+                                return;
+                            }
+                            do_backup(window, cx, commands.clone(), profile, chats, settings);
+                            cx.emit(DialogOutput::Close);
+                        }),
+                    )),
+            )
+    }
+}
+
 pub fn do_backup(
     window: &mut Window,
     cx: &App,

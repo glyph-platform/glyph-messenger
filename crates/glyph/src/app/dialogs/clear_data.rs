@@ -280,6 +280,61 @@ pub fn open_clear_data_dialog(
     });
 }
 
+use super::host::DialogOutput;
+use super::modal_card::modal_card_wide;
+use gpui_kit::{Entity, EventEmitter, FocusHandle};
+use gpui_mvi_nav::NavFocusable;
+
+pub struct ClearDataModal {
+    pub view: Entity<ClearDataDialogView>,
+    pub focus_handle: FocusHandle,
+}
+
+impl ClearDataModal {
+    pub fn new(commands: mpsc::Sender<AppCommand>, cx: &mut Context<Self>) -> Self {
+        let data_dir = glyph_core::data_dir();
+        let view = cx.new(|_| ClearDataDialogView::new(data_dir, commands));
+        Self {
+            view,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+impl EventEmitter<DialogOutput> for ClearDataModal {}
+
+impl NavFocusable for ClearDataModal {
+    fn focus_handle(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.focus_handle.clone())
+    }
+}
+
+impl Render for ClearDataModal {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        modal_card_wide(cx)
+            .child(
+                DialogHeader::new()
+                    .child(DialogTitle::new().child("Очистка папки данных Glyph"))
+                    .child(
+                        DialogDescription::new().child(
+                            "Управление файлами хранилища в папке appdata/glyph. Вы можете безопасно очистить кэш или выполнить полный сброс.",
+                        ),
+                    ),
+            )
+            .child(self.view.clone())
+            .child(
+                DialogFooter::new().child(
+                    Button::new("clear-data-cancel")
+                        .outline()
+                        .label("Закрыть")
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            cx.emit(DialogOutput::Close);
+                        })),
+                ),
+            )
+    }
+}
+
 /// Schedules a background command to purge the data directory and optionally restart Glyph.
 ///
 /// On Windows, open database handles are locked while the process runs.
