@@ -1,0 +1,13 @@
+[package]
+name = "gpui-mvi-nav"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Declarative, hierarchical MVI navigation for GPUI with Kotlin Decompose and TCA patterns"
+
+[dependencies]
+gpui-kit = "0.6"
+serde = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

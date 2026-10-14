@@ -23,7 +23,6 @@ impl GlyphApp {
     ) -> impl IntoElement {
         let active_title = match self.current_page {
             crate::app::pages::AppPage::Settings => Some("Настройки".to_string()),
-            crate::app::pages::AppPage::FfmpegFilters => Some("FFmpeg Фильтры".to_string()),
             crate::app::pages::AppPage::Chats => self
                 .active_chat()
                 .map(|c| c.title.strip_prefix("🔒 ").unwrap_or(&c.title).to_string()),

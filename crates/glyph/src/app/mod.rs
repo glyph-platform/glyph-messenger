@@ -193,9 +193,6 @@ impl Render for GlyphApp {
             .on_action(cx.listener(|this, _: &OpenFfmpegFilters, window, cx| {
                 this.dispatch(Intent::OpenFfmpegFilters, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseFfmpegFilters, window, cx| {
-                this.dispatch(Intent::CloseFfmpegFilters, window, cx);
-            }))
             .on_action(cx.listener(|this, _: &AttachFile, window, cx| {
                 this.dispatch(Intent::PickMedia, window, cx);
             }))
@@ -221,9 +218,6 @@ impl Render for GlyphApp {
             .child(match self.current_page {
                 AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
                 AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
-                AppPage::FfmpegFilters => {
-                    self.render_ffmpeg_filters_page(window, cx).into_any_element()
-                }
             })
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))

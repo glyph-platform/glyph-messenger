@@ -16,9 +16,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
     match intent {
         // --- Navigation ---
         Intent::NavigateBack => {
-            if state.current_page == AppPage::FfmpegFilters {
-                state.current_page = state.previous_page.take().unwrap_or(AppPage::Chats);
-            } else if state.current_page == AppPage::Settings {
+            if state.current_page == AppPage::Settings {
                 state.current_page = AppPage::Chats;
                 effects.push(Effect::StopAudioTests);
             } else if state.navigation_index > 0 {
@@ -29,7 +27,6 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         }
         Intent::NavigateForward => {
             if state.current_page != AppPage::Settings
-                && state.current_page != AppPage::FfmpegFilters
                 && state.navigation_index + 1 < state.navigation_history.len()
             {
                 state.navigation_index += 1;
@@ -72,15 +69,8 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 Intent::OpenSettingsPage(crate::app::pages::settings::PAGE_FFMPEG),
             ));
         }
-        Intent::CloseFfmpegFilters => {
-            if state.current_page == AppPage::FfmpegFilters {
-                state.current_page = state.previous_page.take().unwrap_or(AppPage::Chats);
-            }
-        }
         Intent::CloseActiveOverlayOrPage => {
-            if state.current_page == AppPage::FfmpegFilters {
-                effects.extend(reduce(state, Intent::CloseFfmpegFilters));
-            } else if state.current_page == AppPage::Settings {
+            if state.current_page == AppPage::Settings {
                 effects.extend(reduce(state, Intent::CloseSettings));
             }
         }
@@ -391,12 +381,8 @@ fn select_chat_internal(
     effects: &mut Vec<Effect>,
 ) {
     if state.current_page != AppPage::Chats {
-        if state.current_page == AppPage::FfmpegFilters {
-            state.current_page = state.previous_page.take().unwrap_or(AppPage::Chats);
-        } else {
-            state.current_page = AppPage::Chats;
-            effects.push(Effect::StopAudioTests);
-        }
+        state.current_page = AppPage::Chats;
+        effects.push(Effect::StopAudioTests);
     }
     if push_history && state.active != Some(id) {
         if !state.navigation_history.is_empty() {

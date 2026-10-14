@@ -10,7 +10,6 @@ actions!(
         OpenSettings,
         CloseSettings,
         OpenFfmpegFilters,
-        CloseFfmpegFilters,
         AttachFile,
         StartCall,
         NewGroup,

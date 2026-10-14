@@ -9,6 +9,7 @@ members = [
     "crates/glyph",
     "crates/glyph-sync",
     "crates/glyph-server",
+    "crates/gpui-mvi-nav",
 ]
 
 [workspace.package]

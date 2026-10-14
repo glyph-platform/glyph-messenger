@@ -16,9 +16,7 @@ use crate::app::dialogs::clear_data::open_clear_data_dialog;
 use crate::app::pages::settings::audio_fields::{
     render_media_telemetry_field, render_mic_test_field, render_output_test_field,
 };
-use crate::app::pages::settings::ffmpeg_panel::{
-    render_ffmpeg_controls_field, render_ffmpeg_full_settings_panel,
-};
+use crate::app::pages::settings::ffmpeg_panel::render_ffmpeg_full_settings_panel;
 use crate::app::pages::settings::updater_field::render_updater_field;
 use crate::prefs::{
     AppearanceMode, AudioDevicesState, LayoutStyle, MAX_FONT, MAX_RADIUS, MIN_FONT, MIN_RADIUS,
@@ -571,30 +569,6 @@ pub fn settings_ui(
                         .item(
                             SettingItem::render(|_, _, cx| render_media_telemetry_field(cx))
                                 .keywords(["монитор", "параметры", "битрейт", "качество", "stats"]),
-                        ),
-                )
-                .group(
-                    SettingGroup::new()
-                        .title("FFmpeg фильтры и обработка звука")
-                        .description("Включение фильтрации и быстрая калибровка цепочки.")
-                        .item(
-                            SettingItem::render({
-                                let commands = commands.clone();
-                                move |_, window, cx| {
-                                    render_ffmpeg_controls_field(commands.clone(), window, cx)
-                                }
-                            })
-                            .keywords([
-                                "фильтры",
-                                "ffmpeg",
-                                "шумоподавление",
-                                "компрессор",
-                                "лимитер",
-                                "эталон",
-                                "afftdn",
-                                "highpass",
-                                "filters",
-                            ]),
                         ),
                 ),
         )

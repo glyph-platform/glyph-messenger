@@ -3501,6 +3501,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-mvi-nav"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "gpui-pre"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

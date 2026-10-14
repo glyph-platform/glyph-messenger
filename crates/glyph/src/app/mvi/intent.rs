@@ -21,7 +21,6 @@ pub enum Intent {
     ToggleSettings,
     OpenSettingsPage(usize),
     OpenFfmpegFilters,
-    CloseFfmpegFilters,
     CloseActiveOverlayOrPage,
 
     // --- Sidebar & Layout ---
