@@ -9,6 +9,7 @@ use super::message_item::format_size;
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
+    #[allow(dead_code)]
     pub fn render_composer(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_text = !self.store.composer.read(cx).value().trim().is_empty();
         let has_attachment = self.pending_attachment.is_some();

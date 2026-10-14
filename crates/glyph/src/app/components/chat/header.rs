@@ -12,6 +12,7 @@ use gpui_kit::{
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
+    #[allow(dead_code)]
     pub fn render_chat_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(active_chat) = self.active_chat() else {
             return div().into_any_element();
