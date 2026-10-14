@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -850,14 +850,16 @@ fn create_loopback_stream(
     }
 }
 
-/// Start microphone test with live volume meter and optional audio loopback
-/// (hearing yourself through the output device).
-/// Runs synchronously in the calling thread until `stop` is set to true.
-fn format_audio_stream_error(err: &str) -> String {
-    if err.contains("0x80070057") || err.contains("80070057") {
-        "Не удалось настроить аудиопоток микрофона (0x80070057: Неверный параметр). Формат не поддерживается аудиодрайвером или доступ ограничен в настройках конфиденциальности Windows.".to_string()
-    } else if err.contains("0x80070005") || err.contains("80070005") {
-        "Доступ к микрофону заблокирован Windows (0x80070005: Отказано в доступе). Разрешите доступ к микрофону в «Параметры -> Конфиденциальность -> Микрофон».".to_string()
+/// Formats an audio stream error with user-friendly diagnostic information.
+pub fn format_audio_stream_error(err: &str) -> String {
+    if err.contains("0x80070005") || err.contains("80070005") || err.contains("Access is denied") {
+        "Доступ к микрофону заблокирован Windows (0x80070005: Отказано в доступе). Откройте «Параметры -> Конфиденциальность и безопасность -> Микрофон» и включите доступ для приложений.".to_string()
+    } else if err.contains("0x8889000A") || err.contains("8889000A") || err.contains("DeviceInUse") {
+        "Микрофон занят другим приложением в монопольном режиме (0x8889000A). Закройте другие программы, использующие микрофон (DAW, Discord, Skype) или отключите монопольный режим в свойствах звука Windows.".to_string()
+    } else if err.contains("DeviceNotAvailable") || err.contains("AUDCLNT_E_DEVICE_INVALIDATED") {
+        "Устройство микрофона недоступно или отключено. Проверьте подключение микрофона или выберите другое устройство в настройках.".to_string()
+    } else if err.contains("0x80070057") || err.contains("80070057") {
+        "Не удалось настроить аудиопоток микрофона (0x80070057: Неверный параметр). Формат не поддерживается аудиодрайвером или доступ ограничен в настройках конфиденциальности Windows (рекомендуется 48000 Гц или 16000 Гц, 1-2 канала).".to_string()
     } else if err.contains("The requested stream configuration is not supported")
         || err.contains("StreamConfigNotSupported")
     {
@@ -867,6 +869,44 @@ fn format_audio_stream_error(err: &str) -> String {
     } else {
         format!("Не удалось настроить аудиопоток микрофона: {err}")
     }
+}
+
+pub(crate) fn build_input_stream_with_buffer_fallbacks<T, D, E>(
+    device: &cpal::Device,
+    stream_cfg: &cpal::StreamConfig,
+    data_callback_factory: D,
+    error_callback: E,
+) -> std::result::Result<cpal::Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample + cpal::FromSample<T> + 'static,
+    D: Fn() -> Box<dyn FnMut(&[T], &cpal::InputCallbackInfo) + Send + 'static>,
+    E: Fn(cpal::StreamError) + Send + Sync + Clone + 'static,
+{
+    let err_cb = error_callback.clone();
+    let res = device.build_input_stream(stream_cfg, data_callback_factory(), move |e| err_cb(e), None);
+    if let Err(ref e) = res {
+        let e_str = e.to_string();
+        if e_str.contains("0x80070057") || e_str.contains("80070057") || e_str.contains("StreamConfigNotSupported") {
+            let rate = stream_cfg.sample_rate.0.max(8000);
+            let fallbacks = [
+                rate / 100, // 10ms (standard WASAPI shared audio quantum)
+                rate / 50,  // 20ms
+                rate / 25,  // 40ms
+                480,
+                512,
+                1024,
+            ];
+            for frames in fallbacks {
+                let mut alt_cfg = stream_cfg.clone();
+                alt_cfg.buffer_size = cpal::BufferSize::Fixed(frames);
+                let err_cb = error_callback.clone();
+                if let Ok(stream) = device.build_input_stream(&alt_cfg, data_callback_factory(), move |e| err_cb(e), None) {
+                    return Ok(stream);
+                }
+            }
+        }
+    }
+    res
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -894,7 +934,7 @@ fn try_build_test_stream(
     let mut resampler = AudioResampler::new(in_rate, in_rate);
     let mut resample_scratch = Vec::with_capacity(1024);
 
-    let mut process_samples = move |mono: Vec<f32>| {
+    let process_samples = Arc::new(parking_lot::Mutex::new(move |mono: Vec<f32>| {
         if let Some(ref flt_lock) = filters
             && last_pipeline_check.elapsed() >= Duration::from_millis(50)
         {
@@ -919,14 +959,16 @@ fn try_build_test_stream(
             let mut buf = loopback_buf.lock();
             buf.push_samples(&resample_scratch);
         }
-    };
+    }));
 
     match sample_format {
         cpal::SampleFormat::F32 => {
             let stop_in = stop.clone();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[f32], _| {
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[f32], _: &cpal::InputCallbackInfo| {
                     if stop_in.load(Ordering::Relaxed) {
                         return;
                     }
@@ -941,17 +983,23 @@ fn try_build_test_stream(
                         };
                         mono.push(s);
                     }
-                    process_samples(mono);
-                },
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[f32], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "mic test input error"),
-                None,
             )
         }
         cpal::SampleFormat::I16 => {
             let stop_in = stop.clone();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[i16], _| {
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[i16], _: &cpal::InputCallbackInfo| {
                     if stop_in.load(Ordering::Relaxed) {
                         return;
                     }
@@ -966,17 +1014,23 @@ fn try_build_test_stream(
                         };
                         mono.push(s);
                     }
-                    process_samples(mono);
-                },
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[i16], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "mic test input error"),
-                None,
             )
         }
         cpal::SampleFormat::I32 => {
             let stop_in = stop.clone();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[i32], _| {
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[i32], _: &cpal::InputCallbackInfo| {
                     if stop_in.load(Ordering::Relaxed) {
                         return;
                     }
@@ -991,17 +1045,23 @@ fn try_build_test_stream(
                         } as f32;
                         mono.push(s);
                     }
-                    process_samples(mono);
-                },
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[i32], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "mic test input error"),
-                None,
             )
         }
         cpal::SampleFormat::U16 => {
             let stop_in = stop.clone();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[u16], _| {
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[u16], _: &cpal::InputCallbackInfo| {
                     if stop_in.load(Ordering::Relaxed) {
                         return;
                     }
@@ -1017,10 +1077,203 @@ fn try_build_test_stream(
                         };
                         mono.push(s);
                     }
-                    process_samples(mono);
-                },
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[u16], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "mic test input error"),
-                None,
+            )
+        }
+        cpal::SampleFormat::U8 => {
+            let stop_in = stop.clone();
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[u8], _: &cpal::InputCallbackInfo| {
+                    if stop_in.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                    for chunk in data.chunks(in_channels.max(1)) {
+                        let s = if chunk.len() >= 2 {
+                            (((chunk[0] as f32 - 128.0) + (chunk[1] as f32 - 128.0)) * 0.5)
+                                / 128.0
+                        } else if !chunk.is_empty() {
+                            (chunk[0] as f32 - 128.0) / 128.0
+                        } else {
+                            0.0
+                        };
+                        mono.push(s);
+                    }
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[u8], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "mic test input error"),
+            )
+        }
+        cpal::SampleFormat::I8 => {
+            let stop_in = stop.clone();
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[i8], _: &cpal::InputCallbackInfo| {
+                    if stop_in.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                    for chunk in data.chunks(in_channels.max(1)) {
+                        let s = if chunk.len() >= 2 {
+                            ((chunk[0] as f32 + chunk[1] as f32) * 0.5) / 128.0
+                        } else if !chunk.is_empty() {
+                            chunk[0] as f32 / 128.0
+                        } else {
+                            0.0
+                        };
+                        mono.push(s);
+                    }
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[i8], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "mic test input error"),
+            )
+        }
+        cpal::SampleFormat::F64 => {
+            let stop_in = stop.clone();
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[f64], _: &cpal::InputCallbackInfo| {
+                    if stop_in.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                    for chunk in data.chunks(in_channels.max(1)) {
+                        let s = if chunk.len() >= 2 {
+                            ((chunk[0] + chunk[1]) * 0.5) as f32
+                        } else if !chunk.is_empty() {
+                            chunk[0] as f32
+                        } else {
+                            0.0
+                        };
+                        mono.push(s);
+                    }
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[f64], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "mic test input error"),
+            )
+        }
+        cpal::SampleFormat::I64 => {
+            let stop_in = stop.clone();
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[i64], _: &cpal::InputCallbackInfo| {
+                    if stop_in.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                    for chunk in data.chunks(in_channels.max(1)) {
+                        let s = if chunk.len() >= 2 {
+                            ((chunk[0] as f64 + chunk[1] as f64) * 0.5) / 9_223_372_036_854_775_808.0
+                        } else if !chunk.is_empty() {
+                            chunk[0] as f64 / 9_223_372_036_854_775_808.0
+                        } else {
+                            0.0
+                        } as f32;
+                        mono.push(s);
+                    }
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[i64], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "mic test input error"),
+            )
+        }
+        cpal::SampleFormat::U32 => {
+            let stop_in = stop.clone();
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[u32], _: &cpal::InputCallbackInfo| {
+                    if stop_in.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                    for chunk in data.chunks(in_channels.max(1)) {
+                        let s = if chunk.len() >= 2 {
+                            (((chunk[0] as f64 - 2_147_483_648.0) + (chunk[1] as f64 - 2_147_483_648.0)) * 0.5)
+                                / 2_147_483_648.0
+                        } else if !chunk.is_empty() {
+                            (chunk[0] as f64 - 2_147_483_648.0) / 2_147_483_648.0
+                        } else {
+                            0.0
+                        } as f32;
+                        mono.push(s);
+                    }
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[u32], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "mic test input error"),
+            )
+        }
+        cpal::SampleFormat::U64 => {
+            let stop_in = stop.clone();
+            let proc_clone = process_samples.clone();
+            let cb_factory = move || {
+                let stop_in = stop_in.clone();
+                let proc = proc_clone.clone();
+                Box::new(move |data: &[u64], _: &cpal::InputCallbackInfo| {
+                    if stop_in.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let mut mono = Vec::with_capacity(data.len() / in_channels.max(1));
+                    for chunk in data.chunks(in_channels.max(1)) {
+                        let s = if chunk.len() >= 2 {
+                            (((chunk[0] as f64 - 9_223_372_036_854_775_808.0) + (chunk[1] as f64 - 9_223_372_036_854_775_808.0)) * 0.5)
+                                / 9_223_372_036_854_775_808.0
+                        } else if !chunk.is_empty() {
+                            (chunk[0] as f64 - 9_223_372_036_854_775_808.0) / 9_223_372_036_854_775_808.0
+                        } else {
+                            0.0
+                        } as f32;
+                        mono.push(s);
+                    }
+                    proc.lock()(mono);
+                }) as Box<dyn FnMut(&[u64], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "mic test input error"),
             )
         }
         _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
@@ -1042,7 +1295,10 @@ fn setup_test_input_stream(
     }
     if let Ok(configs) = device.supported_input_configs() {
         for range in configs {
-            for rate in [48000, 44100, 32000, 24000, 16000, 8000, 96000] {
+            for rate in [
+                48000, 44100, 96000, 192000, 32000, 24000, 16000, 88200, 176400, 8000, 11025,
+                12000, 22050, 384000,
+            ] {
                 if range.min_sample_rate().0 <= rate && range.max_sample_rate().0 >= rate {
                     let cand = range.with_sample_rate(cpal::SampleRate(rate));
                     if !candidate_cfgs.iter().any(|c| {
@@ -1073,7 +1329,29 @@ fn setup_test_input_stream(
         }
     }
 
+    let mut high_priority_error: Option<String> = None;
     let mut last_error = String::new();
+
+    let record_error = |err_str: String, prio: &mut Option<String>, last: &mut String| {
+        if (err_str.contains("0x80070005") || err_str.contains("80070005") || err_str.contains("Access is denied"))
+            && prio.is_none()
+        {
+            *prio = Some(err_str.clone());
+        } else if (err_str.contains("0x8889000A") || err_str.contains("8889000A") || err_str.contains("DeviceInUse"))
+            && prio.is_none()
+        {
+            *prio = Some(err_str.clone());
+        } else if (err_str.contains("DeviceNotAvailable") || err_str.contains("AUDCLNT_E_DEVICE_INVALIDATED"))
+            && prio.is_none()
+        {
+            *prio = Some(err_str.clone());
+        } else if (err_str.contains("0x80070057") || err_str.contains("80070057"))
+            && prio.is_none()
+        {
+            *prio = Some(err_str.clone());
+        }
+        *last = err_str;
+    };
 
     // 1st pass: strictly try native sample format of each candidate config.
     // In WASAPI shared mode, format substitution often fails with E_INVALIDARG (0x80070057)
@@ -1094,14 +1372,14 @@ fn setup_test_input_stream(
         ) {
             Ok(stream) => {
                 if let Err(err) = stream.play() {
-                    last_error = err.to_string();
+                    record_error(err.to_string(), &mut high_priority_error, &mut last_error);
                     warn!(%err, "stream.play() failed on native candidate");
                 } else {
                     return Ok((stream, stream_cfg.sample_rate.0));
                 }
             }
             Err(err) => {
-                last_error = err.to_string();
+                record_error(err.to_string(), &mut high_priority_error, &mut last_error);
                 debug!(%err, ?native_fmt, rate = stream_cfg.sample_rate.0, "native format attempt failed");
             }
         }
@@ -1110,30 +1388,24 @@ fn setup_test_input_stream(
     // 2nd pass: try alternative formats for each candidate config
     for cfg in &candidate_cfgs {
         let stream_cfg: cpal::StreamConfig = cfg.clone().into();
-        let formats = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => [
-                cpal::SampleFormat::I16,
-                cpal::SampleFormat::I32,
-                cpal::SampleFormat::U16,
-            ],
-            cpal::SampleFormat::I16 => [
-                cpal::SampleFormat::F32,
-                cpal::SampleFormat::I32,
-                cpal::SampleFormat::U16,
-            ],
-            cpal::SampleFormat::I32 => [
-                cpal::SampleFormat::F32,
-                cpal::SampleFormat::I16,
-                cpal::SampleFormat::U16,
-            ],
-            _ => [
-                cpal::SampleFormat::F32,
-                cpal::SampleFormat::I16,
-                cpal::SampleFormat::I32,
-            ],
-        };
+        let native_fmt = cfg.sample_format();
+        let all_formats = [
+            cpal::SampleFormat::F32,
+            cpal::SampleFormat::I16,
+            cpal::SampleFormat::I32,
+            cpal::SampleFormat::U16,
+            cpal::SampleFormat::U8,
+            cpal::SampleFormat::I8,
+            cpal::SampleFormat::F64,
+            cpal::SampleFormat::I64,
+            cpal::SampleFormat::U32,
+            cpal::SampleFormat::U64,
+        ];
 
-        for fmt in formats {
+        for fmt in all_formats {
+            if fmt == native_fmt {
+                continue;
+            }
             match try_build_test_stream(
                 device,
                 &stream_cfg,
@@ -1147,28 +1419,32 @@ fn setup_test_input_stream(
             ) {
                 Ok(stream) => {
                     if let Err(err) = stream.play() {
-                        last_error = err.to_string();
+                        record_error(err.to_string(), &mut high_priority_error, &mut last_error);
                     } else {
                         return Ok((stream, stream_cfg.sample_rate.0));
                     }
                 }
                 Err(err) => {
-                    last_error = err.to_string();
+                    record_error(err.to_string(), &mut high_priority_error, &mut last_error);
                 }
             }
         }
     }
 
     // 3rd pass: Comprehensive Fallback stream configs.
-    // Handles headsets with strict WASAPI Shared-Mode requirements (e.g. Yealink UH34: 16kHz/32kHz stereo)
-    // as well as standard 48k/44.1k/24k/8k mics in stereo, mono, and 4-channel.
-    let channels_to_try = [2, 1, 4];
-    let rates_to_try = [48000, 44100, 32000, 16000, 24000, 8000, 96000];
+    // Handles headsets with strict WASAPI Shared-Mode requirements (e.g. Yealink UH34: 16kHz/32kHz stereo),
+    // high-res studio mics (192kHz/96kHz), as well as standard 48k/44.1k/24k/8k mics in stereo, mono, quad.
+    let channels_to_try = [1, 2, 4, 3, 6, 8];
+    let rates_to_try = [
+        48000, 44100, 16000, 32000, 24000, 96000, 192000, 88200, 176400, 8000, 11025, 22050,
+    ];
     let formats_to_try = [
         cpal::SampleFormat::F32,
         cpal::SampleFormat::I16,
         cpal::SampleFormat::I32,
         cpal::SampleFormat::U16,
+        cpal::SampleFormat::U8,
+        cpal::SampleFormat::I8,
     ];
 
     for &rate in &rates_to_try {
@@ -1192,20 +1468,157 @@ fn setup_test_input_stream(
                 ) {
                     Ok(stream) => {
                         if let Err(err) = stream.play() {
-                            last_error = err.to_string();
+                            record_error(err.to_string(), &mut high_priority_error, &mut last_error);
                         } else {
                             return Ok((stream, stream_cfg.sample_rate.0));
                         }
                     }
                     Err(err) => {
-                        last_error = err.to_string();
+                        record_error(err.to_string(), &mut high_priority_error, &mut last_error);
                     }
                 }
             }
         }
     }
 
-    Err(last_error)
+    Err(high_priority_error.unwrap_or(last_error))
+}
+
+/// Diagnostic result of an explicit microphone capture verification.
+#[derive(Debug, Clone)]
+pub struct MicCaptureDiagnostics {
+    pub device_name: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub sample_format: String,
+    pub frames_captured: usize,
+    pub peak_amplitude: f32,
+    pub rms_level: f32,
+}
+
+/// Run an explicit, verified capture check of the microphone.
+/// Opens the designated input device, captures audio for `duration`,
+/// and verifies that live audio samples are actively streaming from the hardware.
+pub fn check_mic_capture(
+    input_device_name: Option<&str>,
+    duration: Duration,
+) -> Result<MicCaptureDiagnostics> {
+    let host = cpal::default_host();
+    let mut candidate_devices: Vec<cpal::Device> = Vec::new();
+    if let Some(target) = input_device_name
+        && let Some(dev) = find_input_device(&host, Some(target))
+    {
+        candidate_devices.push(dev);
+    }
+    if let Some(def_dev) = host.default_input_device()
+        && !candidate_devices.iter().any(|d| d.name().ok() == def_dev.name().ok())
+    {
+        candidate_devices.push(def_dev);
+    }
+    if let Ok(devs) = host.input_devices() {
+        for dev in devs {
+            if !candidate_devices.iter().any(|d| d.name().ok() == dev.name().ok()) {
+                candidate_devices.push(dev);
+            }
+        }
+    }
+
+    if candidate_devices.is_empty() {
+        return Err(NetError::Other(
+            "Микрофон не найден. Проверьте подключение и доступ в настройках конфиденциальности системы."
+                .into(),
+        ));
+    }
+
+    let frames_count = Arc::new(AtomicUsize::new(0));
+    let peak_amp = Arc::new(Mutex::new(0.0f32));
+    let rms_accum = Arc::new(Mutex::new(Vec::new()));
+
+    let frames_cb = frames_count.clone();
+    let peak_cb = peak_amp.clone();
+    let rms_cb = rms_accum.clone();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let loopback = Arc::new(AtomicBool::new(false));
+    let loopback_buf = Arc::new(Mutex::new(LoopbackBuffer::new(48000)));
+    let out_rate_atomic = Arc::new(std::sync::atomic::AtomicU32::new(48000));
+
+    let on_level = Arc::new(move |lvl: f32| {
+        frames_cb.fetch_add(1, Ordering::Relaxed);
+        let mut p = peak_cb.lock();
+        if lvl > *p {
+            *p = lvl;
+        }
+        let mut r = rms_cb.lock();
+        if r.len() < 500 {
+            r.push(lvl);
+        }
+    });
+
+    let mut chosen_stream_and_rate: Option<(cpal::Stream, u32, String)> = None;
+    let mut primary_device_error: Option<String> = None;
+    let mut last_err = String::new();
+
+    for (idx, dev) in candidate_devices.iter().enumerate() {
+        let dev_name = dev.name().unwrap_or_else(|_| "Unknown".into());
+        match setup_test_input_stream(
+            dev,
+            on_level.clone(),
+            loopback.clone(),
+            loopback_buf.clone(),
+            stop.clone(),
+            out_rate_atomic.clone(),
+            None,
+        ) {
+            Ok((stream, rate)) => {
+                chosen_stream_and_rate = Some((stream, rate, dev_name));
+                break;
+            }
+            Err(e) => {
+                if idx == 0 {
+                    primary_device_error = Some(e.clone());
+                }
+                last_err = e;
+            }
+        }
+    }
+
+    let (_stream, actual_rate, dev_name) = chosen_stream_and_rate.ok_or_else(|| {
+        let err_to_format = primary_device_error.as_deref().unwrap_or(&last_err);
+        NetError::Other(format_audio_stream_error(err_to_format))
+    })?;
+
+    // Wait for the requested duration to verify capture
+    let start = std::time::Instant::now();
+    while start.elapsed() < duration {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    stop.store(true, Ordering::Relaxed);
+
+    let total_frames = frames_count.load(Ordering::Relaxed);
+    if total_frames == 0 {
+        return Err(NetError::Other(
+            "Микрофон открыт, но звуковой поток не поступает от драйвера (0 кадров). Проверьте переключатель Mute на микрофоне и доступ в Windows.".into(),
+        ));
+    }
+
+    let peak = *peak_amp.lock();
+    let r_samples = rms_accum.lock();
+    let avg_rms = if !r_samples.is_empty() {
+        r_samples.iter().sum::<f32>() / r_samples.len() as f32
+    } else {
+        0.0
+    };
+
+    Ok(MicCaptureDiagnostics {
+        device_name: dev_name,
+        sample_rate: actual_rate,
+        channels: 1, // Normalized to mono for level detection
+        sample_format: "F32/PCM (negotiated)".to_string(),
+        frames_captured: total_frames,
+        peak_amplitude: peak,
+        rms_level: avg_rms,
+    })
 }
 
 /// Start microphone test with live volume meter and optional audio loopback
@@ -1259,9 +1672,10 @@ where
     let on_level = Arc::new(on_level);
 
     let mut chosen_stream_and_rate: Option<(cpal::Stream, u32)> = None;
+    let mut primary_device_error: Option<String> = None;
     let mut last_err = String::new();
 
-    for dev in &candidate_devices {
+    for (idx, dev) in candidate_devices.iter().enumerate() {
         match setup_test_input_stream(
             dev,
             on_level.clone(),
@@ -1276,13 +1690,17 @@ where
                 break;
             }
             Err(e) => {
+                if idx == 0 {
+                    primary_device_error = Some(e.clone());
+                }
                 last_err = e;
             }
         }
     }
 
     let (_in_stream, actual_in_rate) = chosen_stream_and_rate.ok_or_else(|| {
-        NetError::Other(format_audio_stream_error(&last_err))
+        let err_to_format = primary_device_error.as_deref().unwrap_or(&last_err);
+        NetError::Other(format_audio_stream_error(err_to_format))
     })?;
 
     loopback_buf.lock().update_rate(actual_in_rate);
@@ -1417,5 +1835,66 @@ mod tests {
         assert!(!outputs.is_empty(), "output list should contain at least default");
         assert_eq!(outputs[0].id, "default");
         assert!(!outputs[0].name.is_empty());
+    }
+
+    #[test]
+    fn test_probe_input_devices() {
+        let host = cpal::default_host();
+        println!("CPAL default host: {:?}", host.id());
+        if let Some(def_dev) = host.default_input_device() {
+            println!("Default input device: {:?}", def_dev.name());
+            println!("Default input config: {:?}", def_dev.default_input_config());
+            if let Ok(configs) = def_dev.supported_input_configs() {
+                for c in configs {
+                    println!("Supported config range: {:?}", c);
+                }
+            }
+        } else {
+            println!("No default input device!");
+        }
+
+        if let Ok(devices) = host.input_devices() {
+            for (i, dev) in devices.enumerate() {
+                println!("Input device #{}: {:?}", i, dev.name());
+                println!("  Default config: {:?}", dev.default_input_config());
+                if let Ok(configs) = dev.supported_input_configs() {
+                    for c in configs {
+                        println!("  Supported config range: {:?}", c);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_format_audio_stream_error() {
+        let err1 = "0x80070005: Access is denied";
+        assert!(format_audio_stream_error(err1).contains("Конфиденциальность"));
+
+        let err2 = "0x8889000A: AUDCLNT_E_DEVICE_IN_USE";
+        assert!(format_audio_stream_error(err2).contains("монопольном режиме"));
+
+        let err3 = "DeviceNotAvailable";
+        assert!(format_audio_stream_error(err3).contains("недоступно"));
+
+        let err4 = "0x80070057: Invalid argument";
+        assert!(format_audio_stream_error(err4).contains("0x80070057"));
+
+        let err5 = "StreamConfigNotSupported";
+        assert!(format_audio_stream_error(err5).contains("не поддерживается"));
+    }
+
+    #[test]
+    fn test_check_mic_capture_live() {
+        let diag = check_mic_capture(None, Duration::from_millis(300));
+        println!("check_mic_capture result: {:?}", diag);
+        if let Ok(info) = diag {
+            assert!(info.frames_captured > 0, "must have captured audio frames");
+            assert!(info.sample_rate >= 8000, "sample rate must be plausible");
+            println!(
+                "Successfully verified capture on {}: rate={}, frames={}, rms={}, peak={}",
+                info.device_name, info.sample_rate, info.frames_captured, info.rms_level, info.peak_amplitude
+            );
+        }
     }
 }

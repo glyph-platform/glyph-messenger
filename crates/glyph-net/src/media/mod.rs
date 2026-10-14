@@ -9,9 +9,10 @@ pub use audio::{
     decode_audio_file,
 };
 pub use device::{
-    AudioDeviceInfo, calculate_rms_level, find_input_device, find_output_device,
-    generate_test_chime, list_input_devices, list_output_devices, play_audio_bytes,
-    play_audio_file, play_decoded_samples, play_test_sound, start_mic_test,
+    AudioDeviceInfo, MicCaptureDiagnostics, calculate_rms_level, check_mic_capture,
+    find_input_device, find_output_device, format_audio_stream_error, generate_test_chime,
+    list_input_devices, list_output_devices, play_audio_bytes, play_audio_file,
+    play_decoded_samples, play_test_sound, start_mic_test,
 };
 pub use filters::AudioFilterProcessor;
 pub use jitter::{JitterBuffer, JitterOutput};

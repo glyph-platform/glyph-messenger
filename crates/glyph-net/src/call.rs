@@ -533,17 +533,22 @@ fn try_build_input_stream(
     muted: Arc<AtomicBool>,
     cap_tx: std::sync::mpsc::SyncSender<Vec<i16>>,
 ) -> std::result::Result<cpal::Stream, cpal::BuildStreamError> {
-    use cpal::traits::DeviceTrait;
+    use crate::media::device::build_input_stream_with_buffer_fallbacks;
 
     let in_ch = stream_cfg.channels;
     let in_rate = stream_cfg.sample_rate.0;
 
     match format {
         cpal::SampleFormat::F32 => {
-            let mut in_acc: Vec<i16> = Vec::new();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[f32], _| {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[f32], _: &cpal::InputCallbackInfo| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
                     }
@@ -553,16 +558,25 @@ fn try_build_input_stream(
                         let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
                         let _ = cap_tx.try_send(frame);
                     }
-                },
+                }) as Box<dyn FnMut(&[f32], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "input stream error"),
-                None,
             )
         }
         cpal::SampleFormat::I16 => {
-            let mut in_acc: Vec<i16> = Vec::new();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[i16], _| {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[i16], _: &cpal::InputCallbackInfo| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
                     }
@@ -573,16 +587,25 @@ fn try_build_input_stream(
                         let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
                         let _ = cap_tx.try_send(frame);
                     }
-                },
+                }) as Box<dyn FnMut(&[i16], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "input stream error"),
-                None,
             )
         }
         cpal::SampleFormat::I32 => {
-            let mut in_acc: Vec<i16> = Vec::new();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[i32], _| {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[i32], _: &cpal::InputCallbackInfo| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
                     }
@@ -594,16 +617,25 @@ fn try_build_input_stream(
                         let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
                         let _ = cap_tx.try_send(frame);
                     }
-                },
+                }) as Box<dyn FnMut(&[i32], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "input stream error"),
-                None,
             )
         }
         cpal::SampleFormat::U16 => {
-            let mut in_acc: Vec<i16> = Vec::new();
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[u16], _| {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[u16], _: &cpal::InputCallbackInfo| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
                     }
@@ -615,9 +647,200 @@ fn try_build_input_stream(
                         let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
                         let _ = cap_tx.try_send(frame);
                     }
-                },
+                }) as Box<dyn FnMut(&[u16], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
                 |err| warn!(%err, "input stream error"),
-                None,
+            )
+        }
+        cpal::SampleFormat::U8 => {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[u8], _: &cpal::InputCallbackInfo| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> =
+                        data.iter().map(|&s| (s as f32 - 128.0) / 128.0).collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                }) as Box<dyn FnMut(&[u8], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "input stream error"),
+            )
+        }
+        cpal::SampleFormat::I8 => {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[i8], _: &cpal::InputCallbackInfo| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> = data.iter().map(|&s| s as f32 / 128.0).collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                }) as Box<dyn FnMut(&[i8], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "input stream error"),
+            )
+        }
+        cpal::SampleFormat::F64 => {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[f64], _: &cpal::InputCallbackInfo| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> = data.iter().map(|&s| s as f32).collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                }) as Box<dyn FnMut(&[f64], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "input stream error"),
+            )
+        }
+        cpal::SampleFormat::I64 => {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[i64], _: &cpal::InputCallbackInfo| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> = data
+                        .iter()
+                        .map(|&s| (s as f64 / 9_223_372_036_854_775_808.0) as f32)
+                        .collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                }) as Box<dyn FnMut(&[i64], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "input stream error"),
+            )
+        }
+        cpal::SampleFormat::U32 => {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[u32], _: &cpal::InputCallbackInfo| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> = data
+                        .iter()
+                        .map(|&s| ((s as f64 - 2_147_483_648.0) / 2_147_483_648.0) as f32)
+                        .collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                }) as Box<dyn FnMut(&[u32], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "input stream error"),
+            )
+        }
+        cpal::SampleFormat::U64 => {
+            let stop = stop.clone();
+            let muted = muted.clone();
+            let cap_tx = cap_tx.clone();
+            let cb_factory = move || {
+                let stop = stop.clone();
+                let muted = muted.clone();
+                let cap_tx = cap_tx.clone();
+                let mut in_acc: Vec<i16> = Vec::new();
+                Box::new(move |data: &[u64], _: &cpal::InputCallbackInfo| {
+                    if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let f32_data: Vec<f32> = data
+                        .iter()
+                        .map(|&s| {
+                            ((s as f64 - 9_223_372_036_854_775_808.0)
+                                / 9_223_372_036_854_775_808.0) as f32
+                        })
+                        .collect();
+                    let mono = downsample_mono(&f32_data, in_ch, in_rate, SAMPLE_RATE);
+                    in_acc.extend_from_slice(&mono);
+                    while in_acc.len() >= FRAME_SAMPLES {
+                        let frame: Vec<i16> = in_acc.drain(..FRAME_SAMPLES).collect();
+                        let _ = cap_tx.try_send(frame);
+                    }
+                }) as Box<dyn FnMut(&[u64], &cpal::InputCallbackInfo) + Send>
+            };
+            build_input_stream_with_buffer_fallbacks(
+                device,
+                stream_cfg,
+                cb_factory,
+                |err| warn!(%err, "input stream error"),
             )
         }
         _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
@@ -638,7 +861,10 @@ fn setup_input_stream(
     }
     if let Ok(configs) = device.supported_input_configs() {
         for range in configs {
-            for rate in [48000, 44100, 32000, 24000, 16000, 8000, 96000] {
+            for rate in [
+                48000, 44100, 96000, 192000, 32000, 24000, 16000, 88200, 176400, 8000, 11025,
+                12000, 22050, 384000,
+            ] {
                 if range.min_sample_rate().0 <= rate && range.max_sample_rate().0 >= rate {
                     let cand = range.with_sample_rate(cpal::SampleRate(rate));
                     if !candidate_cfgs.iter().any(|c| {
@@ -768,13 +994,17 @@ fn setup_input_stream(
 
     // Third pass: Fallback stream configs for headsets / strict WASAPI devices
     // (e.g. Yealink UH34 16kHz/32kHz stereo, or when candidate_cfgs was empty)
-    let channels_to_try = [2, 1, 4];
-    let rates_to_try = [48000, 44100, 32000, 16000, 24000, 8000, 96000];
+    let channels_to_try = [1, 2, 4, 3, 6, 8];
+    let rates_to_try = [
+        48000, 44100, 16000, 32000, 24000, 96000, 192000, 88200, 176400, 8000, 11025, 22050,
+    ];
     let formats_to_try = [
         cpal::SampleFormat::F32,
         cpal::SampleFormat::I16,
         cpal::SampleFormat::I32,
         cpal::SampleFormat::U16,
+        cpal::SampleFormat::U8,
+        cpal::SampleFormat::I8,
     ];
 
     for &rate in &rates_to_try {
