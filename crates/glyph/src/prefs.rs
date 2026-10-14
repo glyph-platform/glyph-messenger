@@ -500,7 +500,7 @@ pub fn trigger_output_test(window: &mut Window, cx: &mut App) {
                 state.is_output_playing = false;
                 state.stop_output = None;
                 if let Ok(Err(err)) = res {
-                    window.push_notification(format!("РћС€РёР±РєР° РґРёРЅР°РјРёРєРѕРІ: {err}"), cx);
+                    window.push_notification(format!("Ошибка динамиков: {err}"), cx);
                 }
                 cx.refresh_windows();
             });
@@ -633,7 +633,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                     });
                 }
                 if let Ok(Err(err)) = res {
-                    window.push_notification(format!("РћС€РёР±РєР° РјРёРєСЂРѕС„РѕРЅР°: {err}"), cx);
+                    window.push_notification(format!("Ошибка микрофона: {err}"), cx);
                 }
                 cx.refresh_windows();
             });
