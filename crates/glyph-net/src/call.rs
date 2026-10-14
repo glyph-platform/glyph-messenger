@@ -527,7 +527,7 @@ fn spawn_audio(
 
 fn try_build_input_stream(
     device: &cpal::Device,
-    cfg: &cpal::SupportedStreamConfig,
+    stream_cfg: &cpal::StreamConfig,
     format: cpal::SampleFormat,
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -535,15 +535,14 @@ fn try_build_input_stream(
 ) -> std::result::Result<cpal::Stream, cpal::BuildStreamError> {
     use cpal::traits::DeviceTrait;
 
-    let in_ch = cfg.channels();
-    let in_rate = cfg.sample_rate().0;
-    let stream_cfg: cpal::StreamConfig = cfg.clone().into();
+    let in_ch = stream_cfg.channels;
+    let in_rate = stream_cfg.sample_rate.0;
 
     match format {
         cpal::SampleFormat::F32 => {
             let mut in_acc: Vec<i16> = Vec::new();
             device.build_input_stream(
-                &stream_cfg,
+                stream_cfg,
                 move |data: &[f32], _| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
@@ -562,7 +561,7 @@ fn try_build_input_stream(
         cpal::SampleFormat::I16 => {
             let mut in_acc: Vec<i16> = Vec::new();
             device.build_input_stream(
-                &stream_cfg,
+                stream_cfg,
                 move |data: &[i16], _| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
@@ -582,7 +581,7 @@ fn try_build_input_stream(
         cpal::SampleFormat::I32 => {
             let mut in_acc: Vec<i16> = Vec::new();
             device.build_input_stream(
-                &stream_cfg,
+                stream_cfg,
                 move |data: &[i32], _| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
@@ -603,7 +602,7 @@ fn try_build_input_stream(
         cpal::SampleFormat::U16 => {
             let mut in_acc: Vec<i16> = Vec::new();
             device.build_input_stream(
-                &stream_cfg,
+                stream_cfg,
                 move |data: &[u16], _| {
                     if stop.load(Ordering::Relaxed) || muted.load(Ordering::Relaxed) {
                         return;
@@ -639,31 +638,40 @@ fn setup_input_stream(
     }
     if let Ok(configs) = device.supported_input_configs() {
         for range in configs {
-            let rate = if range.min_sample_rate().0 <= 48000 && range.max_sample_rate().0 >= 48000 {
-                cpal::SampleRate(48000)
-            } else if range.min_sample_rate().0 <= 16000 && range.max_sample_rate().0 >= 16000 {
-                cpal::SampleRate(16000)
-            } else {
-                range.max_sample_rate()
-            };
-            let cand = range.with_sample_rate(rate);
+            for rate in [48000, 44100, 32000, 24000, 16000, 8000, 96000] {
+                if range.min_sample_rate().0 <= rate && range.max_sample_rate().0 >= rate {
+                    let cand = range.with_sample_rate(cpal::SampleRate(rate));
+                    if !candidate_cfgs.iter().any(|c| {
+                        c.sample_rate() == cand.sample_rate()
+                            && c.channels() == cand.channels()
+                            && c.sample_format() == cand.sample_format()
+                    }) {
+                        candidate_cfgs.push(cand);
+                    }
+                }
+            }
+            let max_cand = range.with_max_sample_rate();
             if !candidate_cfgs.iter().any(|c| {
-                c.sample_rate() == cand.sample_rate()
-                    && c.channels() == cand.channels()
-                    && c.sample_format() == cand.sample_format()
+                c.sample_rate() == max_cand.sample_rate()
+                    && c.channels() == max_cand.channels()
+                    && c.sample_format() == max_cand.sample_format()
             }) {
-                candidate_cfgs.push(cand);
+                candidate_cfgs.push(max_cand);
+            }
+            let min_cand = range.with_sample_rate(range.min_sample_rate());
+            if !candidate_cfgs.iter().any(|c| {
+                c.sample_rate() == min_cand.sample_rate()
+                    && c.channels() == min_cand.channels()
+                    && c.sample_format() == min_cand.sample_format()
+            }) {
+                candidate_cfgs.push(min_cand);
             }
         }
     }
 
-    if candidate_cfgs.is_empty() {
-        warn!("no input configs found for device");
-        return None;
-    }
-
     // First pass: try every candidate config with the preferred format order.
     for cfg in &candidate_cfgs {
+        let stream_cfg: cpal::StreamConfig = cfg.clone().into();
         let formats = match cfg.sample_format() {
             cpal::SampleFormat::F32 => [
                 cpal::SampleFormat::F32,
@@ -694,7 +702,7 @@ fn setup_input_stream(
         for &fmt in &formats {
             match try_build_input_stream(
                 device,
-                cfg,
+                &stream_cfg,
                 fmt,
                 stop.clone(),
                 muted.clone(),
@@ -702,8 +710,8 @@ fn setup_input_stream(
             ) {
                 Ok(stream) => {
                     debug!(
-                        rate = cfg.sample_rate().0,
-                        ch = cfg.channels(),
+                        rate = stream_cfg.sample_rate.0,
+                        ch = stream_cfg.channels,
                         ?fmt,
                         "input audio stream built successfully"
                     );
@@ -712,8 +720,8 @@ fn setup_input_stream(
                 Err(err) => {
                     warn!(
                         %err,
-                        rate = cfg.sample_rate().0,
-                        ch = cfg.channels(),
+                        rate = stream_cfg.sample_rate.0,
+                        ch = stream_cfg.channels,
                         ?fmt,
                         "input stream candidate failed"
                     );
@@ -727,10 +735,11 @@ fn setup_input_stream(
     // strictly its native sample_format so that WASAPI has no reason to return
     // StreamConfigNotSupported.
     for cfg in &candidate_cfgs {
+        let stream_cfg: cpal::StreamConfig = cfg.clone().into();
         let native_fmt = cfg.sample_format();
         match try_build_input_stream(
             device,
-            cfg,
+            &stream_cfg,
             native_fmt,
             stop.clone(),
             muted.clone(),
@@ -738,8 +747,8 @@ fn setup_input_stream(
         ) {
             Ok(stream) => {
                 debug!(
-                    rate = cfg.sample_rate().0,
-                    ch = cfg.channels(),
+                    rate = stream_cfg.sample_rate.0,
+                    ch = stream_cfg.channels,
                     ?native_fmt,
                     "input audio stream built via native-format fallback"
                 );
@@ -748,11 +757,61 @@ fn setup_input_stream(
             Err(err) => {
                 warn!(
                     %err,
-                    rate = cfg.sample_rate().0,
-                    ch = cfg.channels(),
+                    rate = stream_cfg.sample_rate.0,
+                    ch = stream_cfg.channels,
                     ?native_fmt,
                     "input stream native-format fallback also failed"
                 );
+            }
+        }
+    }
+
+    // Third pass: Fallback stream configs for headsets / strict WASAPI devices
+    // (e.g. Yealink UH34 16kHz/32kHz stereo, or when candidate_cfgs was empty)
+    let channels_to_try = [2, 1, 4];
+    let rates_to_try = [48000, 44100, 32000, 16000, 24000, 8000, 96000];
+    let formats_to_try = [
+        cpal::SampleFormat::F32,
+        cpal::SampleFormat::I16,
+        cpal::SampleFormat::I32,
+        cpal::SampleFormat::U16,
+    ];
+
+    for &rate in &rates_to_try {
+        for &ch in &channels_to_try {
+            let stream_cfg = cpal::StreamConfig {
+                channels: ch,
+                sample_rate: cpal::SampleRate(rate),
+                buffer_size: cpal::BufferSize::Default,
+            };
+            for &fmt in &formats_to_try {
+                match try_build_input_stream(
+                    device,
+                    &stream_cfg,
+                    fmt,
+                    stop.clone(),
+                    muted.clone(),
+                    cap_tx.clone(),
+                ) {
+                    Ok(stream) => {
+                        debug!(
+                            rate = stream_cfg.sample_rate.0,
+                            ch = stream_cfg.channels,
+                            ?fmt,
+                            "input audio stream built via fallback configuration"
+                        );
+                        return Some(stream);
+                    }
+                    Err(err) => {
+                        debug!(
+                            %err,
+                            rate = stream_cfg.sample_rate.0,
+                            ch = stream_cfg.channels,
+                            ?fmt,
+                            "fallback input stream candidate failed"
+                        );
+                    }
+                }
             }
         }
     }

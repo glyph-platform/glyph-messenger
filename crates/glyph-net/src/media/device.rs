@@ -776,6 +776,10 @@ fn format_audio_stream_error(err: &str) -> String {
         "Не удалось настроить аудиопоток микрофона (0x80070057: Неверный параметр). Формат не поддерживается аудиодрайвером или доступ ограничен в настройках конфиденциальности Windows.".to_string()
     } else if err.contains("0x80070005") || err.contains("80070005") {
         "Доступ к микрофону заблокирован Windows (0x80070005: Отказано в доступе). Разрешите доступ к микрофону в «Параметры -> Конфиденциальность -> Микрофон».".to_string()
+    } else if err.contains("The requested stream configuration is not supported")
+        || err.contains("StreamConfigNotSupported")
+    {
+        "Формат микрофона не поддерживается устройством в текущем режиме. Проверьте частоту дискретизации и каналы в «Свойствах устройства -> Дополнительно» Windows (например, выберите 16000 Гц или 48000 Гц, 1-2 канала).".to_string()
     } else if err.is_empty() {
         "Не удалось инициализировать микрофон. Проверьте настройки аудиоустройств в Windows.".to_string()
     } else {
@@ -783,6 +787,7 @@ fn format_audio_stream_error(err: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_build_test_stream(
     device: &cpal::Device,
     stream_cfg: &cpal::StreamConfig,
@@ -939,7 +944,7 @@ fn setup_test_input_stream(
     }
     if let Ok(configs) = device.supported_input_configs() {
         for range in configs {
-            for rate in [48000, 44100, 16000] {
+            for rate in [48000, 44100, 32000, 24000, 16000, 8000, 96000] {
                 if range.min_sample_rate().0 <= rate && range.max_sample_rate().0 >= rate {
                     let cand = range.with_sample_rate(cpal::SampleRate(rate));
                     if !candidate_cfgs.iter().any(|c| {
@@ -958,6 +963,14 @@ fn setup_test_input_stream(
                     && c.sample_format() == max_cand.sample_format()
             }) {
                 candidate_cfgs.push(max_cand);
+            }
+            let min_cand = range.with_sample_rate(range.min_sample_rate());
+            if !candidate_cfgs.iter().any(|c| {
+                c.sample_rate() == min_cand.sample_rate()
+                    && c.channels() == min_cand.channels()
+                    && c.sample_format() == min_cand.sample_format()
+            }) {
+                candidate_cfgs.push(min_cand);
             }
         }
     }
@@ -1046,56 +1059,46 @@ fn setup_test_input_stream(
         }
     }
 
-    // 3rd pass: Fallback stream configs (e.g. if multi-channel array failed, try standard stereo/mono 48k/44.1k/16k)
-    let fallback_stream_cfgs = [
-        cpal::StreamConfig {
-            channels: 2,
-            sample_rate: cpal::SampleRate(48000),
-            buffer_size: cpal::BufferSize::Default,
-        },
-        cpal::StreamConfig {
-            channels: 1,
-            sample_rate: cpal::SampleRate(48000),
-            buffer_size: cpal::BufferSize::Default,
-        },
-        cpal::StreamConfig {
-            channels: 2,
-            sample_rate: cpal::SampleRate(44100),
-            buffer_size: cpal::BufferSize::Default,
-        },
-        cpal::StreamConfig {
-            channels: 1,
-            sample_rate: cpal::SampleRate(44100),
-            buffer_size: cpal::BufferSize::Default,
-        },
-        cpal::StreamConfig {
-            channels: 1,
-            sample_rate: cpal::SampleRate(16000),
-            buffer_size: cpal::BufferSize::Default,
-        },
+    // 3rd pass: Comprehensive Fallback stream configs.
+    // Handles headsets with strict WASAPI Shared-Mode requirements (e.g. Yealink UH34: 16kHz/32kHz stereo)
+    // as well as standard 48k/44.1k/24k/8k mics in stereo, mono, and 4-channel.
+    let channels_to_try = [2, 1, 4];
+    let rates_to_try = [48000, 44100, 32000, 16000, 24000, 8000, 96000];
+    let formats_to_try = [
+        cpal::SampleFormat::F32,
+        cpal::SampleFormat::I16,
+        cpal::SampleFormat::I32,
+        cpal::SampleFormat::U16,
     ];
 
-    for stream_cfg in &fallback_stream_cfgs {
-        for fmt in [cpal::SampleFormat::F32, cpal::SampleFormat::I16] {
-            match try_build_test_stream(
-                device,
-                stream_cfg,
-                fmt,
-                on_level.clone(),
-                loopback.clone(),
-                loopback_buf.clone(),
-                stop.clone(),
-                out_rate_atomic.clone(),
-            ) {
-                Ok(stream) => {
-                    if let Err(err) = stream.play() {
-                        last_error = err.to_string();
-                    } else {
-                        return Ok((stream, stream_cfg.sample_rate.0));
+    for &rate in &rates_to_try {
+        for &ch in &channels_to_try {
+            let stream_cfg = cpal::StreamConfig {
+                channels: ch,
+                sample_rate: cpal::SampleRate(rate),
+                buffer_size: cpal::BufferSize::Default,
+            };
+            for fmt in formats_to_try {
+                match try_build_test_stream(
+                    device,
+                    &stream_cfg,
+                    fmt,
+                    on_level.clone(),
+                    loopback.clone(),
+                    loopback_buf.clone(),
+                    stop.clone(),
+                    out_rate_atomic.clone(),
+                ) {
+                    Ok(stream) => {
+                        if let Err(err) = stream.play() {
+                            last_error = err.to_string();
+                        } else {
+                            return Ok((stream, stream_cfg.sample_rate.0));
+                        }
                     }
-                }
-                Err(err) => {
-                    last_error = err.to_string();
+                    Err(err) => {
+                        last_error = err.to_string();
+                    }
                 }
             }
         }
@@ -1124,15 +1127,15 @@ where
     // 2. System default input device
     // 3. Any available input device in host
     let mut candidate_devices: Vec<cpal::Device> = Vec::new();
-    if let Some(target) = input_device_name {
-        if let Some(dev) = find_input_device(&host, Some(target)) {
-            candidate_devices.push(dev);
-        }
+    if let Some(target) = input_device_name
+        && let Some(dev) = find_input_device(&host, Some(target))
+    {
+        candidate_devices.push(dev);
     }
-    if let Some(def_dev) = host.default_input_device() {
-        if !candidate_devices.iter().any(|d| d.name().ok() == def_dev.name().ok()) {
-            candidate_devices.push(def_dev);
-        }
+    if let Some(def_dev) = host.default_input_device()
+        && !candidate_devices.iter().any(|d| d.name().ok() == def_dev.name().ok())
+    {
+        candidate_devices.push(def_dev);
     }
     if let Ok(devs) = host.input_devices() {
         for dev in devs {
