@@ -3,13 +3,13 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Selectable, Sizable, h_flex};
 use gpui_kit::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
-use crate::app::components::sidebar::SidebarTab;
-use crate::app::state::GlyphApp;
+use gpui_mvi_nav::MviComponent;
+use super::{SidebarFeature, SidebarIntent, SidebarTab};
 
-impl GlyphApp {
+impl SidebarFeature {
     pub fn render_sidebar_nav_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_chats = self.sidebar_tab == SidebarTab::Chats;
-        let is_contacts = self.sidebar_tab == SidebarTab::Contacts;
+        let is_chats = self.state.active_tab == SidebarTab::Chats;
+        let is_contacts = self.state.active_tab == SidebarTab::Contacts;
 
         let chats_btn = Button::new("nav-tab-chats")
             .ghost()
@@ -18,8 +18,8 @@ impl GlyphApp {
             .icon(IconName::MessagesSquare)
             .label("Чаты")
             .w_full()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.set_sidebar_tab(SidebarTab::Chats, cx);
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.dispatch(SidebarIntent::SetTab(SidebarTab::Chats), window, cx);
             }));
 
         let contacts_btn = Button::new("nav-tab-contacts")
@@ -29,8 +29,8 @@ impl GlyphApp {
             .icon(IconName::Contact)
             .label("Контакты")
             .w_full()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.set_sidebar_tab(SidebarTab::Contacts, cx);
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.dispatch(SidebarIntent::SetTab(SidebarTab::Contacts), window, cx);
             }));
 
         h_flex()

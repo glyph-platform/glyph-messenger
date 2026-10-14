@@ -4,36 +4,35 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{
     Anchor, AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, img, px, relative,
+    Styled, div, img, px, relative,
 };
 
-use crate::app::state::GlyphApp;
+use super::{SidebarFeature, SidebarOutput};
 
-impl GlyphApp {
+impl SidebarFeature {
     pub fn render_user_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let app_view = cx.entity().clone();
 
         // Shadcn-style NavUser profile card & dropdown menu
-        let user_avatar =
-            self.profile.avatar_hash.as_ref().and_then(|h| self.media.get(&h.0).cloned());
-        let user_display_name = if self.display_name.trim().is_empty() {
+        let user_avatar = self.state.avatar_path.clone();
+        let user_display_name = if self.state.display_name.trim().is_empty() {
             "Пользователь".to_string()
         } else {
-            self.display_name.clone()
+            self.state.display_name.clone()
         };
-        let user_subtitle = match self.user_status {
+        let user_subtitle = match self.state.user_status {
             crate::app::status::UserStatus::Online => "В сети".to_string(),
             crate::app::status::UserStatus::Busy => "Занят".to_string(),
             crate::app::status::UserStatus::Offline => {
-                if !self.endpoint_short.is_empty() {
-                    format!("ID: {}", self.endpoint_short)
+                if !self.state.endpoint_short.is_empty() {
+                    format!("ID: {}", self.state.endpoint_short)
                 } else {
                     "Не в сети".to_string()
                 }
             }
         };
-        let status_color = self.user_status.color(cx);
-        let ticket_str = self.ticket.clone();
+        let status_color = self.state.user_status.color(cx);
+        let ticket_str = self.state.ticket.clone();
         let profile_app = app_view.clone();
 
         let avatar_el = if let Some(src) = user_avatar.clone() {
@@ -69,18 +68,13 @@ impl GlyphApp {
         };
 
         h_flex()
-            .id("user-nav-card")
+            .id("sidebar-user-card")
             .w_full()
             .items_center()
-            .gap_2()
-            .px_2()
-            .py_1p5()
+            .gap_2_5()
+            .p_1p5()
             .rounded(cx.theme().radius)
             .hover(|s| s.bg(cx.theme().tokens.sidebar_accent))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_profile(window, cx);
-            }))
             .child(avatar_el)
             .child(
                 v_flex()
@@ -211,18 +205,18 @@ impl GlyphApp {
                                 .separator()
                                 // 3. Main navigation actions
                                 .item(PopupMenuItem::new("Профиль").icon(IconName::User).on_click(
-                                    move |_, window, cx| {
-                                        app_profile.update(cx, |this, cx| {
-                                            this.open_profile(window, cx);
+                                    move |_, _window, cx| {
+                                        app_profile.update(cx, |_this, cx| {
+                                            cx.emit(SidebarOutput::OpenProfile);
                                         });
                                     },
                                 ))
                                 .item(
                                     PopupMenuItem::new("Настройки")
                                         .icon(IconName::Settings)
-                                        .on_click(move |_, window, cx| {
-                                            app_settings.update(cx, |this, cx| {
-                                                this.open_settings(window, cx);
+                                        .on_click(move |_, _window, cx| {
+                                            app_settings.update(cx, |_this, cx| {
+                                                cx.emit(SidebarOutput::OpenSettings);
                                             });
                                         }),
                                 )

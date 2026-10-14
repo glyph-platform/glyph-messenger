@@ -8,16 +8,16 @@ use gpui_kit::{
     prelude::*, px, relative,
 };
 
-use crate::app::state::GlyphApp;
+use super::{SidebarFeature, SidebarOutput};
 
-impl GlyphApp {
+impl SidebarFeature {
     pub fn render_contact_item(
         &self,
         contact: &ContactRecord,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let peer = contact.endpoint_id;
-        let is_online = self.online.contains(&peer);
+        let is_online = self.state.online.contains(&peer);
         let presence = if is_online { contact.presence } else { PresenceStatus::Offline };
         let (presence_dot_color, is_present) = match presence {
             PresenceStatus::Online => (cx.theme().chart_bullish, true),
@@ -25,7 +25,7 @@ impl GlyphApp {
             PresenceStatus::Away => (cx.theme().warning, true),
             PresenceStatus::Offline => (cx.theme().muted_foreground, false),
         };
-        let avatar = contact.avatar_hash.and_then(|h| self.media.get(&h.0).cloned());
+        let avatar = contact.avatar_hash.and_then(|h| self.state.media.get(&h.0).cloned());
         let name = if contact.display_name.trim().is_empty() {
             peer.fmt_short()
         } else {
@@ -68,45 +68,31 @@ impl GlyphApp {
                     PopupMenuItem::new("Написать сообщение")
                         .icon(IconName::MessageSquare)
                         .on_click(move |_, _, cx| {
-                            app_direct.update(cx, |this, cx| {
-                                this.dispatch_no_win(
-                                    crate::app::mvi::Intent::StartChatWithContact(peer),
-                                    cx,
-                                );
+                            app_direct.update(cx, |_this, cx| {
+                                cx.emit(SidebarOutput::StartDirectChat(peer));
                             });
                         }),
                 )
                 .item(PopupMenuItem::new("Секретный P2P чат").icon(IconName::Lock).on_click(
                     move |_, _, cx| {
-                        app_secret.update(cx, |this, cx| {
-                            this.dispatch_no_win(
-                                crate::app::mvi::Intent::StartSecretChatWithContact(peer),
-                                cx,
-                            );
+                        app_secret.update(cx, |_this, cx| {
+                            cx.emit(SidebarOutput::StartSecretChat(peer));
                         });
                     },
                 ))
                 .item(PopupMenuItem::new("Профиль контакта").icon(IconName::User).on_click(
-                    move |_, window, cx| {
-                        app_profile.update(cx, |this, cx| {
-                            this.dispatch(
-                                crate::app::mvi::Intent::OpenPeerProfile(peer),
-                                window,
-                                cx,
-                            );
+                    move |_, _window, cx| {
+                        app_profile.update(cx, |_this, cx| {
+                            cx.emit(SidebarOutput::StartDirectChat(peer));
                         });
                     },
                 ))
                 .separator()
                 .item(
                     PopupMenuItem::new("Удалить контакт").icon(IconName::Trash).on_click(
-                        move |_, window, cx| {
-                            app_del.update(cx, |this, cx| {
-                                this.dispatch(
-                                    crate::app::mvi::Intent::DeleteContact(peer),
-                                    window,
-                                    cx,
-                                );
+                        move |_, _window, cx| {
+                            app_del.update(cx, |_this, cx| {
+                                cx.emit(SidebarOutput::DeleteContact(peer));
                             });
                         },
                     ),
@@ -121,11 +107,8 @@ impl GlyphApp {
                     .rounded(cx.theme().radius)
                     .cursor_pointer()
                     .hover(|h| h.bg(cx.theme().tokens.sidebar_accent))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch_no_win(
-                            crate::app::mvi::Intent::StartChatWithContact(peer),
-                            cx,
-                        );
+                    .on_click(cx.listener(move |_this, _, _, cx| {
+                        cx.emit(SidebarOutput::StartDirectChat(peer));
                     }))
                     // Avatar with presence indicator
                     .child(
@@ -210,11 +193,8 @@ impl GlyphApp {
                             .xsmall()
                             .icon(IconName::MessageSquare)
                             .tooltip("Открыть чат")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.dispatch_no_win(
-                                    crate::app::mvi::Intent::StartChatWithContact(peer),
-                                    cx,
-                                );
+                            .on_click(cx.listener(move |_this, _, _, cx| {
+                                cx.emit(SidebarOutput::StartDirectChat(peer));
                             })),
                     ),
             )

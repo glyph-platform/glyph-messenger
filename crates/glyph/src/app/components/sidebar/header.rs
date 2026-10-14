@@ -4,11 +4,11 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 
-use crate::app::state::GlyphApp;
+use super::{SidebarFeature, SidebarOutput, SidebarTab};
 
-impl GlyphApp {
+impl SidebarFeature {
     pub fn render_sidebar_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_contacts = self.sidebar_tab == crate::app::components::sidebar::SidebarTab::Contacts;
+        let is_contacts = self.state.active_tab == SidebarTab::Contacts;
         let title = if is_contacts { "Контакты" } else { "Чаты" };
 
         let action_buttons = if is_contacts {
@@ -21,8 +21,8 @@ impl GlyphApp {
                         .xsmall()
                         .icon(IconName::UserPlus)
                         .tooltip("Добавить контакт (Ctrl+N)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(crate::app::mvi::Intent::OpenAddContact, window, cx);
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            cx.emit(SidebarOutput::OpenAddContact);
                         })),
                 )
                 .child(
@@ -31,8 +31,8 @@ impl GlyphApp {
                         .xsmall()
                         .icon(IconName::Settings)
                         .tooltip("Настройки (Ctrl+,)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(crate::app::mvi::Intent::OpenSettings, window, cx);
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            cx.emit(SidebarOutput::OpenSettings);
                         })),
                 )
         } else {
@@ -45,8 +45,8 @@ impl GlyphApp {
                         .xsmall()
                         .icon(IconName::UserPlus)
                         .tooltip("Новый диалог (Ctrl+N)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(crate::app::mvi::Intent::OpenAddContact, window, cx);
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            cx.emit(SidebarOutput::OpenAddContact);
                         })),
                 )
                 .child(
@@ -55,8 +55,8 @@ impl GlyphApp {
                         .xsmall()
                         .icon(IconName::Users)
                         .tooltip("Новая группа (Ctrl+G)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(crate::app::mvi::Intent::OpenNewGroup, window, cx);
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            cx.emit(SidebarOutput::OpenNewGroup);
                         })),
                 )
                 .child(
@@ -65,8 +65,8 @@ impl GlyphApp {
                         .xsmall()
                         .icon(IconName::Settings)
                         .tooltip("Настройки (Ctrl+,)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(crate::app::mvi::Intent::OpenSettings, window, cx);
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            cx.emit(SidebarOutput::OpenSettings);
                         })),
                 )
         };
@@ -91,7 +91,7 @@ impl GlyphApp {
                     )
                     .child(action_buttons),
             )
-            .child(Input::new(&self.store.search).small().cleanable(true).prefix(
+            .child(Input::new(&self.search).small().cleanable(true).prefix(
                 Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
             ))
             .into_any_element()

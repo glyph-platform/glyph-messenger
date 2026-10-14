@@ -8,9 +8,10 @@ use gpui_kit::{
     prelude::*, px, relative,
 };
 
-use crate::app::state::{GlyphApp, format_chat_list_time};
+use super::{SidebarFeature, SidebarOutput};
+use crate::app::state::format_chat_list_time;
 
-impl GlyphApp {
+impl SidebarFeature {
     pub fn render_chat_item(
         &self,
         chat: &ChatRecord,
@@ -26,16 +27,16 @@ impl GlyphApp {
         let (presence_dot_color, is_present, peer_avatar) = if is_direct {
             let peer_id = chat
                 .peer
-                .or_else(|| chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id));
-            let is_online = peer_id.map(|p| self.online.contains(&p)).unwrap_or(false);
-            let contact = peer_id.and_then(|p| self.contacts.iter().find(|c| c.endpoint_id == p));
+                .or_else(|| chat.members.iter().copied().find(|m| Some(*m) != self.state.my_id));
+            let is_online = peer_id.map(|p| self.state.online.contains(&p)).unwrap_or(false);
+            let contact = peer_id.and_then(|p| self.state.contacts.iter().find(|c| c.endpoint_id == p));
             let presence = if is_online {
                 contact.map(|c| c.presence).unwrap_or(PresenceStatus::Online)
             } else {
                 PresenceStatus::Offline
             };
             let avatar =
-                contact.and_then(|c| c.avatar_hash.and_then(|h| self.media.get(&h.0).cloned()));
+                contact.and_then(|c| c.avatar_hash.and_then(|h| self.state.media.get(&h.0).cloned()));
             let color = match presence {
                 PresenceStatus::Online => cx.theme().chart_bullish,
                 PresenceStatus::Busy => cx.theme().danger,
@@ -49,7 +50,7 @@ impl GlyphApp {
 
         let unread = chat.unread;
         let time_str = format_chat_list_time(chat.last_message_ms);
-        let is_typing_here = selected && self.typing.is_some();
+        let is_typing_here = selected && self.state.typing.is_some();
 
         let (preview_text, is_preview_typing) = if is_typing_here {
             ("печатает…".to_string(), true)
@@ -84,11 +85,8 @@ impl GlyphApp {
                     m = m.item(
                         PopupMenuItem::new("Секретный P2P чат").icon(IconName::Lock).on_click(
                             move |_, _, cx| {
-                                app.update(cx, |this, cx| {
-                                    this.dispatch_no_win(
-                                        crate::app::mvi::Intent::StartSecretChatWithContact(peer),
-                                        cx,
-                                    );
+                                app.update(cx, |_this, cx| {
+                                    cx.emit(SidebarOutput::StartSecretChat(peer));
                                 });
                             },
                         ),
@@ -98,16 +96,10 @@ impl GlyphApp {
                 if is_direct {
                     m = m.item(
                         PopupMenuItem::new("Профиль собеседника").icon(IconName::User).on_click(
-                            move |_, window, cx| {
-                                info_app.update(cx, |this, cx| {
+                            move |_, _window, cx| {
+                                info_app.update(cx, |_this, cx| {
                                     if let Some(peer) = maybe_peer {
-                                        this.dispatch(
-                                            crate::app::mvi::Intent::OpenPeerProfile(peer),
-                                            window,
-                                            cx,
-                                        );
-                                    } else {
-                                        this.open_peer_profile(window, cx);
+                                        cx.emit(SidebarOutput::StartDirectChat(peer));
                                     }
                                 });
                             },
@@ -116,13 +108,9 @@ impl GlyphApp {
                 } else {
                     m = m.item(
                         PopupMenuItem::new("Информация о группе").icon(IconName::Users).on_click(
-                            move |_, window, cx| {
-                                info_app.update(cx, |this, cx| {
-                                    this.dispatch(
-                                        crate::app::mvi::Intent::OpenGroupInfo(id),
-                                        window,
-                                        cx,
-                                    );
+                            move |_, _window, cx| {
+                                info_app.update(cx, |_this, cx| {
+                                    cx.emit(SidebarOutput::ChatSelected(id));
                                 });
                             },
                         ),
@@ -132,13 +120,9 @@ impl GlyphApp {
                 m = m.item(PopupMenuItem::separator());
 
                 m.item(PopupMenuItem::new("Удалить чат").icon(IconName::Trash).on_click(
-                    move |_, window, cx| {
-                        del_app.update(cx, |this, cx| {
-                            this.dispatch(
-                                crate::app::mvi::Intent::ConfirmDeleteChat(id),
-                                window,
-                                cx,
-                            );
+                    move |_, _window, cx| {
+                        del_app.update(cx, |_this, cx| {
+                            cx.emit(SidebarOutput::DeleteChat(id));
                         });
                     },
                 ))
@@ -153,8 +137,8 @@ impl GlyphApp {
                     .cursor_pointer()
                     .when(selected, |s| s.bg(cx.theme().sidebar_accent))
                     .when(!selected, |s| s.hover(|h| h.bg(cx.theme().sidebar_accent.opacity(0.5))))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(crate::app::mvi::Intent::SelectChat(id), window, cx);
+                    .on_click(cx.listener(move |_this, _, _window, cx| {
+                        cx.emit(SidebarOutput::ChatSelected(id));
                     }))
                     // Avatar column with presence dot
                     .child(
