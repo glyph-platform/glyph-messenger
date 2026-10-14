@@ -22,9 +22,5 @@ pub enum DialogRoute {
     GroupInfo(ChatId),
     Backup,
     ClearData,
-    ConfirmDeleteChat {
-        chat_id: ChatId,
-        title: String,
-        is_group: bool,
-    },
+    ConfirmDeleteChat { chat_id: ChatId, title: String, is_group: bool },
 }

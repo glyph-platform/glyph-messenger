@@ -26,8 +26,12 @@ pub enum DialogOutput {
     },
     DeleteContact(EndpointId),
     DeleteChat(ChatId),
-    StartDirectChat { peer: EndpointId },
-    StartSecretChat { peer: EndpointId },
+    StartDirectChat {
+        peer: EndpointId,
+    },
+    StartSecretChat {
+        peer: EndpointId,
+    },
 }
 
 define_route_host! {

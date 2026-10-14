@@ -26,11 +26,7 @@ pub struct NavEntry<C, V> {
 impl<C, V> NavEntry<C, V> {
     /// Creates a new navigation entry.
     pub fn new(config: C, entity: Entity<V>, subscription: Option<Subscription>) -> Self {
-        Self {
-            config,
-            entity,
-            _subscription: subscription,
-        }
+        Self { config, entity, _subscription: subscription }
     }
 
     /// Read-only access to the route configuration.

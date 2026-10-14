@@ -206,17 +206,10 @@ impl GlyphApp {
             self.handle_special_core_event(ev, cx);
         }
 
-        let selected_chat = if let Intent::SelectChat(id) = intent {
-            Some(id)
-        } else {
-            None
-        };
+        let selected_chat = if let Intent::SelectChat(id) = intent { Some(id) } else { None };
 
-        let is_core_event = if let Intent::CoreEvent(ref ev) = intent {
-            Some(ev.clone())
-        } else {
-            None
-        };
+        let is_core_event =
+            if let Intent::CoreEvent(ref ev) = intent { Some(ev.clone()) } else { None };
 
         let effects = self.store.process_intent(intent);
         self.execute_effects(effects, Some(window), cx);
@@ -239,11 +232,8 @@ impl GlyphApp {
             self.handle_special_core_event(ev, cx);
         }
 
-        let is_core_event = if let Intent::CoreEvent(ref ev) = intent {
-            Some(ev.clone())
-        } else {
-            None
-        };
+        let is_core_event =
+            if let Intent::CoreEvent(ref ev) = intent { Some(ev.clone()) } else { None };
 
         let effects = self.store.process_intent(intent);
         self.execute_effects(effects, None, cx);
@@ -567,24 +557,24 @@ impl GlyphApp {
                     DialogHost::peer_profile(child, cx)
                 }
                 DialogRoute::GroupInfo(chat_id) => {
-                    let chat = chats
-                        .iter()
-                        .find(|c| c.id == *chat_id)
-                        .cloned()
-                        .unwrap_or_else(|| glyph_core::ChatRecord {
-                            id: *chat_id,
-                            title: "Группа".into(),
-                            chat_type: glyph_core::ChatType::CloudGroup,
-                            kind: glyph_core::ChatKind::Group,
-                            peer: None,
-                            members: vec![],
-                            created_ms: 0,
-                            last_message_ms: 0,
-                            last_preview: String::new(),
-                            unread: 0,
-                            last_seq_id: 0,
+                    let chat =
+                        chats.iter().find(|c| c.id == *chat_id).cloned().unwrap_or_else(|| {
+                            glyph_core::ChatRecord {
+                                id: *chat_id,
+                                title: "Группа".into(),
+                                chat_type: glyph_core::ChatType::CloudGroup,
+                                kind: glyph_core::ChatKind::Group,
+                                peer: None,
+                                members: vec![],
+                                created_ms: 0,
+                                last_message_ms: 0,
+                                last_preview: String::new(),
+                                unread: 0,
+                                last_seq_id: 0,
+                            }
                         });
-                    let child = cx.new(|cx| GroupInfoModal::new(chat, contacts, online_set, my_id, cx));
+                    let child =
+                        cx.new(|cx| GroupInfoModal::new(chat, contacts, online_set, my_id, cx));
                     DialogHost::group_info(child, cx)
                 }
                 DialogRoute::Backup => {
@@ -596,7 +586,8 @@ impl GlyphApp {
                     DialogHost::clear_data(child, cx)
                 }
                 DialogRoute::ConfirmDeleteChat { chat_id, title, is_group } => {
-                    let child = cx.new(|cx| ConfirmDeleteModal::new(*chat_id, title.clone(), *is_group, cx));
+                    let child = cx
+                        .new(|cx| ConfirmDeleteModal::new(*chat_id, title.clone(), *is_group, cx));
                     DialogHost::confirm_delete(child, cx)
                 }
             },
@@ -606,14 +597,21 @@ impl GlyphApp {
         );
     }
 
-    pub fn handle_dialog_output(&mut self, output: &crate::app::dialogs::DialogOutput, cx: &mut Context<Self>) {
+    pub fn handle_dialog_output(
+        &mut self,
+        output: &crate::app::dialogs::DialogOutput,
+        cx: &mut Context<Self>,
+    ) {
         use crate::app::dialogs::DialogOutput;
         match output {
             DialogOutput::Close => {
                 self.store.overlay.dismiss_top(cx);
             }
             DialogOutput::AddContact(ticket) => {
-                let _ = self.store.commands.try_send(glyph_core::AppCommand::AddContact(ticket.clone()));
+                let _ = self
+                    .store
+                    .commands
+                    .try_send(glyph_core::AppCommand::AddContact(ticket.clone()));
                 self.store.overlay.dismiss_top(cx);
             }
             DialogOutput::CreateGroup { title, members } => {
@@ -641,11 +639,17 @@ impl GlyphApp {
                 self.store.overlay.dismiss_top(cx);
             }
             DialogOutput::StartDirectChat { peer } => {
-                let _ = self.store.commands.try_send(glyph_core::AppCommand::StartDirectChat { peer: *peer });
+                let _ = self
+                    .store
+                    .commands
+                    .try_send(glyph_core::AppCommand::StartDirectChat { peer: *peer });
                 self.store.overlay.dismiss_top(cx);
             }
             DialogOutput::StartSecretChat { peer } => {
-                let _ = self.store.commands.try_send(glyph_core::AppCommand::StartSecretChat { peer: *peer });
+                let _ = self
+                    .store
+                    .commands
+                    .try_send(glyph_core::AppCommand::StartSecretChat { peer: *peer });
                 self.store.overlay.dismiss_top(cx);
             }
         }
@@ -663,7 +667,12 @@ impl GlyphApp {
         self.open_dialog_route(crate::app::routes::DialogRoute::UserProfile, window, cx);
     }
 
-    pub fn open_peer_profile_by_id(&mut self, peer_id: EndpointId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_peer_profile_by_id(
+        &mut self,
+        peer_id: EndpointId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_dialog_route(crate::app::routes::DialogRoute::PeerProfile(peer_id), window, cx);
     }
 
@@ -674,7 +683,9 @@ impl GlyphApp {
         let peer_id = match active_chat.peer {
             Some(peer) => peer,
             None => {
-                if let Some(p) = active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id) {
+                if let Some(p) =
+                    active_chat.members.iter().copied().find(|m| Some(*m) != self.endpoint_id)
+                {
                     p
                 } else if let Some(p) = active_chat.members.first().copied() {
                     p
@@ -686,7 +697,12 @@ impl GlyphApp {
         self.open_peer_profile_by_id(peer_id, window, cx);
     }
 
-    pub fn open_group_info(&mut self, chat: ChatRecord, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_group_info(
+        &mut self,
+        chat: ChatRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_dialog_route(crate::app::routes::DialogRoute::GroupInfo(chat.id), window, cx);
     }
 
@@ -724,15 +740,7 @@ impl GlyphApp {
             cx,
             move |_route, window, cx| {
                 crate::app::components::chat::ChatRoomFeature::new(
-                    chat,
-                    messages,
-                    contacts,
-                    media,
-                    my_id,
-                    online,
-                    commands,
-                    window,
-                    cx,
+                    chat, messages, contacts, media, my_id, online, commands, window, cx,
                 )
             },
             |this, _child, output, window, cx| {
@@ -776,8 +784,8 @@ impl GlyphApp {
                                 .add_filter(
                                     "media",
                                     &[
-                                        "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm",
-                                        "mp3", "wav", "pdf", "zip", "txt", "tar", "gz",
+                                        "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mp3",
+                                        "wav", "pdf", "zip", "txt", "tar", "gz",
                                     ],
                                 )
                                 .pick_file()
@@ -800,10 +808,18 @@ impl GlyphApp {
                 self.dispatch(Intent::StartCall { video: *video }, window, cx);
             }
             ChatRoomOutput::OpenPeerProfile(peer) => {
-                self.open_inspector_route(crate::app::routes::InspectorRoute::PeerProfile(*peer), window, cx);
+                self.open_inspector_route(
+                    crate::app::routes::InspectorRoute::PeerProfile(*peer),
+                    window,
+                    cx,
+                );
             }
             ChatRoomOutput::OpenGroupInfo(chat_id) => {
-                self.open_inspector_route(crate::app::routes::InspectorRoute::GroupInfo(*chat_id), window, cx);
+                self.open_inspector_route(
+                    crate::app::routes::InspectorRoute::GroupInfo(*chat_id),
+                    window,
+                    cx,
+                );
             }
             ChatRoomOutput::DeleteChat(chat_id) => {
                 self.dispatch(Intent::ConfirmDeleteChat(*chat_id), window, cx);
@@ -901,7 +917,9 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::app::components::inspector::{GroupInfoView, InspectorHost, PeerProfileView, SharedMediaView};
+        use crate::app::components::inspector::{
+            GroupInfoView, InspectorHost, PeerProfileView, SharedMediaView,
+        };
         use crate::app::routes::InspectorRoute;
 
         let contacts = self.store.state.contacts.clone();
@@ -922,22 +940,24 @@ impl GlyphApp {
                     InspectorHost::peer_profile(child, cx)
                 }
                 InspectorRoute::GroupInfo(chat_id) => {
-                    let chat = chats.iter().find(|c| c.id == *chat_id).cloned().unwrap_or_else(|| {
-                        glyph_core::ChatRecord {
-                            id: *chat_id,
-                            title: "Группа".into(),
-                            chat_type: glyph_core::ChatType::CloudGroup,
-                            kind: glyph_core::ChatKind::Group,
-                            peer: None,
-                            members: vec![],
-                            created_ms: 0,
-                            last_message_ms: 0,
-                            last_preview: String::new(),
-                            unread: 0,
-                            last_seq_id: 0,
-                        }
-                    });
-                    let child = cx.new(|cx| GroupInfoView::new(chat, contacts, online_set, my_id, cx));
+                    let chat =
+                        chats.iter().find(|c| c.id == *chat_id).cloned().unwrap_or_else(|| {
+                            glyph_core::ChatRecord {
+                                id: *chat_id,
+                                title: "Группа".into(),
+                                chat_type: glyph_core::ChatType::CloudGroup,
+                                kind: glyph_core::ChatKind::Group,
+                                peer: None,
+                                members: vec![],
+                                created_ms: 0,
+                                last_message_ms: 0,
+                                last_preview: String::new(),
+                                unread: 0,
+                                last_seq_id: 0,
+                            }
+                        });
+                    let child =
+                        cx.new(|cx| GroupInfoView::new(chat, contacts, online_set, my_id, cx));
                     InspectorHost::group_info(child, cx)
                 }
                 InspectorRoute::SharedMedia(chat_id) => {
@@ -986,11 +1006,15 @@ impl GlyphApp {
         }
     }
 
-    pub fn render_inspector(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub fn render_inspector(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         use gpui_kit::assets::IconName;
         use gpui_kit::component::button::{Button, ButtonVariants};
         use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-        use gpui_kit::{div, px, IntoElement, ParentElement, Styled};
+        use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
 
         let title = self
             .store
@@ -1095,7 +1119,9 @@ impl GlyphApp {
                 if active_id == Some(*chat_id) {
                     let message_id = *message_id;
                     active_entity.update(cx, |room, cx| {
-                        if let Some(pos) = room.state.messages.iter().position(|m| m.id == message_id) {
+                        if let Some(pos) =
+                            room.state.messages.iter().position(|m| m.id == message_id)
+                        {
                             room.state.messages[pos].status = glyph_core::MessageStatus::Failed;
                             room.scroller.update(cx, |s, cx| {
                                 let _ = s.remeasure_items(pos..pos + 1, cx);

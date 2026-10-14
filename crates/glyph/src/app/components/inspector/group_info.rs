@@ -6,7 +6,7 @@ use gpui_kit::component::badge::Badge;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::{
     App, Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, Window, div, px, prelude::*,
+    Render, Styled, Window, div, prelude::*, px,
 };
 use gpui_mvi_nav::NavFocusable;
 
@@ -28,13 +28,7 @@ impl GroupInfoView {
         my_id: Option<EndpointId>,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self {
-            chat,
-            contacts,
-            online_set,
-            my_id,
-            focus_handle: cx.focus_handle(),
-        }
+        Self { chat, contacts, online_set, my_id, focus_handle: cx.focus_handle() }
     }
 }
 
@@ -106,88 +100,81 @@ impl Render for GroupInfoView {
                             .text_color(cx.theme().muted_foreground)
                             .child("Участники"),
                     )
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .children(members.into_iter().map(|member_id| {
-                                let contact = contacts.iter().find(|c| c.endpoint_id == member_id);
-                                let name = contact
-                                    .map(|c| c.display_name.clone())
-                                    .unwrap_or_else(|| member_id.fmt_short());
-                                let is_online = online_set.contains(&member_id)
-                                    || contact
-                                        .map(|c| c.presence == PresenceStatus::Online)
-                                        .unwrap_or(false);
-                                let is_me = my_id == Some(member_id);
-                                let member_el_id: gpui_kit::SharedString =
-                                    format!("inspector-member-{}", member_id).into();
+                    .child(v_flex().gap_1().children(members.into_iter().map(|member_id| {
+                        let contact = contacts.iter().find(|c| c.endpoint_id == member_id);
+                        let name = contact
+                            .map(|c| c.display_name.clone())
+                            .unwrap_or_else(|| member_id.fmt_short());
+                        let is_online = online_set.contains(&member_id)
+                            || contact
+                                .map(|c| c.presence == PresenceStatus::Online)
+                                .unwrap_or(false);
+                        let is_me = my_id == Some(member_id);
+                        let member_el_id: gpui_kit::SharedString =
+                            format!("inspector-member-{}", member_id).into();
 
-                                div()
-                                    .id(member_el_id)
-                                    .p_2()
-                                    .rounded(cx.theme().radius)
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(cx.theme().muted.opacity(0.4)))
-                                    .on_click(cx.listener(move |_this, _, _window, cx| {
-                                        cx.emit(InspectorOutput::OpenPeerProfile(member_id));
-                                    }))
+                        div()
+                            .id(member_el_id)
+                            .p_2()
+                            .rounded(cx.theme().radius)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(cx.theme().muted.opacity(0.4)))
+                            .on_click(cx.listener(move |_this, _, _window, cx| {
+                                cx.emit(InspectorOutput::OpenPeerProfile(member_id));
+                            }))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
                                     .child(
                                         h_flex()
+                                            .gap_2()
                                             .items_center()
-                                            .justify_between()
+                                            .child(Avatar::new().name(name.clone()).size(px(32.)))
                                             .child(
-                                                h_flex()
-                                                    .gap_2()
-                                                    .items_center()
-                                                    .child(Avatar::new().name(name.clone()).size(px(32.)))
-                                                    .child(
-                                                        v_flex()
-                                                            .gap_0p5()
-                                                            .child(
-                                                                div()
-                                                                    .text_sm()
-                                                                    .font_medium()
-                                                                    .text_color(cx.theme().foreground)
-                                                                    .child(name),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(cx.theme().muted_foreground)
-                                                                    .child(member_id.fmt_short()),
-                                                            ),
-                                                    ),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap_1_5()
-                                                    .items_center()
-                                                    .when(is_me, |h| {
-                                                        h.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .px_1p5()
-                                                                .py_0p5()
-                                                                .rounded(cx.theme().radius)
-                                                                .bg(cx.theme().muted)
-                                                                .text_color(cx.theme().muted_foreground)
-                                                                .child("Вы"),
-                                                        )
-                                                    })
+                                                v_flex()
+                                                    .gap_0p5()
                                                     .child(
                                                         div()
-                                                            .size(px(7.))
-                                                            .rounded_full()
-                                                            .bg(if is_online {
-                                                                cx.theme().chart_bullish
-                                                            } else {
-                                                                cx.theme().muted_foreground
-                                                            }),
+                                                            .text_sm()
+                                                            .font_medium()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(name),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(member_id.fmt_short()),
                                                     ),
                                             ),
                                     )
-                            })),
-                    ),
+                                    .child(
+                                        h_flex()
+                                            .gap_1_5()
+                                            .items_center()
+                                            .when(is_me, |h| {
+                                                h.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .px_1p5()
+                                                        .py_0p5()
+                                                        .rounded(cx.theme().radius)
+                                                        .bg(cx.theme().muted)
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child("Вы"),
+                                                )
+                                            })
+                                            .child(div().size(px(7.)).rounded_full().bg(
+                                                if is_online {
+                                                    cx.theme().chart_bullish
+                                                } else {
+                                                    cx.theme().muted_foreground
+                                                },
+                                            )),
+                                    ),
+                            )
+                    }))),
             )
     }
 }

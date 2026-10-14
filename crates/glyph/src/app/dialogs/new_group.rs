@@ -24,18 +24,9 @@ pub struct NewGroupModal {
 }
 
 impl NewGroupModal {
-    pub fn new(
-        window: &mut Window,
-        contacts: Vec<ContactRecord>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(window: &mut Window, contacts: Vec<ContactRecord>, cx: &mut Context<Self>) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Название группы…"));
-        Self {
-            title,
-            contacts,
-            selected: HashSet::new(),
-            focus_handle: cx.focus_handle(),
-        }
+        Self { title, contacts, selected: HashSet::new(), focus_handle: cx.focus_handle() }
     }
 }
 
@@ -53,13 +44,11 @@ impl Render for NewGroupModal {
         let selected = &self.selected;
 
         modal_card(cx)
-            .child(
-                DialogHeader::new()
-                    .child(DialogTitle::new().child("Создать группу"))
-                    .child(DialogDescription::new().child(
-                        "Создайте защищенный групповой чат со сквозным шифрованием MLS (RFC 9420).",
-                    )),
-            )
+            .child(DialogHeader::new().child(DialogTitle::new().child("Создать группу")).child(
+                DialogDescription::new().child(
+                    "Создайте защищенный групповой чат со сквозным шифрованием MLS (RFC 9420).",
+                ),
+            ))
             .child(
                 v_flex()
                     .gap_3()
@@ -113,38 +102,29 @@ impl Render for NewGroupModal {
             )
             .child(
                 DialogFooter::new()
-                    .child(
-                        Button::new("group-cancel")
-                            .outline()
-                            .label("Отмена")
-                            .on_click(cx.listener(|_this, _, _, cx| {
-                                cx.emit(DialogOutput::Close);
-                            })),
-                    )
-                    .child(
-                        Button::new("group-ok")
-                            .primary()
-                            .label("Создать группу")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let name = this.title.read(cx).value().trim().to_string();
-                                if name.is_empty() {
-                                    window.push_notification("Введите название группы", cx);
-                                    return;
-                                }
-                                let members: Vec<_> = this.selected.iter().copied().collect();
-                                if members.is_empty() {
-                                    window.push_notification(
-                                        "Выберите хотя бы одного участника группы",
-                                        cx,
-                                    );
-                                    return;
-                                }
-                                cx.emit(DialogOutput::CreateGroup {
-                                    title: name,
-                                    members,
-                                });
-                            })),
-                    ),
+                    .child(Button::new("group-cancel").outline().label("Отмена").on_click(
+                        cx.listener(|_this, _, _, cx| {
+                            cx.emit(DialogOutput::Close);
+                        }),
+                    ))
+                    .child(Button::new("group-ok").primary().label("Создать группу").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            let name = this.title.read(cx).value().trim().to_string();
+                            if name.is_empty() {
+                                window.push_notification("Введите название группы", cx);
+                                return;
+                            }
+                            let members: Vec<_> = this.selected.iter().copied().collect();
+                            if members.is_empty() {
+                                window.push_notification(
+                                    "Выберите хотя бы одного участника группы",
+                                    cx,
+                                );
+                                return;
+                            }
+                            cx.emit(DialogOutput::CreateGroup { title: name, members });
+                        }),
+                    )),
             )
     }
 }

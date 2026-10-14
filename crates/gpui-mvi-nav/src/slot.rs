@@ -1,9 +1,7 @@
 use std::collections::VecDeque;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, IntoElement, Render, Window, div,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, IntoElement, Render, Window, div};
 
 use crate::focus::NavFocusable;
 use crate::route::{NavEntry, RouteConfig};
@@ -24,11 +22,7 @@ pub struct SlotNavigator<C: RouteConfig, V: Render + 'static> {
 impl<C: RouteConfig, V: Render + 'static> SlotNavigator<C, V> {
     /// Creates a new slot navigator with the specified LRU cache capacity.
     pub fn new(capacity: usize) -> Self {
-        Self {
-            active: None,
-            cache: VecDeque::with_capacity(capacity),
-            capacity,
-        }
+        Self { active: None, cache: VecDeque::with_capacity(capacity), capacity }
     }
 
     /// Activates a route configuration.
@@ -102,9 +96,10 @@ impl<C: RouteConfig, V: Render + 'static> SlotNavigator<C, V> {
         self.shelve_active();
 
         let entity = cx.new(|cx| factory(&config, window, cx));
-        let subscription = cx.subscribe_in(&entity, window, move |parent, child, event: &O, window, cx| {
-            on_output(parent, child.clone(), event, window, cx);
-        });
+        let subscription =
+            cx.subscribe_in(&entity, window, move |parent, child, event: &O, window, cx| {
+                on_output(parent, child.clone(), event, window, cx);
+            });
 
         self.active = Some(NavEntry::new(config, entity, Some(subscription)));
         cx.notify();

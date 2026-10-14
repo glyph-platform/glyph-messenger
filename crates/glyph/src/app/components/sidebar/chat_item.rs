@@ -29,14 +29,15 @@ impl SidebarFeature {
                 .peer
                 .or_else(|| chat.members.iter().copied().find(|m| Some(*m) != self.state.my_id));
             let is_online = peer_id.map(|p| self.state.online.contains(&p)).unwrap_or(false);
-            let contact = peer_id.and_then(|p| self.state.contacts.iter().find(|c| c.endpoint_id == p));
+            let contact =
+                peer_id.and_then(|p| self.state.contacts.iter().find(|c| c.endpoint_id == p));
             let presence = if is_online {
                 contact.map(|c| c.presence).unwrap_or(PresenceStatus::Online)
             } else {
                 PresenceStatus::Offline
             };
-            let avatar =
-                contact.and_then(|c| c.avatar_hash.and_then(|h| self.state.media.get(&h.0).cloned()));
+            let avatar = contact
+                .and_then(|c| c.avatar_hash.and_then(|h| self.state.media.get(&h.0).cloned()));
             let color = match presence {
                 PresenceStatus::Online => cx.theme().chart_bullish,
                 PresenceStatus::Busy => cx.theme().danger,

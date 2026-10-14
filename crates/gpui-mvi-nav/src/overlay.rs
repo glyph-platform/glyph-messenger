@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    IntoElement, ParentElement, Render, Styled, Window, div, rgba,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement,
+    ParentElement, Render, Styled, Window, div, rgba,
 };
 
 use crate::focus::NavFocusable;
@@ -28,10 +28,7 @@ impl<C: RouteConfig, V: Render + 'static> Default for OverlayNavigator<C, V> {
 impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
     /// Creates an empty overlay navigator.
     pub fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            saved_focus: None,
-        }
+        Self { entries: Vec::new(), saved_focus: None }
     }
 
     /// Presents a new modal dialog on top of the overlay stack.
@@ -49,8 +46,7 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
             on_output(parent, child, event, cx);
         });
 
-        self.entries
-            .push(NavEntry::new(config, entity, Some(subscription)));
+        self.entries.push(NavEntry::new(config, entity, Some(subscription)));
         cx.notify();
     }
 
@@ -96,8 +92,7 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
             on_output(parent, child, event, cx);
         });
 
-        self.entries
-            .push(NavEntry::new(config, entity, Some(subscription)));
+        self.entries.push(NavEntry::new(config, entity, Some(subscription)));
         cx.notify();
     }
 
@@ -145,7 +140,8 @@ impl<C: RouteConfig, V: Render + 'static> OverlayNavigator<C, V> {
         cx: &mut Context<P>,
     ) -> bool {
         let dismissed = self.dismiss_top(cx);
-        if dismissed && self.entries.is_empty()
+        if dismissed
+            && self.entries.is_empty()
             && let Some(handle) = self.saved_focus.take()
         {
             window.focus(&handle, cx);

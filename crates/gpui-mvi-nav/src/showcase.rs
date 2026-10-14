@@ -12,8 +12,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement,
-    ParentElement, Render, Styled, Window, div, px, rgb,
+    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement,
+    Render, Styled, Window, div, px, rgb,
 };
 
 use crate::focus::NavFocusable;
@@ -172,18 +172,11 @@ impl Render for ChatListFeature {
                     .bg(item_bg)
                     .hover(|s| s.bg(if is_selected { rgb(0x2b5278) } else { rgb(0x25252a) }))
                     .on_click(dispatcher.on_click(ChatListIntent::Select(peer)))
+                    .child(div().flex().items_center().justify_between().child(
+                        div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(chat.name.clone()),
+                    ))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(chat.name.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x8a8a92))
-                            .child(chat.last_message.clone()),
+                        div().text_sm().text_color(rgb(0x8a8a92)).child(chat.last_message.clone()),
                     ),
             );
         }
@@ -310,12 +303,7 @@ impl Render for ChatRoomFeature {
         let mut messages_box = div().flex().flex_col().flex_1().p_4().gap_2().overflow_hidden();
         for msg in &self.state.messages {
             messages_box = messages_box.child(
-                div()
-                    .bg(rgb(0x2b5278))
-                    .p_2()
-                    .rounded_lg()
-                    .max_w(px(320.))
-                    .child(msg.clone()),
+                div().bg(rgb(0x2b5278)).p_2().rounded_lg().max_w(px(320.)).child(msg.clone()),
             );
         }
 
@@ -543,12 +531,7 @@ impl Render for SharedMediaFeature {
         let mut items_box = div().flex().flex_col().gap_2().mt_3();
         for item in &self.state.items {
             items_box = items_box.child(
-                div()
-                    .p_2()
-                    .rounded_md()
-                    .bg(rgb(0x27272a))
-                    .text_sm()
-                    .child(format!("📁 {}", item)),
+                div().p_2().rounded_md().bg(rgb(0x27272a)).text_sm().child(format!("📁 {}", item)),
             );
         }
 
@@ -608,10 +591,7 @@ pub struct SettingsModal {
 
 impl SettingsModal {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            state: SettingsState { dark_mode: true },
-            focus_handle: cx.focus_handle(),
-        }
+        Self { state: SettingsState { dark_mode: true }, focus_handle: cx.focus_handle() }
     }
 }
 
@@ -667,7 +647,9 @@ impl Render for SettingsModal {
                     .border_b_1()
                     .border_color(rgb(0x3f3f46))
                     .pb_3()
-                    .child(div().text_lg().font_weight(gpui_kit::FontWeight::BOLD).child("Settings"))
+                    .child(
+                        div().text_lg().font_weight(gpui_kit::FontWeight::BOLD).child("Settings"),
+                    )
                     .child(
                         div()
                             .id("close-settings-x")
@@ -678,41 +660,31 @@ impl Render for SettingsModal {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .py_4()
-                    .child("Dark Theme")
-                    .child(
-                        div()
-                            .id("theme-toggle")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x3b82f6))
-                            .on_click(dispatcher.on_click(SettingsIntent::ToggleDarkMode))
-                            .child(if self.state.dark_mode { "ON" } else { "OFF" }),
-                    ),
+                div().flex().items_center().justify_between().py_4().child("Dark Theme").child(
+                    div()
+                        .id("theme-toggle")
+                        .cursor_pointer()
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(0x3b82f6))
+                        .on_click(dispatcher.on_click(SettingsIntent::ToggleDarkMode))
+                        .child(if self.state.dark_mode { "ON" } else { "OFF" }),
+                ),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .mt_4()
-                    .child(
-                        div()
-                            .id("close-settings-btn")
-                            .cursor_pointer()
-                            .px_4()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgb(0x3f3f46))
-                            .hover(|s| s.bg(rgb(0x52525b)))
-                            .on_click(dispatcher.on_click(SettingsIntent::Close))
-                            .child("Close"),
-                    ),
+                div().flex().justify_end().mt_4().child(
+                    div()
+                        .id("close-settings-btn")
+                        .cursor_pointer()
+                        .px_4()
+                        .py_2()
+                        .rounded_md()
+                        .bg(rgb(0x3f3f46))
+                        .hover(|s| s.bg(rgb(0x52525b)))
+                        .on_click(dispatcher.on_click(SettingsIntent::Close))
+                        .child("Close"),
+                ),
             )
     }
 }
@@ -788,13 +760,7 @@ impl WorkspaceStore {
             }
         }));
 
-        Self {
-            chat_list,
-            chat_slot,
-            inspector_stack,
-            overlay,
-            _subscriptions: subscriptions,
-        }
+        Self { chat_list, chat_slot, inspector_stack, overlay, _subscriptions: subscriptions }
     }
 
     /// Opens profile in the inspector stack and wires its output.
@@ -861,27 +827,20 @@ impl Render for WorkspaceStore {
             .child(self.chat_list.clone());
 
         // Column 2: Center Active Chat Slot (flex-1)
-        let center_col = div()
-            .flex_1()
-            .h_full()
-            .child(self.chat_slot.render_or_else(|| {
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(0x0e0e10))
-                    .text_color(rgb(0x71717a))
-                    .child("Select a chat from the left sidebar to start messaging")
-            }));
+        let center_col = div().flex_1().h_full().child(self.chat_slot.render_or_else(|| {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x0e0e10))
+                .text_color(rgb(0x71717a))
+                .child("Select a chat from the left sidebar to start messaging")
+        }));
 
         // Column 3: Right Inspector Stack (fixed width 320px)
-        let right_col = div()
-            .w(px(320.))
-            .h_full()
-            .border_l_1()
-            .border_color(rgb(0x27272a))
-            .child(if self.inspector_stack.is_empty() {
+        let right_col = div().w(px(320.)).h_full().border_l_1().border_color(rgb(0x27272a)).child(
+            if self.inspector_stack.is_empty() {
                 div()
                     .size_full()
                     .flex()
@@ -893,7 +852,8 @@ impl Render for WorkspaceStore {
                     .into_any_element()
             } else {
                 self.inspector_stack.render_active()
-            });
+            },
+        );
 
         let main_3col_layout = div()
             .size_full()

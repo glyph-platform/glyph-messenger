@@ -294,10 +294,7 @@ impl ClearDataModal {
     pub fn new(commands: mpsc::Sender<AppCommand>, cx: &mut Context<Self>) -> Self {
         let data_dir = glyph_core::data_dir();
         let view = cx.new(|_| ClearDataDialogView::new(data_dir, commands));
-        Self {
-            view,
-            focus_handle: cx.focus_handle(),
-        }
+        Self { view, focus_handle: cx.focus_handle() }
     }
 }
 

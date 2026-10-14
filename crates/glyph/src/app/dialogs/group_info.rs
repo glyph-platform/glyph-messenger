@@ -32,13 +32,7 @@ impl GroupInfoModal {
         my_id: Option<EndpointId>,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self {
-            chat,
-            contacts,
-            online_set,
-            my_id,
-            focus_handle: cx.focus_handle(),
-        }
+        Self { chat, contacts, online_set, my_id, focus_handle: cx.focus_handle() }
     }
 }
 
@@ -66,16 +60,11 @@ impl Render for GroupInfoModal {
                         .gap_2()
                         .items_center()
                         .child(Avatar::new().name(title.clone()).size(px(40.)))
-                        .child(
-                            v_flex()
-                                .gap_0p5()
-                                .child(DialogTitle::new().child(title))
-                                .child(
-                                    DialogDescription::new().child(format!(
-                                        "{member_count} участников · Сквозное шифрование MLS"
-                                    )),
-                                ),
-                        ),
+                        .child(v_flex().gap_0p5().child(DialogTitle::new().child(title)).child(
+                            DialogDescription::new().child(format!(
+                                "{member_count} участников · Сквозное шифрование MLS"
+                            )),
+                        )),
                 ),
             )
             .child(
@@ -122,7 +111,9 @@ impl Render for GroupInfoModal {
                                     PresenceStatus::Online => (cx.theme().chart_bullish, "В сети"),
                                     PresenceStatus::Busy => (cx.theme().danger, "Занят"),
                                     PresenceStatus::Away => (cx.theme().warning, "Отошёл"),
-                                    PresenceStatus::Offline => (cx.theme().muted_foreground, "Не в сети"),
+                                    PresenceStatus::Offline => {
+                                        (cx.theme().muted_foreground, "Не в сети")
+                                    }
                                 };
                                 let ep_full = endpoint.to_string();
 
@@ -155,7 +146,10 @@ impl Render for GroupInfoModal {
                                                                 el.child(
                                                                     div()
                                                                         .text_xs()
-                                                                        .text_color(cx.theme().muted_foreground)
+                                                                        .text_color(
+                                                                            cx.theme()
+                                                                                .muted_foreground,
+                                                                        )
                                                                         .child("(вы)"),
                                                                 )
                                                             }),
@@ -164,7 +158,12 @@ impl Render for GroupInfoModal {
                                                         h_flex()
                                                             .gap_1()
                                                             .items_center()
-                                                            .child(div().size(px(5.)).rounded_full().bg(presence_color))
+                                                            .child(
+                                                                div()
+                                                                    .size(px(5.))
+                                                                    .rounded_full()
+                                                                    .bg(presence_color),
+                                                            )
                                                             .child(
                                                                 div()
                                                                     .text_xs()
@@ -181,22 +180,24 @@ impl Render for GroupInfoModal {
                                             .icon(IconName::Copy)
                                             .tooltip("Скопировать ID участника")
                                             .on_click(move |_, window, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(ep_full.clone()));
-                                                window.push_notification("Endpoint ID скопирован", cx);
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    ep_full.clone(),
+                                                ));
+                                                window.push_notification(
+                                                    "Endpoint ID скопирован",
+                                                    cx,
+                                                );
                                             }),
                                     )
                             })),
                     ),
             )
-            .child(
-                DialogFooter::new().child(
-                    Button::new("group-info-close")
-                        .primary()
-                        .label("Закрыть")
-                        .on_click(cx.listener(|_this, _, _, cx| {
-                            cx.emit(DialogOutput::Close);
-                        })),
-                ),
-            )
+            .child(DialogFooter::new().child(
+                Button::new("group-info-close").primary().label("Закрыть").on_click(cx.listener(
+                    |_this, _, _, cx| {
+                        cx.emit(DialogOutput::Close);
+                    },
+                )),
+            ))
     }
 }

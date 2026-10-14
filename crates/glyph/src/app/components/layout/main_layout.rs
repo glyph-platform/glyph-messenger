@@ -142,10 +142,7 @@ impl GlyphApp {
                     .with_handle_appearance(handle_appearance)
                     .child(resizable_panel().child(conversation_content))
                     .child(
-                        resizable_panel()
-                            .size(px(320.))
-                            .size_range(px(260.)..px(500.))
-                            .child(insp),
+                        resizable_panel().size(px(320.)).size_range(px(260.)..px(500.)).child(insp),
                     );
                 return if is_card {
                     outer.px_2().pb_2().child(collapsed_group)
@@ -184,19 +181,13 @@ impl GlyphApp {
                 .child(resizable_panel().child(conversation_content));
             if let Some(insp) = inspector_content {
                 group = group.child(
-                    resizable_panel()
-                        .size(px(320.))
-                        .size_range(px(260.)..px(500.))
-                        .child(insp),
+                    resizable_panel().size(px(320.)).size_range(px(260.)..px(500.)).child(insp),
                 );
             }
         } else {
             if let Some(insp) = inspector_content {
                 group = group.child(
-                    resizable_panel()
-                        .size(px(320.))
-                        .size_range(px(260.)..px(500.))
-                        .child(insp),
+                    resizable_panel().size(px(320.)).size_range(px(260.)..px(500.)).child(insp),
                 );
             }
             group = group.child(resizable_panel().child(conversation_content)).child(

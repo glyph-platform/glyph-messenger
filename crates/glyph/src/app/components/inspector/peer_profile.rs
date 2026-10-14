@@ -5,7 +5,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, IntoElement, ParentElement, Render,
-    Styled, Window, div, px, prelude::*,
+    Styled, Window, div, prelude::*, px,
 };
 use gpui_mvi_nav::NavFocusable;
 
@@ -30,10 +30,8 @@ impl PeerProfileView {
         is_online: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let display_name = contact
-            .as_ref()
-            .map(|c| c.display_name.clone())
-            .unwrap_or_else(|| peer_id.fmt_short());
+        let display_name =
+            contact.as_ref().map(|c| c.display_name.clone()).unwrap_or_else(|| peer_id.fmt_short());
         let bio = contact.as_ref().map(|c| c.bio.clone()).unwrap_or_default();
         let custom_status = contact.as_ref().map(|c| c.status.clone()).unwrap_or_default();
         let relay_url = contact.as_ref().and_then(|c| c.relay_url.clone());
@@ -72,9 +70,10 @@ impl Render for PeerProfileView {
             PresenceStatus::Online => (cx.theme().chart_bullish, "В сети".to_string()),
             PresenceStatus::Busy => (cx.theme().danger, "Занят".to_string()),
             PresenceStatus::Away => (cx.theme().warning, "Отошёл".to_string()),
-            PresenceStatus::Offline => {
-                (cx.theme().muted_foreground, crate::app::state::format_last_seen(self.last_seen_ms))
-            }
+            PresenceStatus::Offline => (
+                cx.theme().muted_foreground,
+                crate::app::state::format_last_seen(self.last_seen_ms),
+            ),
         };
         let endpoint_full = self.peer_id.to_string();
         let endpoint_full_clone = endpoint_full.clone();

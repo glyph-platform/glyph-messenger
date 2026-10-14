@@ -22,17 +22,9 @@ pub struct AddContactModal {
 }
 
 impl AddContactModal {
-    pub fn new(
-        window: &mut Window,
-        contacts: Vec<ContactRecord>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(window: &mut Window, contacts: Vec<ContactRecord>, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("glyph1:…"));
-        Self {
-            input,
-            contacts,
-            focus_handle: cx.focus_handle(),
-        }
+        Self { input, contacts, focus_handle: cx.focus_handle() }
     }
 }
 

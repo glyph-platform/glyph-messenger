@@ -16,8 +16,8 @@ use gpui_kit::component::empty::{
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, v_flex};
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, Subscription, Window, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window, div, prelude::*,
 };
 use gpui_mvi_nav::{MviComponent, NavFocusable};
 
@@ -92,19 +92,10 @@ pub struct SidebarFeature {
 }
 
 impl SidebarFeature {
-    pub fn new(
-        state: SidebarState,
-        search: Entity<InputState>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(state: SidebarState, search: Entity<InputState>, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![cx.observe(&search, |_this, _input, cx| cx.notify())];
 
-        Self {
-            state,
-            search,
-            focus_handle: cx.focus_handle(),
-            _subscriptions: subscriptions,
-        }
+        Self { state, search, focus_handle: cx.focus_handle(), _subscriptions: subscriptions }
     }
 
     pub fn filtered_chats(&self, cx: &App) -> Vec<ChatRecord> {
@@ -116,8 +107,7 @@ impl SidebarFeature {
             .chats
             .iter()
             .filter(|c| {
-                c.title.to_lowercase().contains(&q)
-                    || c.last_preview.to_lowercase().contains(&q)
+                c.title.to_lowercase().contains(&q) || c.last_preview.to_lowercase().contains(&q)
             })
             .cloned()
             .collect()

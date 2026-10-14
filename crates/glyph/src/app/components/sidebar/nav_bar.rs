@@ -3,8 +3,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Selectable, Sizable, h_flex};
 use gpui_kit::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
-use gpui_mvi_nav::MviComponent;
 use super::{SidebarFeature, SidebarIntent, SidebarTab};
+use gpui_mvi_nav::MviComponent;
 
 impl SidebarFeature {
     pub fn render_sidebar_nav_bar(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -10,7 +10,6 @@ use tokio::sync::mpsc;
 
 use crate::prefs::Preferences;
 
-
 pub(crate) fn render_ffmpeg_full_settings_panel(
     commands: mpsc::Sender<AppCommand>,
     _window: &mut Window,

@@ -23,7 +23,11 @@ impl GlyphApp {
     /// Renders the conversation view using `SlotNavigator` (LRU cached isolated chat rooms).
     ///
     /// If no chat room is active, falls back to the empty state.
-    pub fn render_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_conversation(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(active_chat) = self.active_chat() {
             let active_id = active_chat.id;
             if self.store.chat_slot.active_config().map(|r| r.0) != Some(active_id) {

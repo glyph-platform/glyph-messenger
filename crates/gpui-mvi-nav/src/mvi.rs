@@ -32,9 +32,7 @@ pub struct Dispatcher<C: MviComponent> {
 
 impl<C: MviComponent> Clone for Dispatcher<C> {
     fn clone(&self) -> Self {
-        Self {
-            weak: self.weak.clone(),
-        }
+        Self { weak: self.weak.clone() }
     }
 }
 
@@ -71,7 +69,10 @@ impl<C: MviComponent> Dispatcher<C> {
     }
 
     /// Returns a listener closure suitable for GPUI's `.on_click(...)`.
-    pub fn on_click(&self, intent: C::Intent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static
+    pub fn on_click(
+        &self,
+        intent: C::Intent,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static
     where
         C::Intent: Clone,
     {

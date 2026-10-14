@@ -32,10 +32,8 @@ impl PeerProfileModal {
         is_online: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let display_name = contact
-            .as_ref()
-            .map(|c| c.display_name.clone())
-            .unwrap_or_else(|| peer_id.fmt_short());
+        let display_name =
+            contact.as_ref().map(|c| c.display_name.clone()).unwrap_or_else(|| peer_id.fmt_short());
         let bio = contact.as_ref().map(|c| c.bio.clone()).unwrap_or_default();
         let custom_status = contact.as_ref().map(|c| c.status.clone()).unwrap_or_default();
         let relay_url = contact.as_ref().and_then(|c| c.relay_url.clone());
@@ -74,9 +72,10 @@ impl Render for PeerProfileModal {
             PresenceStatus::Online => (cx.theme().chart_bullish, "В сети".to_string()),
             PresenceStatus::Busy => (cx.theme().danger, "Занят".to_string()),
             PresenceStatus::Away => (cx.theme().warning, "Отошёл".to_string()),
-            PresenceStatus::Offline => {
-                (cx.theme().muted_foreground, crate::app::state::format_last_seen(self.last_seen_ms))
-            }
+            PresenceStatus::Offline => (
+                cx.theme().muted_foreground,
+                crate::app::state::format_last_seen(self.last_seen_ms),
+            ),
         };
         let endpoint_full = self.peer_id.to_string();
         let endpoint_full_clone = endpoint_full.clone();
@@ -87,12 +86,10 @@ impl Render for PeerProfileModal {
 
         modal_card(cx)
             .child(
-                DialogHeader::new()
-                    .child(DialogTitle::new().child("Профиль собеседника"))
-                    .child(
-                        DialogDescription::new()
-                            .child("Информация о контакте и параметрах MLS P2P соединения."),
-                    ),
+                DialogHeader::new().child(DialogTitle::new().child("Профиль собеседника")).child(
+                    DialogDescription::new()
+                        .child("Информация о контакте и параметрах MLS P2P соединения."),
+                ),
             )
             .child(
                 v_flex()
@@ -115,7 +112,12 @@ impl Render for PeerProfileModal {
                                         h_flex()
                                             .gap_1_5()
                                             .items_center()
-                                            .child(div().size(px(7.)).rounded_full().bg(presence_color))
+                                            .child(
+                                                div()
+                                                    .size(px(7.))
+                                                    .rounded_full()
+                                                    .bg(presence_color),
+                                            )
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -183,7 +185,10 @@ impl Render for PeerProfileModal {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     endpoint_full_clone.clone(),
                                                 ));
-                                                window.push_notification("Endpoint ID скопирован", cx);
+                                                window.push_notification(
+                                                    "Endpoint ID скопирован",
+                                                    cx,
+                                                );
                                             }),
                                     ),
                             ),
@@ -224,14 +229,11 @@ impl Render for PeerProfileModal {
                                 })),
                         )
                     })
-                    .child(
-                        Button::new("peer-close")
-                            .primary()
-                            .label("Закрыть")
-                            .on_click(cx.listener(|_this, _, _, cx| {
-                                cx.emit(DialogOutput::Close);
-                            })),
-                    ),
+                    .child(Button::new("peer-close").primary().label("Закрыть").on_click(
+                        cx.listener(|_this, _, _, cx| {
+                            cx.emit(DialogOutput::Close);
+                        }),
+                    )),
             )
     }
 }

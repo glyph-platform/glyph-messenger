@@ -198,11 +198,7 @@ impl BackupModal {
             include_chats: true,
             include_settings: true,
         });
-        Self {
-            picker,
-            commands,
-            focus_handle: cx.focus_handle(),
-        }
+        Self { picker, commands, focus_handle: cx.focus_handle() }
     }
 }
 
@@ -229,26 +225,20 @@ impl Render for BackupModal {
             .child(picker.clone())
             .child(
                 DialogFooter::new()
-                    .child(
-                        Button::new("backup-cancel")
-                            .outline()
-                            .label("Отмена")
-                            .on_click(cx.listener(|_this, _, _, cx| {
+                    .child(Button::new("backup-cancel").outline().label("Отмена").on_click(
+                        cx.listener(|_this, _, _, cx| {
+                            cx.emit(DialogOutput::Close);
+                        }),
+                    ))
+                    .child(Button::new("backup-import").outline().label("Импорт…").on_click(
+                        cx.listener({
+                            let commands = commands.clone();
+                            move |_this, _, window, cx| {
+                                do_restore(window, cx, commands.clone());
                                 cx.emit(DialogOutput::Close);
-                            })),
-                    )
-                    .child(
-                        Button::new("backup-import")
-                            .outline()
-                            .label("Импорт…")
-                            .on_click(cx.listener({
-                                let commands = commands.clone();
-                                move |_this, _, window, cx| {
-                                    do_restore(window, cx, commands.clone());
-                                    cx.emit(DialogOutput::Close);
-                                }
-                            })),
-                    )
+                            }
+                        }),
+                    ))
                     .child(Button::new("backup-ok").primary().label("Экспорт…").on_click(
                         cx.listener(move |_this, _, window, cx| {
                             let profile = picker.read(cx).include_profile;

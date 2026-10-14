@@ -30,10 +30,19 @@ pub struct Store {
     pub group_title: Entity<InputState>,
     pub call_model: Entity<CallViewModel>,
     pub call_window: Option<AnyWindowHandle>,
-    pub overlay: gpui_mvi_nav::OverlayNavigator<crate::app::routes::DialogRoute, crate::app::dialogs::DialogHost>,
-    pub chat_slot: gpui_mvi_nav::SlotNavigator<crate::app::routes::ChatRoomRoute, crate::app::components::chat::ChatRoomFeature>,
+    pub overlay: gpui_mvi_nav::OverlayNavigator<
+        crate::app::routes::DialogRoute,
+        crate::app::dialogs::DialogHost,
+    >,
+    pub chat_slot: gpui_mvi_nav::SlotNavigator<
+        crate::app::routes::ChatRoomRoute,
+        crate::app::components::chat::ChatRoomFeature,
+    >,
     pub sidebar: Entity<crate::app::components::sidebar::SidebarFeature>,
-    pub inspector_stack: gpui_mvi_nav::StackNavigator<crate::app::routes::InspectorRoute, crate::app::components::inspector::InspectorHost>,
+    pub inspector_stack: gpui_mvi_nav::StackNavigator<
+        crate::app::routes::InspectorRoute,
+        crate::app::components::inspector::InspectorHost,
+    >,
 
     pub _tray: Option<TrayItem>,
     pub _subscriptions: Vec<Subscription>,

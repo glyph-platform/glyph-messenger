@@ -18,12 +18,7 @@ pub struct ConfirmDeleteModal {
 
 impl ConfirmDeleteModal {
     pub fn new(chat_id: ChatId, title: String, is_group: bool, cx: &mut Context<Self>) -> Self {
-        Self {
-            chat_id,
-            title,
-            is_group,
-            focus_handle: cx.focus_handle(),
-        }
+        Self { chat_id, title, is_group, focus_handle: cx.focus_handle() }
     }
 }
 

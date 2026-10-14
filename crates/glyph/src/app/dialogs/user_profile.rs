@@ -73,9 +73,8 @@ impl Render for UserProfileModal {
         modal_card(cx)
             .child(
                 DialogHeader::new().child(DialogTitle::new().child("Ваш профиль")).child(
-                    DialogDescription::new().child(
-                        "Настройте имя пользователя, информацию о себе и сетевой статус.",
-                    ),
+                    DialogDescription::new()
+                        .child("Настройте имя пользователя, информацию о себе и сетевой статус."),
                 ),
             )
             .child(
@@ -118,7 +117,10 @@ impl Render for UserProfileModal {
                                                         rfd::FileDialog::new()
                                                             .add_filter(
                                                                 "image",
-                                                                &["png", "jpg", "jpeg", "webp", "gif"],
+                                                                &[
+                                                                    "png", "jpg", "jpeg", "webp",
+                                                                    "gif",
+                                                                ],
                                                             )
                                                             .pick_file()
                                                     })
@@ -147,82 +149,88 @@ impl Render for UserProfileModal {
                             .child(Input::new(&self.bio_input).cleanable(true)),
                     )
                     .child(
-                        Field::new().label("Статус").description("Выберите текущий статус в сети").child({
-                            let selected = self.selected_status;
-                            h_flex().w_full().gap_2().children(UserStatus::ALL.into_iter().map(|status| {
-                                let is_selected = selected == status;
-                                let status_color = status.color(cx);
-                                h_flex()
-                                    .id(format!("status-opt-{}", status.as_str()))
-                                    .flex_1()
-                                    .h(px(36.))
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(if is_selected {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().border
-                                    })
-                                    .bg(if is_selected {
-                                        cx.theme().secondary
-                                    } else {
-                                        cx.theme().background
-                                    })
-                                    .hover(|s| {
-                                        if !is_selected { s.bg(cx.theme().muted.opacity(0.4)) } else { s }
-                                    })
-                                    .cursor_pointer()
-                                    .child(div().size(px(8.)).rounded_full().bg(status_color))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .when(is_selected, |s| {
-                                                s.font_medium().text_color(cx.theme().foreground)
+                        Field::new()
+                            .label("Статус")
+                            .description("Выберите текущий статус в сети")
+                            .child({
+                                let selected = self.selected_status;
+                                h_flex().w_full().gap_2().children(UserStatus::ALL.into_iter().map(
+                                    |status| {
+                                        let is_selected = selected == status;
+                                        let status_color = status.color(cx);
+                                        h_flex()
+                                            .id(format!("status-opt-{}", status.as_str()))
+                                            .flex_1()
+                                            .h(px(36.))
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_2()
+                                            .px_2()
+                                            .rounded(cx.theme().radius)
+                                            .border_1()
+                                            .border_color(if is_selected {
+                                                cx.theme().primary
+                                            } else {
+                                                cx.theme().border
                                             })
-                                            .when(!is_selected, |s| {
-                                                s.text_color(cx.theme().muted_foreground)
+                                            .bg(if is_selected {
+                                                cx.theme().secondary
+                                            } else {
+                                                cx.theme().background
                                             })
-                                            .child(status.as_str()),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.selected_status = status;
-                                        cx.notify();
-                                    }))
-                            }))
-                        }),
+                                            .hover(|s| {
+                                                if !is_selected {
+                                                    s.bg(cx.theme().muted.opacity(0.4))
+                                                } else {
+                                                    s
+                                                }
+                                            })
+                                            .cursor_pointer()
+                                            .child(
+                                                div().size(px(8.)).rounded_full().bg(status_color),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .when(is_selected, |s| {
+                                                        s.font_medium()
+                                                            .text_color(cx.theme().foreground)
+                                                    })
+                                                    .when(!is_selected, |s| {
+                                                        s.text_color(cx.theme().muted_foreground)
+                                                    })
+                                                    .child(status.as_str()),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.selected_status = status;
+                                                cx.notify();
+                                            }))
+                                    },
+                                ))
+                            }),
                     ),
             )
             .child(
                 DialogFooter::new()
-                    .child(
-                        Button::new("profile-cancel")
-                            .outline()
-                            .label("Отмена")
-                            .on_click(cx.listener(|_this, _, _, cx| {
-                                cx.emit(DialogOutput::Close);
-                            })),
-                    )
-                    .child(
-                        Button::new("profile-save")
-                            .primary()
-                            .label("Сохранить")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let status = this.selected_status.as_str().to_string();
-                                let avatar_path = this.pending_avatar.clone();
-                                let display_name = this.name_input.read(cx).value().to_string();
-                                let bio = this.bio_input.read(cx).value().to_string();
-                                cx.emit(DialogOutput::UpdateProfile {
-                                    display_name,
-                                    bio,
-                                    status,
-                                    avatar_path,
-                                });
-                            })),
-                    ),
+                    .child(Button::new("profile-cancel").outline().label("Отмена").on_click(
+                        cx.listener(|_this, _, _, cx| {
+                            cx.emit(DialogOutput::Close);
+                        }),
+                    ))
+                    .child(Button::new("profile-save").primary().label("Сохранить").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let status = this.selected_status.as_str().to_string();
+                            let avatar_path = this.pending_avatar.clone();
+                            let display_name = this.name_input.read(cx).value().to_string();
+                            let bio = this.bio_input.read(cx).value().to_string();
+                            cx.emit(DialogOutput::UpdateProfile {
+                                display_name,
+                                bio,
+                                status,
+                                avatar_path,
+                            });
+                        }),
+                    )),
             )
     }
 }

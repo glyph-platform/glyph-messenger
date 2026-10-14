@@ -1,7 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, IntoElement, Render, Window, div,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, IntoElement, Render, Window, div};
 
 use crate::focus::NavFocusable;
 use crate::route::{NavEntry, RouteConfig};
@@ -25,9 +23,7 @@ impl<C: RouteConfig, V: Render + 'static> Default for StackNavigator<C, V> {
 impl<C: RouteConfig, V: Render + 'static> StackNavigator<C, V> {
     /// Creates an empty stack navigator.
     pub fn new_empty() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
+        Self { entries: Vec::new() }
     }
 
     /// Initializes a stack navigator with a root route.
@@ -83,8 +79,7 @@ impl<C: RouteConfig, V: Render + 'static> StackNavigator<C, V> {
             on_output(parent, child, event, cx);
         });
 
-        self.entries
-            .push(NavEntry::new(config, entity, Some(subscription)));
+        self.entries.push(NavEntry::new(config, entity, Some(subscription)));
         cx.notify();
         true
     }
@@ -143,12 +138,12 @@ impl<C: RouteConfig, V: Render + 'static> StackNavigator<C, V> {
         }
 
         let entity = cx.new(|cx| factory(&config, window, cx));
-        let subscription = cx.subscribe_in(&entity, window, move |parent, child, event: &O, window, cx| {
-            on_output(parent, child.clone(), event, window, cx);
-        });
+        let subscription =
+            cx.subscribe_in(&entity, window, move |parent, child, event: &O, window, cx| {
+                on_output(parent, child.clone(), event, window, cx);
+            });
 
-        self.entries
-            .push(NavEntry::new(config, entity, Some(subscription)));
+        self.entries.push(NavEntry::new(config, entity, Some(subscription)));
         cx.notify();
         true
     }

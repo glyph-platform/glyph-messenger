@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Datelike, Local};
 use glyph_core::{
-    AppCommand, ChatId, ChatKind, ChatRecord, ChatType, ContactRecord, EndpointId,
-    MessageRecord, PresenceStatus, is_image_attachment,
+    AppCommand, ChatId, ChatKind, ChatRecord, ChatType, ContactRecord, EndpointId, MessageRecord,
+    PresenceStatus, is_image_attachment,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::avatar::Avatar;
@@ -18,9 +18,9 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription,
-    Window, div, img, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription, Window, div, img,
+    prelude::*, px,
 };
 use gpui_mvi_nav::{MviComponent, MviContextExt, NavFocusable};
 use tokio::sync::mpsc;
@@ -64,11 +64,7 @@ pub enum ChatRoomIntent {
 
 #[derive(Clone, Debug)]
 pub enum ChatRoomOutput {
-    SendMessage {
-        chat_id: ChatId,
-        text: String,
-        attachment: Option<PathBuf>,
-    },
+    SendMessage { chat_id: ChatId, text: String, attachment: Option<PathBuf> },
     PickMedia,
     StartCall { video: bool },
     OpenPeerProfile(EndpointId),
@@ -107,9 +103,7 @@ impl ChatRoomFeature {
         } else {
             "Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)"
         };
-        let composer = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(placeholder)
-        });
+        let composer = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&scroller, |_this, _state, cx| cx.notify()));
@@ -243,11 +237,7 @@ impl MviComponent for ChatRoomFeature {
                     self.composer.update(cx, |c, cx| {
                         c.set_value("", _window, cx);
                     });
-                    cx.emit(ChatRoomOutput::SendMessage {
-                        chat_id,
-                        text,
-                        attachment,
-                    });
+                    cx.emit(ChatRoomOutput::SendMessage { chat_id, text, attachment });
                     cx.notify();
                 }
             }
@@ -426,14 +416,15 @@ impl ChatRoomFeature {
                 active_chat.members.iter().copied().find(|m| Some(*m) != self.state.my_id)
             });
             let is_online = peer_id.map(|p| self.state.online.contains(&p)).unwrap_or(false);
-            let contact = peer_id.and_then(|p| self.state.contacts.iter().find(|c| c.endpoint_id == p));
+            let contact =
+                peer_id.and_then(|p| self.state.contacts.iter().find(|c| c.endpoint_id == p));
             let presence = if is_online {
                 contact.map(|c| c.presence).unwrap_or(PresenceStatus::Online)
             } else {
                 PresenceStatus::Offline
             };
-            let avatar =
-                contact.and_then(|c| c.avatar_hash.and_then(|h| self.state.media.get(&h.0).cloned()));
+            let avatar = contact
+                .and_then(|c| c.avatar_hash.and_then(|h| self.state.media.get(&h.0).cloned()));
             let (color, text) = match presence {
                 PresenceStatus::Online => (cx.theme().chart_bullish, "В сети".to_string()),
                 PresenceStatus::Busy => (cx.theme().danger, "Занят".to_string()),
@@ -461,10 +452,7 @@ impl ChatRoomFeature {
                 .items_center()
                 .child(div().size(px(6.)).rounded_full().bg(peer_dot_color))
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(peer_status_text),
+                    div().text_xs().text_color(cx.theme().muted_foreground).child(peer_status_text),
                 )
                 .into_any_element()
         } else {
@@ -496,7 +484,12 @@ impl ChatRoomFeature {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.state.chat.kind == ChatKind::Direct {
                             let peer = this.state.chat.peer.or_else(|| {
-                                this.state.chat.members.iter().copied().find(|m| Some(*m) != this.state.my_id)
+                                this.state
+                                    .chat
+                                    .members
+                                    .iter()
+                                    .copied()
+                                    .find(|m| Some(*m) != this.state.my_id)
                             });
                             if let Some(p) = peer {
                                 cx.emit(ChatRoomOutput::OpenPeerProfile(p));
@@ -575,7 +568,9 @@ impl ChatRoomFeature {
                                 .small()
                                 .icon(IconName::Phone)
                                 .tooltip("Аудиозвонок")
-                                .on_click(disp_call.on_click(ChatRoomIntent::StartCall { video: false })),
+                                .on_click(
+                                    disp_call.on_click(ChatRoomIntent::StartCall { video: false }),
+                                ),
                         )
                         .child(
                             Button::new("btn-call-video")
@@ -583,7 +578,9 @@ impl ChatRoomFeature {
                                 .small()
                                 .icon(IconName::Video)
                                 .tooltip("Видеозвонок")
-                                .on_click(disp_video.on_click(ChatRoomIntent::StartCall { video: true })),
+                                .on_click(
+                                    disp_video.on_click(ChatRoomIntent::StartCall { video: true }),
+                                ),
                         )
                     })
                     .child(
@@ -597,38 +594,58 @@ impl ChatRoomFeature {
                                 move |menu, _, _| {
                                     let mut m = menu;
                                     let v_info = view.clone();
-                                    m = m.item(
-                                        PopupMenuItem::new(if is_direct {
-                                            "Профиль собеседника"
-                                        } else {
-                                            "Информация о группе"
-                                        })
-                                        .icon(IconName::Info)
-                                        .on_click(move |_, _, cx| {
-                                            v_info.update(cx, |this, cx| {
-                                                if this.state.chat.kind == ChatKind::Direct {
-                                                    let peer = this.state.chat.peer.or_else(|| {
-                                                        this.state.chat.members.iter().copied().find(|m| Some(*m) != this.state.my_id)
-                                                    });
-                                                    if let Some(p) = peer {
-                                                        cx.emit(ChatRoomOutput::OpenPeerProfile(p));
+                                    m =
+                                        m.item(
+                                            PopupMenuItem::new(if is_direct {
+                                                "Профиль собеседника"
+                                            } else {
+                                                "Информация о группе"
+                                            })
+                                            .icon(IconName::Info)
+                                            .on_click(move |_, _, cx| {
+                                                v_info.update(cx, |this, cx| {
+                                                    if this.state.chat.kind == ChatKind::Direct {
+                                                        let peer =
+                                                            this.state.chat.peer.or_else(|| {
+                                                                this.state
+                                                                    .chat
+                                                                    .members
+                                                                    .iter()
+                                                                    .copied()
+                                                                    .find(|m| {
+                                                                        Some(*m) != this.state.my_id
+                                                                    })
+                                                            });
+                                                        if let Some(p) = peer {
+                                                            cx.emit(
+                                                                ChatRoomOutput::OpenPeerProfile(p),
+                                                            );
+                                                        }
+                                                    } else {
+                                                        cx.emit(ChatRoomOutput::OpenGroupInfo(
+                                                            this.state.chat.id,
+                                                        ));
                                                     }
-                                                } else {
-                                                    cx.emit(ChatRoomOutput::OpenGroupInfo(this.state.chat.id));
-                                                }
-                                            });
-                                        }),
-                                    );
+                                                });
+                                            }),
+                                        );
                                     let v_del = view.clone();
-                                    m = m.item(
-                                        PopupMenuItem::new(if is_direct { "Удалить чат" } else { "Покинуть группу" })
+                                    m =
+                                        m.item(
+                                            PopupMenuItem::new(if is_direct {
+                                                "Удалить чат"
+                                            } else {
+                                                "Покинуть группу"
+                                            })
                                             .icon(IconName::Trash)
                                             .on_click(move |_, _, cx| {
                                                 v_del.update(cx, |this, cx| {
-                                                    cx.emit(ChatRoomOutput::DeleteChat(this.state.chat.id));
+                                                    cx.emit(ChatRoomOutput::DeleteChat(
+                                                        this.state.chat.id,
+                                                    ));
                                                 });
                                             }),
-                                    );
+                                        );
                                     m
                                 }
                             }),
