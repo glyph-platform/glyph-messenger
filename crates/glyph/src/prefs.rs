@@ -230,6 +230,10 @@ impl Preferences {
         edit(cx.global_mut::<Self>());
         let snapshot = cx.global::<Self>().clone();
 
+        if let Some(live) = AudioTestState::global(cx).live_filters.as_ref() {
+            *live.write() = snapshot.ffmpeg_filters.clone();
+        }
+
         // Only re-apply theme if appearance/font/radius/shadow changed
         if prev.appearance != snapshot.appearance
             || (prev.font_size - snapshot.font_size).abs() > 0.01
@@ -362,6 +366,7 @@ pub struct AudioTestState {
     pub stop_output: Option<Arc<AtomicBool>>,
     pub stop_mic: Option<Arc<AtomicBool>>,
     pub loopback_flag: Option<Arc<AtomicBool>>,
+    pub live_filters: Option<Arc<parking_lot::RwLock<glyph_protocol::FfmpegFilterPipeline>>>,
     pub mic_meter: Option<gpui_kit::Entity<MicMeterView>>,
 }
 
@@ -377,6 +382,7 @@ impl Default for AudioTestState {
             stop_output: None,
             stop_mic: None,
             loopback_flag: None,
+            live_filters: None,
             mic_meter: None,
         }
     }
@@ -514,6 +520,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
         return;
     }
 
+    let initial_filters = Preferences::global(cx).ffmpeg_filters.clone();
     let (should_return, meter_to_update, stop_and_loopback) = {
         let state = AudioTestState::global_mut(cx);
         if state.is_testing_mic {
@@ -523,6 +530,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
             state.is_testing_mic = false;
             state.mic_level = 0.0;
             state.loopback_flag = None;
+            state.live_filters = None;
             (true, state.mic_meter.clone(), None)
         } else {
             if state.is_testing_output {
@@ -535,12 +543,14 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
 
             let stop = Arc::new(AtomicBool::new(false));
             let loopback_flag = Arc::new(AtomicBool::new(state.mic_loopback));
+            let live_filters = Arc::new(parking_lot::RwLock::new(initial_filters));
             state.is_testing_mic = true;
             state.mic_level = 0.0;
             state.stop_mic = Some(stop.clone());
             state.loopback_flag = Some(loopback_flag.clone());
+            state.live_filters = Some(live_filters.clone());
 
-            (false, state.mic_meter.clone(), Some((stop, loopback_flag)))
+            (false, state.mic_meter.clone(), Some((stop, loopback_flag, live_filters)))
         }
     };
 
@@ -558,7 +568,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
         return;
     }
 
-    let (stop, loopback_flag) = stop_and_loopback.unwrap();
+    let (stop, loopback_flag, live_filters) = stop_and_loopback.unwrap();
 
     let input_dev = Preferences::global(cx).audio_input_device.clone();
     let output_dev = Preferences::global(cx).audio_output_device.clone();
@@ -599,6 +609,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
             });
 
             let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+            let live_filters_clone = live_filters.clone();
             std::thread::Builder::new()
                 .name("glyph-test-mic".into())
                 .spawn(move || {
@@ -607,6 +618,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                         out_name.as_deref(),
                         loopback_flag,
                         stop_thread,
+                        Some(live_filters_clone),
                         move |lvl| {
                             let _ = level_tx.try_send(lvl);
                         },
@@ -623,6 +635,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                     state.mic_level = 0.0;
                     state.stop_mic = None;
                     state.loopback_flag = None;
+                    state.live_filters = None;
                     state.mic_meter.clone()
                 };
                 if let Some(meter) = meter {
@@ -655,6 +668,7 @@ pub fn stop_all_audio_tests(cx: &mut App) {
         state.is_testing_mic = false;
         state.mic_level = 0.0;
         state.loopback_flag = None;
+        state.live_filters = None;
         state.mic_meter.take()
     };
     if let Some(meter) = meter {

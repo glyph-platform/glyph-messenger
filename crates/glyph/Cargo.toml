@@ -20,6 +20,7 @@ glyph-protocol.workspace = true
 glyph-sync.workspace = true
 gpui-mvi-nav.workspace = true
 gpui-kit = "0.6"
+parking_lot.workspace = true
 image = { version = "0.25", default-features = false }
 iroh.workspace = true
 rfd.workspace = true

@@ -13,7 +13,7 @@ use tracing::{debug, info, warn};
 
 static INIT_FFMPEG: Once = Once::new();
 
-fn ensure_ffmpeg_init() {
+pub fn ensure_ffmpeg_init() {
     INIT_FFMPEG.call_once(|| {
         let _ = ffmpeg_next::init();
     });

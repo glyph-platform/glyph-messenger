@@ -96,6 +96,138 @@ impl AudioDecoder {
     }
 }
 
+/// Decodes any audio file (MP3, OGG, FLAC, WAV, AAC, Opus, etc.) using FFmpeg
+/// and resamples it to the requested sample rate and channel count.
+/// Returns normalized `f32` PCM audio samples.
+pub fn decode_audio_file<P: AsRef<std::path::Path>>(
+    path: P,
+    target_sample_rate: u32,
+    target_channels: u16,
+) -> crate::error::Result<Vec<f32>> {
+    use crate::error::NetError;
+    use crate::media::ensure_ffmpeg_init;
+
+    ensure_ffmpeg_init();
+    let mut ictx = ffmpeg_next::format::input(&path)
+        .map_err(|e| NetError::Other(format!("failed to open audio file {:?}: {e}", path.as_ref())))?;
+
+    let input_stream = ictx
+        .streams()
+        .best(ffmpeg_next::media::Type::Audio)
+        .ok_or_else(|| NetError::Other("no audio stream found in file".into()))?;
+
+    let stream_index = input_stream.index();
+
+    let context_decoder = ffmpeg_next::codec::context::Context::from_parameters(input_stream.parameters())
+        .map_err(|e| NetError::Other(format!("failed to create decoder context: {e}")))?;
+    let mut decoder = context_decoder
+        .decoder()
+        .audio()
+        .map_err(|e| NetError::Other(format!("failed to open audio decoder: {e}")))?;
+
+    let target_layout = if target_channels >= 2 {
+        ffmpeg_next::channel_layout::ChannelLayout::STEREO
+    } else {
+        ffmpeg_next::channel_layout::ChannelLayout::MONO
+    };
+
+    let mut resampler: Option<ffmpeg_next::software::resampling::Context> = None;
+    let mut samples: Vec<f32> = Vec::new();
+    let mut decoded_frame = ffmpeg_next::frame::Audio::empty();
+    let mut resampled_frame = ffmpeg_next::frame::Audio::empty();
+
+    let extract_samples = |resampled: &ffmpeg_next::frame::Audio, out: &mut Vec<f32>| {
+        let num_samples = resampled.samples() * (target_channels as usize);
+        if num_samples > 0 {
+            let bytes = &resampled.data(0)[..num_samples * 4];
+            for chunk in bytes.as_chunks::<4>().0 {
+                let val = f32::from_ne_bytes(*chunk);
+                out.push(val);
+            }
+        }
+    };
+
+    let process_frame = |frame: &mut ffmpeg_next::frame::Audio,
+                         resampler: &mut Option<ffmpeg_next::software::resampling::Context>,
+                         out: &mut Vec<f32>,
+                         resampled_frame: &mut ffmpeg_next::frame::Audio|
+     -> crate::error::Result<()> {
+        let in_layout = if frame.channels() >= 2 {
+            ffmpeg_next::channel_layout::ChannelLayout::STEREO
+        } else {
+            ffmpeg_next::channel_layout::ChannelLayout::MONO
+        };
+        if frame.channel_layout().is_empty() {
+            frame.set_channel_layout(in_layout);
+        }
+
+        if resampler.is_none() {
+            let r = ffmpeg_next::software::resampling::Context::get(
+                frame.format(),
+                in_layout,
+                frame.rate(),
+                ffmpeg_next::format::Sample::F32(ffmpeg_next::format::sample::Type::Packed),
+                target_layout,
+                target_sample_rate,
+            ).map_err(|e| NetError::Other(format!("failed to create audio resampler: {e}")))?;
+            *resampler = Some(r);
+        }
+
+        if let Some(r) = resampler.as_mut() {
+            match r.run(frame, resampled_frame) {
+                Ok(_) => {
+                    extract_samples(resampled_frame, out);
+                }
+                Err(e) => eprintln!("resampler error: {e}"),
+            }
+        }
+        Ok(())
+    };
+
+    for (stream, packet) in ictx.packets() {
+        if stream.index() == stream_index {
+            let _ = decoder.send_packet(&packet);
+            while decoder.receive_frame(&mut decoded_frame).is_ok() {
+                let _ = process_frame(&mut decoded_frame, &mut resampler, &mut samples, &mut resampled_frame);
+            }
+        }
+    }
+
+    let _ = decoder.send_eof();
+    while decoder.receive_frame(&mut decoded_frame).is_ok() {
+        let _ = process_frame(&mut decoded_frame, &mut resampler, &mut samples, &mut resampled_frame);
+    }
+
+    if let Some(mut r) = resampler
+        && let Ok(Some(_)) = r.flush(&mut resampled_frame)
+    {
+        extract_samples(&resampled_frame, &mut samples);
+    }
+
+    Ok(samples)
+}
+
+/// Decodes in-memory audio bytes (MP3, OGG, WAV, etc.) using FFmpeg.
+pub fn decode_audio_bytes(
+    bytes: &[u8],
+    target_sample_rate: u32,
+    target_channels: u16,
+) -> crate::error::Result<Vec<f32>> {
+    use crate::error::NetError;
+    let temp_dir = std::env::temp_dir();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_path = temp_dir.join(format!("glyph_audio_{}_{}.tmp", std::process::id(), nanos));
+    std::fs::write(&temp_path, bytes)
+        .map_err(|e| NetError::Other(format!("failed to write temp audio file: {e}")))?;
+
+    let res = decode_audio_file(&temp_path, target_sample_rate, target_channels);
+    let _ = std::fs::remove_file(&temp_path);
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +294,43 @@ mod tests {
         // Simulate lost packet -> PLC
         let plc = decoder.decode_loss().expect("plc decode");
         assert_eq!(plc.len(), OPUS_FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn test_ffmpeg_decode_audio_bytes() {
+        // Build a small 44.1 kHz mono WAV file in memory
+        let sample_rate = 44100u32;
+        let channels = 1u16;
+        let num_samples = 4410usize; // 0.1s
+        let mut buf = Vec::new();
+        let subchunk2_size = (num_samples * channels as usize * 2) as u32;
+        let chunk_size = 36 + subchunk2_size;
+
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&chunk_size.to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        buf.extend_from_slice(b"fmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&channels.to_le_bytes());
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        buf.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        buf.extend_from_slice(&2u16.to_le_bytes());
+        buf.extend_from_slice(&16u16.to_le_bytes());
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&subchunk2_size.to_le_bytes());
+
+        for i in 0..num_samples {
+            let t = i as f32 / sample_rate as f32;
+            let val = ((t * 440.0 * 2.0 * std::f32::consts::PI).sin() * 10000.0) as i16;
+            buf.extend_from_slice(&val.to_le_bytes());
+        }
+
+        // Decode and resample to 16kHz mono using FFmpeg
+        let decoded = decode_audio_bytes(&buf, 16000, 1).expect("ffmpeg decode");
+        assert!(!decoded.is_empty(), "Decoded samples should not be empty");
+        // 0.1s at 16kHz is around 1600 samples
+        let diff = (decoded.len() as isize - 1600).abs();
+        assert!(diff < 100, "Decoded sample count {} should be close to 1600", decoded.len());
     }
 }

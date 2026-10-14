@@ -4,10 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use parking_lot::Mutex;
+use glyph_protocol::FfmpegFilterPipeline;
+use parking_lot::{Mutex, RwLock};
 use tracing::{debug, warn};
 
 use crate::error::{NetError, Result};
+use crate::media::filters::AudioFilterProcessor;
 
 /// Representation of an audio device with an internal identifier and user-facing friendly name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,33 +530,30 @@ impl LoopbackBuffer {
     }
 }
 
-/// Play a test sound through the designated output device.
-/// Runs synchronously in the calling thread until finished or `stop` is set.
-pub fn play_test_sound(
-    output_device_name: Option<&str>,
+/// Play decoded audio samples through the designated output device.
+pub fn play_decoded_samples(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    samples: &[f32],
+    is_interleaved: bool,
     stop: Arc<AtomicBool>,
     on_started: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<()> {
-    let host = cpal::default_host();
-    let device = find_output_device(&host, output_device_name)
-        .ok_or_else(|| NetError::Other("no output device found".into()))?;
-
-    let config = device
-        .default_output_config()
-        .map_err(|e| NetError::Other(format!("failed to get default output config: {e}")))?;
-
-    let sample_rate = config.sample_rate().0;
     let channels = config.channels() as usize;
-    let mono_samples = generate_test_chime(sample_rate);
-    let total_frames = mono_samples.len();
+    let total_frames = if is_interleaved {
+        samples.len() / channels
+    } else {
+        samples.len()
+    };
 
     let play_pos = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let stop_cb = stop.clone();
     let stream_config: cpal::StreamConfig = config.clone().into();
+    let samples = samples.to_vec();
 
     let build_f32 = |device: &cpal::Device| {
         let pos = play_pos.clone();
-        let mono = mono_samples.clone();
+        let samples = samples.clone();
         let stop_cb = stop_cb.clone();
         device.build_output_stream(
             &stream_config,
@@ -565,27 +564,30 @@ pub fn play_test_sound(
                 }
                 let mut current = pos.load(Ordering::Relaxed);
                 for frame in data.chunks_mut(channels) {
-                    let val = if current < total_frames {
-                        let s = mono[current];
+                    if is_interleaved {
+                        for (ch_idx, ch) in frame.iter_mut().enumerate() {
+                            let idx = current * channels + ch_idx;
+                            *ch = if idx < samples.len() { samples[idx] } else { 0.0 };
+                        }
                         current += 1;
-                        s
                     } else {
-                        0.0
-                    };
-                    for ch in frame.iter_mut() {
-                        *ch = val;
+                        let val = if current < total_frames { samples[current] } else { 0.0 };
+                        current += 1;
+                        for ch in frame.iter_mut() {
+                            *ch = val;
+                        }
                     }
                 }
                 pos.store(current, Ordering::Relaxed);
             },
-            |err| warn!(%err, "test sound output error"),
+            |err| warn!(%err, "audio output error"),
             None,
         )
     };
 
     let build_i16 = |device: &cpal::Device| {
         let pos = play_pos.clone();
-        let mono = mono_samples.clone();
+        let samples = samples.clone();
         let stop_cb = stop_cb.clone();
         device.build_output_stream(
             &stream_config,
@@ -596,27 +598,35 @@ pub fn play_test_sound(
                 }
                 let mut current = pos.load(Ordering::Relaxed);
                 for frame in data.chunks_mut(channels) {
-                    let val = if current < total_frames {
-                        let s = mono[current];
+                    if is_interleaved {
+                        for (ch_idx, ch) in frame.iter_mut().enumerate() {
+                            let idx = current * channels + ch_idx;
+                            let s = if idx < samples.len() { samples[idx] } else { 0.0 };
+                            *ch = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+                        }
                         current += 1;
-                        (s * 32767.0) as i16
                     } else {
-                        0
-                    };
-                    for ch in frame.iter_mut() {
-                        *ch = val;
+                        let val = if current < total_frames {
+                            (samples[current].clamp(-1.0, 1.0) * 32767.0) as i16
+                        } else {
+                            0
+                        };
+                        current += 1;
+                        for ch in frame.iter_mut() {
+                            *ch = val;
+                        }
                     }
                 }
                 pos.store(current, Ordering::Relaxed);
             },
-            |err| warn!(%err, "test sound output error"),
+            |err| warn!(%err, "audio output error"),
             None,
         )
     };
 
     let build_u16 = |device: &cpal::Device| {
         let pos = play_pos.clone();
-        let mono = mono_samples.clone();
+        let samples = samples.clone();
         let stop_cb = stop_cb.clone();
         device.build_output_stream(
             &stream_config,
@@ -627,29 +637,37 @@ pub fn play_test_sound(
                 }
                 let mut current = pos.load(Ordering::Relaxed);
                 for frame in data.chunks_mut(channels) {
-                    let val = if current < total_frames {
-                        let s = mono[current];
+                    if is_interleaved {
+                        for (ch_idx, ch) in frame.iter_mut().enumerate() {
+                            let idx = current * channels + ch_idx;
+                            let s = if idx < samples.len() { samples[idx] } else { 0.0 };
+                            *ch = ((s.clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16;
+                        }
                         current += 1;
-                        ((s * 32767.0) as i32 + 32768) as u16
                     } else {
-                        32768
-                    };
-                    for ch in frame.iter_mut() {
-                        *ch = val;
+                        let val = if current < total_frames {
+                            ((samples[current].clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16
+                        } else {
+                            32768
+                        };
+                        current += 1;
+                        for ch in frame.iter_mut() {
+                            *ch = val;
+                        }
                     }
                 }
                 pos.store(current, Ordering::Relaxed);
             },
-            |err| warn!(%err, "test sound output error"),
+            |err| warn!(%err, "audio output error"),
             None,
         )
     };
 
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => build_f32(&device).or_else(|_| build_i16(&device)),
-        cpal::SampleFormat::I16 => build_i16(&device).or_else(|_| build_f32(&device)),
-        cpal::SampleFormat::U16 => build_u16(&device).or_else(|_| build_f32(&device)),
-        _ => build_f32(&device).or_else(|_| build_i16(&device)),
+        cpal::SampleFormat::F32 => build_f32(device).or_else(|_| build_i16(device)),
+        cpal::SampleFormat::I16 => build_i16(device).or_else(|_| build_f32(device)),
+        cpal::SampleFormat::U16 => build_u16(device).or_else(|_| build_f32(device)),
+        _ => build_f32(device).or_else(|_| build_i16(device)),
     }
     .map_err(|e| NetError::Other(format!("failed to build output stream: {e}")))?;
 
@@ -669,6 +687,70 @@ pub fn play_test_sound(
     }
     stop.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// Play a test sound through the designated output device.
+/// Runs synchronously in the calling thread until finished or `stop` is set.
+pub fn play_test_sound(
+    output_device_name: Option<&str>,
+    stop: Arc<AtomicBool>,
+    on_started: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<()> {
+    let host = cpal::default_host();
+    let device = find_output_device(&host, output_device_name)
+        .ok_or_else(|| NetError::Other("no output device found".into()))?;
+
+    let config = device
+        .default_output_config()
+        .map_err(|e| NetError::Other(format!("failed to get default output config: {e}")))?;
+
+    let sample_rate = config.sample_rate().0;
+    let mono_samples = generate_test_chime(sample_rate);
+    play_decoded_samples(&device, &config, &mono_samples, false, stop, on_started)
+}
+
+/// Play an audio file (MP3, OGG, WAV, FLAC, AAC, etc.) through the designated output device using FFmpeg.
+pub fn play_audio_file<P: AsRef<std::path::Path>>(
+    path: P,
+    output_device_name: Option<&str>,
+    stop: Arc<AtomicBool>,
+    on_started: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<()> {
+    let host = cpal::default_host();
+    let device = find_output_device(&host, output_device_name)
+        .ok_or_else(|| NetError::Other("no output device found".into()))?;
+
+    let config = device
+        .default_output_config()
+        .map_err(|e| NetError::Other(format!("failed to get default output config: {e}")))?;
+
+    let sample_rate = config.sample_rate().0;
+    let channels = config.channels() as u16;
+
+    let samples = crate::media::audio::decode_audio_file(path, sample_rate, channels)?;
+    play_decoded_samples(&device, &config, &samples, true, stop, on_started)
+}
+
+/// Play in-memory audio bytes (MP3, OGG, WAV, etc.) using FFmpeg decoding.
+pub fn play_audio_bytes(
+    bytes: &[u8],
+    output_device_name: Option<&str>,
+    stop: Arc<AtomicBool>,
+    on_started: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<()> {
+    let host = cpal::default_host();
+    let device = find_output_device(&host, output_device_name)
+        .ok_or_else(|| NetError::Other("no output device found".into()))?;
+
+    let config = device
+        .default_output_config()
+        .map_err(|e| NetError::Other(format!("failed to get default output config: {e}")))?;
+
+    let sample_rate = config.sample_rate().0;
+    let channels = config.channels() as u16;
+
+    let samples = crate::media::audio::decode_audio_bytes(bytes, sample_rate, channels)?;
+    play_decoded_samples(&device, &config, &samples, true, stop, on_started)
 }
 
 fn create_loopback_stream(
@@ -797,28 +879,43 @@ fn try_build_test_stream(
     loopback_buf: Arc<Mutex<LoopbackBuffer>>,
     stop: Arc<AtomicBool>,
     out_rate_atomic: Arc<std::sync::atomic::AtomicU32>,
+    filters: Option<Arc<RwLock<FfmpegFilterPipeline>>>,
 ) -> std::result::Result<cpal::Stream, cpal::BuildStreamError> {
     let in_channels = stream_cfg.channels as usize;
     let in_rate = stream_cfg.sample_rate.0;
 
-    let mut hpf = VoiceHighPassFilter::new(80.0, in_rate as f32);
+    let initial_pipeline = filters
+        .as_ref()
+        .map(|f| f.read().clone())
+        .unwrap_or_default();
+    let mut filter_proc = AudioFilterProcessor::with_channels(initial_pipeline, in_rate as f32, 1);
+    let mut last_pipeline_check = std::time::Instant::now();
+
     let mut resampler = AudioResampler::new(in_rate, in_rate);
     let mut resample_scratch = Vec::with_capacity(1024);
 
     let mut process_samples = move |mono: Vec<f32>| {
-        let mut mono = mono;
-        for s in mono.iter_mut() {
-            *s = hpf.process(*s);
+        if let Some(ref flt_lock) = filters
+            && last_pipeline_check.elapsed() >= Duration::from_millis(50)
+        {
+            last_pipeline_check = std::time::Instant::now();
+            if let Some(guard) = flt_lock.try_read()
+                && *guard != *filter_proc.pipeline()
+            {
+                filter_proc.update_pipeline(guard.clone());
+            }
         }
 
-        let level = calculate_rms_level(&mono);
+        let processed = filter_proc.process_f32(&mono);
+
+        let level = calculate_rms_level(&processed);
         on_level(level);
 
         if loopback.load(Ordering::Relaxed) {
             let target_rate = out_rate_atomic.load(Ordering::Relaxed);
             resampler.update_rates(in_rate, target_rate);
             resample_scratch.clear();
-            resampler.process(&mono, &mut resample_scratch);
+            resampler.process(&processed, &mut resample_scratch);
             let mut buf = loopback_buf.lock();
             buf.push_samples(&resample_scratch);
         }
@@ -937,6 +1034,7 @@ fn setup_test_input_stream(
     loopback_buf: Arc<Mutex<LoopbackBuffer>>,
     stop: Arc<AtomicBool>,
     out_rate_atomic: Arc<std::sync::atomic::AtomicU32>,
+    filters: Option<Arc<RwLock<FfmpegFilterPipeline>>>,
 ) -> std::result::Result<(cpal::Stream, u32), String> {
     let mut candidate_cfgs: Vec<cpal::SupportedStreamConfig> = Vec::new();
     if let Ok(cfg) = device.default_input_config() {
@@ -992,6 +1090,7 @@ fn setup_test_input_stream(
             loopback_buf.clone(),
             stop.clone(),
             out_rate_atomic.clone(),
+            filters.clone(),
         ) {
             Ok(stream) => {
                 if let Err(err) = stream.play() {
@@ -1044,6 +1143,7 @@ fn setup_test_input_stream(
                 loopback_buf.clone(),
                 stop.clone(),
                 out_rate_atomic.clone(),
+                filters.clone(),
             ) {
                 Ok(stream) => {
                     if let Err(err) = stream.play() {
@@ -1088,6 +1188,7 @@ fn setup_test_input_stream(
                     loopback_buf.clone(),
                     stop.clone(),
                     out_rate_atomic.clone(),
+                    filters.clone(),
                 ) {
                     Ok(stream) => {
                         if let Err(err) = stream.play() {
@@ -1115,6 +1216,7 @@ pub fn start_mic_test<F>(
     output_device_name: Option<&str>,
     loopback: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    filters: Option<Arc<RwLock<FfmpegFilterPipeline>>>,
     on_level: F,
 ) -> Result<()>
 where
@@ -1167,6 +1269,7 @@ where
             loopback_buf.clone(),
             stop.clone(),
             out_rate_atomic.clone(),
+            filters.clone(),
         ) {
             Ok((stream, rate)) => {
                 chosen_stream_and_rate = Some((stream, rate));

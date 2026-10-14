@@ -1,11 +1,15 @@
+use std::collections::VecDeque;
 use glyph_protocol::{FfmpegFilterPipeline, FilterKind};
+use tracing::warn;
 
 /// Real-time audio DSP filter processor executing the FFmpeg filter pipeline.
-#[derive(Debug, Clone)]
 pub struct AudioFilterProcessor {
     pipeline: FfmpegFilterPipeline,
     sample_rate: f32,
-    // High-pass filter state (biquad direct form II transposed)
+    channels: u16,
+    ffmpeg_graph: Option<FfmpegAudioGraph>,
+    output_fifo: VecDeque<i16>,
+    // Fallback Rust DSP state (biquad direct form II transposed)
     hp_x1: f32,
     hp_x2: f32,
     hp_y1: f32,
@@ -17,6 +21,23 @@ pub struct AudioFilterProcessor {
     gate_gain: f32,
 }
 
+impl std::fmt::Debug for AudioFilterProcessor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioFilterProcessor")
+            .field("pipeline", &self.pipeline)
+            .field("sample_rate", &self.sample_rate)
+            .field("channels", &self.channels)
+            .field("ffmpeg_active", &self.ffmpeg_graph.is_some())
+            .finish()
+    }
+}
+
+impl Clone for AudioFilterProcessor {
+    fn clone(&self) -> Self {
+        Self::with_channels(self.pipeline.clone(), self.sample_rate, self.channels)
+    }
+}
+
 impl Default for AudioFilterProcessor {
     fn default() -> Self {
         Self::new(FfmpegFilterPipeline::default(), 16_000.0)
@@ -25,9 +46,17 @@ impl Default for AudioFilterProcessor {
 
 impl AudioFilterProcessor {
     pub fn new(pipeline: FfmpegFilterPipeline, sample_rate: f32) -> Self {
+        Self::with_channels(pipeline, sample_rate, 1)
+    }
+
+    pub fn with_channels(pipeline: FfmpegFilterPipeline, sample_rate: f32, channels: u16) -> Self {
+        let graph = FfmpegAudioGraph::new(&pipeline, sample_rate as u32, channels);
         Self {
             pipeline,
             sample_rate,
+            channels,
+            ffmpeg_graph: graph,
+            output_fifo: VecDeque::new(),
             hp_x1: 0.0,
             hp_x2: 0.0,
             hp_y1: 0.0,
@@ -40,10 +69,16 @@ impl AudioFilterProcessor {
 
     pub fn update_pipeline(&mut self, pipeline: FfmpegFilterPipeline) {
         self.pipeline = pipeline;
+        self.output_fifo.clear();
+        self.ffmpeg_graph = FfmpegAudioGraph::new(&self.pipeline, self.sample_rate as u32, self.channels);
     }
 
     pub fn pipeline(&self) -> &FfmpegFilterPipeline {
         &self.pipeline
+    }
+
+    pub fn is_ffmpeg_active(&self) -> bool {
+        self.ffmpeg_graph.is_some()
     }
 
     /// Process a buffer of PCM16 samples in-place or returning processed samples.
@@ -52,6 +87,58 @@ impl AudioFilterProcessor {
             return pcm.to_vec();
         }
 
+        // Try processing through real FFmpeg libavfilter pipeline first
+        if let Some(ref mut graph) = self.ffmpeg_graph {
+            graph.process_chunk(pcm, &mut self.output_fifo);
+            if self.output_fifo.len() >= pcm.len() {
+                if self.output_fifo.len() > pcm.len() * 4 {
+                    let excess = self.output_fifo.len() - (pcm.len() * 2);
+                    self.output_fifo.drain(0..excess);
+                }
+                return self.output_fifo.drain(0..pcm.len()).collect();
+            } else if !self.output_fifo.is_empty() {
+                let mut res: Vec<i16> = self.output_fifo.drain(..).collect();
+                let fallback = self.process_rust_fallback(&pcm[res.len()..]);
+                res.extend(fallback);
+                return res;
+            }
+        }
+
+        // Seamless fallback to pure Rust DSP
+        self.process_rust_fallback(pcm)
+    }
+
+    /// Process normalized float samples [-1.0, 1.0] and return filtered float samples.
+    pub fn process_f32(&mut self, samples: &[f32]) -> Vec<f32> {
+        if !self.pipeline.enabled || self.pipeline.filters.is_empty() {
+            return samples.to_vec();
+        }
+
+        let pcm: Vec<i16> = samples
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .collect();
+        let processed = self.process(&pcm);
+        processed.into_iter().map(|s| s as f32 / 32768.0).collect()
+    }
+
+    /// Process normalized float samples in-place.
+    pub fn process_f32_in_place(&mut self, samples: &mut [f32]) {
+        if !self.pipeline.enabled || self.pipeline.filters.is_empty() {
+            return;
+        }
+
+        let pcm: Vec<i16> = samples
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .collect();
+        let processed = self.process(&pcm);
+        for (dst, src) in samples.iter_mut().zip(processed) {
+            *dst = src as f32 / 32768.0;
+        }
+    }
+
+    fn process_rust_fallback(&mut self, pcm: &[i16]) -> Vec<i16> {
         // Convert PCM16 to normalized float [-1.0, 1.0]
         let mut float_buf: Vec<f32> = pcm.iter().map(|&s| s as f32 / 32768.0).collect();
 
@@ -180,6 +267,179 @@ impl AudioFilterProcessor {
     }
 }
 
+/// Real-time audio filter graph executing native FFmpeg libavfilter chains.
+pub struct FfmpegAudioGraph {
+    graph: ffmpeg_next::filter::Graph,
+    sample_rate: u32,
+    channels: u16,
+    pts: i64,
+}
+
+impl FfmpegAudioGraph {
+    pub fn new(pipeline: &FfmpegFilterPipeline, sample_rate: u32, channels: u16) -> Option<Self> {
+        crate::media::ensure_ffmpeg_init();
+        if !pipeline.enabled || pipeline.filters.is_empty() {
+            return None;
+        }
+
+        let mut graph = ffmpeg_next::filter::Graph::new();
+        let abuffer = ffmpeg_next::filter::find("abuffer")?;
+        let abuffersink = ffmpeg_next::filter::find("abuffersink")?;
+
+        let layout_str = if channels >= 2 { "stereo" } else { "mono" };
+        let buffer_args = format!(
+            "time_base=1/{}:sample_rate={}:sample_fmt=s16:channel_layout={}",
+            sample_rate, sample_rate, layout_str
+        );
+
+        let in_ctx = graph.add(&abuffer, "in", &buffer_args).ok()?;
+        let mut out_ctx = graph.add(&abuffersink, "out", "").ok()?;
+
+        let mut current_ctx = in_ctx;
+        let mut active_count = 0;
+
+        for (idx, item) in pipeline.filters.iter().enumerate() {
+            if !item.enabled {
+                continue;
+            }
+
+            let filter_name = &item.ffmpeg_name;
+            let filter_def = match ffmpeg_next::filter::find(filter_name) {
+                Some(f) => f,
+                None => {
+                    warn!(%filter_name, "FFmpeg filter not found in build, skipping in chain");
+                    continue;
+                }
+            };
+
+            let args = match item.kind {
+                FilterKind::NoiseReduction => {
+                    let nr_db = (8.0 + item.intensity * 24.0).clamp(1.0, 50.0);
+                    format!("nr={:.1}:nf=-25", nr_db)
+                }
+                FilterKind::HighPass => {
+                    let cutoff = (40.0 + item.intensity * 80.0).clamp(20.0, 500.0);
+                    format!("f={:.1}", cutoff)
+                }
+                FilterKind::Compressor => {
+                    let thresh_db = (-24.0 + (1.0 - item.intensity) * 12.0).clamp(-40.0, -6.0);
+                    let ratio = (2.0 + item.intensity * 4.0).clamp(1.5, 10.0);
+                    format!("threshold={:.1}dB:ratio={:.1}:attack=20:release=250", thresh_db, ratio)
+                }
+                FilterKind::Limiter => {
+                    let limit_db = (-0.5 - item.intensity * 2.5).clamp(-6.0, -0.1);
+                    format!("limit={:.1}dB", limit_db)
+                }
+            };
+
+            let node_name = format!("flt_{}_{}", idx, filter_name);
+            let mut next_ctx = match graph.add(&filter_def, &node_name, &args) {
+                Ok(ctx) => ctx,
+                Err(e) => {
+                    warn!(%filter_name, %e, "Failed to instantiate filter in graph");
+                    continue;
+                }
+            };
+
+            current_ctx.link(0, &mut next_ctx, 0);
+            current_ctx = next_ctx;
+            active_count += 1;
+        }
+
+        if active_count == 0 {
+            return None;
+        }
+
+        current_ctx.link(0, &mut out_ctx, 0);
+
+        if let Err(e) = graph.validate() {
+            warn!(%e, "FFmpeg audio filtergraph validation failed, falling back to Rust DSP");
+            return None;
+        }
+
+        // Prime the graph with one frame of silence to warm up FFT / filter internal lookahead
+        let channel_layout = if channels >= 2 {
+            ffmpeg_next::channel_layout::ChannelLayout::STEREO
+        } else {
+            ffmpeg_next::channel_layout::ChannelLayout::MONO
+        };
+        let prime_samples = (sample_rate as usize / 50).max(320);
+        if let Some(mut source) = graph.get("in") {
+            let mut prime_frame = ffmpeg_next::frame::Audio::new(
+                ffmpeg_next::format::Sample::I16(ffmpeg_next::format::sample::Type::Packed),
+                prime_samples,
+                channel_layout,
+            );
+            prime_frame.set_rate(sample_rate);
+            prime_frame.set_pts(Some(0));
+            prime_frame.data_mut(0).fill(0);
+            let _ = source.source().add(&prime_frame);
+
+            if let Some(mut sink) = graph.get("out") {
+                let mut dummy = ffmpeg_next::frame::Audio::empty();
+                while sink.sink().samples(&mut dummy, prime_samples).is_ok() {}
+            }
+        }
+
+        Some(Self {
+            graph,
+            sample_rate,
+            channels,
+            pts: prime_samples as i64,
+        })
+    }
+
+    pub fn process_chunk(&mut self, pcm: &[i16], out_fifo: &mut VecDeque<i16>) {
+        let channel_layout = if self.channels >= 2 {
+            ffmpeg_next::channel_layout::ChannelLayout::STEREO
+        } else {
+            ffmpeg_next::channel_layout::ChannelLayout::MONO
+        };
+
+        let num_samples = pcm.len() / (self.channels as usize);
+        if num_samples == 0 {
+            return;
+        }
+
+        let mut frame = ffmpeg_next::frame::Audio::new(
+            ffmpeg_next::format::Sample::I16(ffmpeg_next::format::sample::Type::Packed),
+            num_samples,
+            channel_layout,
+        );
+        frame.set_rate(self.sample_rate);
+        frame.set_pts(Some(self.pts));
+        self.pts = self.pts.wrapping_add(num_samples as i64);
+
+        let bytes = frame.data_mut(0);
+        let byte_len = pcm.len() * 2;
+        if bytes.len() >= byte_len {
+            for (i, &s) in pcm.iter().enumerate() {
+                let chunk = &mut bytes[i * 2..(i + 1) * 2];
+                chunk.copy_from_slice(&s.to_ne_bytes());
+            }
+        }
+
+        if let Some(mut source) = self.graph.get("in") {
+            let _ = source.source().add(&frame);
+        }
+
+        if let Some(mut sink) = self.graph.get("out") {
+            let mut out_frame = ffmpeg_next::frame::Audio::empty();
+            while sink.sink().samples(&mut out_frame, num_samples).is_ok() {
+                let count = out_frame.samples() * (self.channels as usize);
+                let valid_bytes = count * 2;
+                if out_frame.data(0).len() >= valid_bytes {
+                    let slice = &out_frame.data(0)[..valid_bytes];
+                    for chunk in slice.as_chunks::<2>().0 {
+                        let sample = i16::from_ne_bytes(*chunk);
+                        out_fifo.push_back(sample);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +499,37 @@ mod tests {
         pipeline.reset_to_reference();
         assert_eq!(pipeline.filters.len(), 4);
         assert_eq!(pipeline.filters[0].id, "filter-noise");
+    }
+
+    #[test]
+    fn test_ffmpeg_audio_filter_graph_active() {
+        let pipeline = FfmpegFilterPipeline::default();
+        let mut proc = AudioFilterProcessor::new(pipeline, 16_000.0);
+        assert!(proc.is_ffmpeg_active(), "FFmpeg filter graph should be active for default pipeline");
+
+        // Feed multiple 320-sample chunks and verify output length matches
+        for _ in 0..5 {
+            let input = vec![1500i16; 320];
+            let output = proc.process(&input);
+            assert_eq!(output.len(), 320, "Output length must match input chunk length");
+        }
+    }
+
+    #[test]
+    fn test_audio_filter_processor_f32_and_rates() {
+        let pipeline = FfmpegFilterPipeline::default();
+        let mut proc = AudioFilterProcessor::new(pipeline, 48_000.0);
+
+        // Test float processing at 48kHz with chunks of 480 samples (10ms)
+        for _ in 0..5 {
+            let float_input = vec![0.05f32; 480];
+            let float_output = proc.process_f32(&float_input);
+            assert_eq!(float_output.len(), 480);
+        }
+
+        // Test in-place processing
+        let mut in_place_buf = vec![0.08f32; 480];
+        proc.process_f32_in_place(&mut in_place_buf);
+        assert_eq!(in_place_buf.len(), 480);
     }
 }

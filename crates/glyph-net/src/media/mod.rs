@@ -4,14 +4,19 @@ pub mod filters;
 pub mod jitter;
 pub mod video;
 
-pub use audio::{AudioDecoder, AudioEncoder, OPUS_FRAME_SAMPLES, OPUS_SAMPLE_RATE};
+pub use audio::{
+    AudioDecoder, AudioEncoder, OPUS_FRAME_SAMPLES, OPUS_SAMPLE_RATE, decode_audio_bytes,
+    decode_audio_file,
+};
 pub use device::{
     AudioDeviceInfo, calculate_rms_level, find_input_device, find_output_device,
-    generate_test_chime, list_input_devices, list_output_devices, play_test_sound, start_mic_test,
+    generate_test_chime, list_input_devices, list_output_devices, play_audio_bytes,
+    play_audio_file, play_decoded_samples, play_test_sound, start_mic_test,
 };
 pub use filters::AudioFilterProcessor;
 pub use jitter::{JitterBuffer, JitterOutput};
 pub use video::{
     Av1Decoder, Av1Encoder, CameraSource, DecodedVideoFrame, EncodedVideoPacket, H264Decoder,
-    H264Encoder, VideoDecoder, VideoEncoder, detect_hardware_encoder_name, spawn_video_pipeline,
+    H264Encoder, VideoDecoder, VideoEncoder, detect_hardware_encoder_name, ensure_ffmpeg_init,
+    spawn_video_pipeline,
 };

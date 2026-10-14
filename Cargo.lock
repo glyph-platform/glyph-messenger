@@ -3209,6 +3209,7 @@ dependencies = [
  "image",
  "iroh",
  "open",
+ "parking_lot",
  "raw-window-handle",
  "reqwest",
  "rfd",

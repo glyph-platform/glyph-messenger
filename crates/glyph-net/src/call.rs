@@ -235,7 +235,7 @@ async fn pump_media(
     let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
     let mut video_dec = if video_enabled { VideoDecoder::new().ok() } else { None };
     let mut filter_proc =
-        AudioFilterProcessor::new(media_cfg.ffmpeg_filters.clone(), SAMPLE_RATE as f32);
+        AudioFilterProcessor::with_channels(media_cfg.ffmpeg_filters.clone(), SAMPLE_RATE as f32, channels_u16);
 
     let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
 
