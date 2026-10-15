@@ -5,7 +5,7 @@ use std::rc::Rc;
 use chrono::{DateTime, Datelike, Local};
 use glyph_core::{
     AppCommand, ChatId, ChatKind, ChatRecord, ChatType, ContactRecord, EndpointId, MessageRecord,
-    PresenceStatus, is_image_attachment,
+    PresenceStatus, SyncState, is_image_attachment,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::avatar::Avatar;
@@ -38,6 +38,8 @@ pub struct ChatRoomState {
     pub my_id: Option<EndpointId>,
     pub online: HashSet<EndpointId>,
     pub typing: Option<String>,
+    pub sync_status: SyncState,
+    pub has_p2p_chat: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +51,8 @@ pub enum ChatRoomIntent {
     UpdateContacts(Vec<ContactRecord>),
     UpdateOnline(HashSet<EndpointId>),
     UpdateTyping(Option<String>),
+    UpdateSyncStatus(SyncState),
+    UpdateHasP2pChat(bool),
     UpdateMedia(HashMap<[u8; 32], PathBuf>),
     SetPendingAttachment(Option<PathBuf>),
     MessageDeliveryFailed(glyph_core::MessageId),
@@ -67,6 +71,7 @@ pub enum ChatRoomOutput {
     SendMessage { chat_id: ChatId, text: String, attachment: Option<PathBuf> },
     PickMedia,
     StartCall { video: bool },
+    StartSecretChat(EndpointId),
     OpenPeerProfile(EndpointId),
     OpenGroupInfo(ChatId),
     DeleteChat(ChatId),
@@ -92,6 +97,8 @@ impl ChatRoomFeature {
         media: HashMap<[u8; 32], PathBuf>,
         my_id: Option<EndpointId>,
         online: HashSet<EndpointId>,
+        sync_status: SyncState,
+        has_p2p_chat: bool,
         commands: mpsc::Sender<AppCommand>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -126,6 +133,8 @@ impl ChatRoomFeature {
             my_id,
             online,
             typing: None,
+            sync_status,
+            has_p2p_chat,
         };
 
         Self {
@@ -194,6 +203,14 @@ impl MviComponent for ChatRoomFeature {
             }
             ChatRoomIntent::UpdateTyping(typing) => {
                 self.state.typing = typing;
+                cx.notify();
+            }
+            ChatRoomIntent::UpdateSyncStatus(status) => {
+                self.state.sync_status = status;
+                cx.notify();
+            }
+            ChatRoomIntent::UpdateHasP2pChat(has) => {
+                self.state.has_p2p_chat = has;
                 cx.notify();
             }
             ChatRoomIntent::UpdateMedia(media) => {
@@ -268,6 +285,14 @@ impl MviComponent for ChatRoomFeature {
 impl Render for ChatRoomFeature {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.state.messages.is_empty();
+        let is_cloud = self.state.chat.chat_type.is_cloud();
+        let is_server_disconnected = !matches!(self.state.sync_status, SyncState::Connected);
+        let has_failed_message = self
+            .state
+            .messages
+            .iter()
+            .any(|m| m.outgoing && m.status == glyph_core::MessageStatus::Failed);
+        let show_server_banner = is_cloud && (is_server_disconnected || has_failed_message);
         let header = self.render_header(cx);
         let composer = self.render_composer(cx);
 
@@ -363,6 +388,7 @@ impl Render for ChatRoomFeature {
                     .min_w_0()
                     .bg(cx.theme().background)
                     .child(header)
+                    .when(show_server_banner, |el| el.child(self.render_server_banner(cx)))
                     .child(div().id("messages-container").flex_1().min_h_0().size_full().child(
                         if is_empty {
                             v_flex()
@@ -402,6 +428,57 @@ impl Render for ChatRoomFeature {
 }
 
 impl ChatRoomFeature {
+    fn render_server_banner(&self, cx: &mut Context<Self>) -> AnyElement {
+        let peer = self.state.chat.peer.or_else(|| {
+            self.state.chat.members.iter().copied().find(|m| Some(*m) != self.state.my_id)
+        });
+        let is_direct = self.state.chat.kind == ChatKind::Direct && peer.is_some();
+
+        h_flex()
+            .w_full()
+            .px_4()
+            .py_2()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .bg(cx.theme().warning.opacity(0.12))
+            .border_b_1()
+            .border_color(cx.theme().warning.opacity(0.35))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .min_w_0()
+                    .child(Icon::new(IconName::CircleAlert).small().text_color(cx.theme().warning))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(cx.theme().warning)
+                            .child("Сервер отключен — доставить сообщение невозможно."),
+                    ),
+            )
+            .when(is_direct, |el| {
+                let peer = peer.unwrap();
+                let label = if self.state.has_p2p_chat {
+                    "Перейти в P2P чат"
+                } else {
+                    "Создать P2P чат"
+                };
+                el.child(
+                    Button::new("btn-switch-to-p2p")
+                        .outline()
+                        .xsmall()
+                        .icon(IconName::Lock)
+                        .label(label)
+                        .on_click(cx.listener(move |_this, _, _, cx| {
+                            cx.emit(ChatRoomOutput::StartSecretChat(peer));
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().clone();
         let active_chat = &self.state.chat;

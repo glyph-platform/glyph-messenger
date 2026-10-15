@@ -338,7 +338,8 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 state.sync_status = status;
             }
             AppEvent::Error(msg) => {
-                state.status = msg.into();
+                state.status = msg.clone().into();
+                effects.push(Effect::PushNotification(msg.into()));
             }
             AppEvent::Profile(profile) => {
                 state.display_name = profile.display_name.clone();

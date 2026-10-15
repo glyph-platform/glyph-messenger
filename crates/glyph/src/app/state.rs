@@ -741,6 +741,15 @@ impl GlyphApp {
         let media = self.store.state.media.clone();
         let my_id = self.store.state.endpoint_id;
         let online = self.store.state.online.clone();
+        let sync_status = self.store.state.sync_status;
+        let peer = chat.peer.or_else(|| chat.members.iter().copied().find(|m| Some(*m) != my_id));
+        let has_p2p_chat = match (my_id, peer) {
+            (Some(me), Some(p)) => {
+                let secret_id = ChatId::secret(me, p);
+                self.store.state.chats.iter().any(|c| c.id == secret_id)
+            }
+            _ => false,
+        };
         let commands = self.store.commands.clone();
 
         self.store.chat_slot.activate_and_focus_in(
@@ -749,7 +758,17 @@ impl GlyphApp {
             cx,
             move |_route, window, cx| {
                 crate::app::components::chat::ChatRoomFeature::new(
-                    chat, messages, contacts, media, my_id, online, commands, window, cx,
+                    chat,
+                    messages,
+                    contacts,
+                    media,
+                    my_id,
+                    online,
+                    sync_status,
+                    has_p2p_chat,
+                    commands,
+                    window,
+                    cx,
                 )
             },
             |this, _child, output, window, cx| {
@@ -815,6 +834,9 @@ impl GlyphApp {
             }
             ChatRoomOutput::StartCall { video } => {
                 self.dispatch(Intent::StartCall { video: *video }, window, cx);
+            }
+            ChatRoomOutput::StartSecretChat(peer) => {
+                self.dispatch(Intent::StartSecretChatWithContact(*peer), window, cx);
             }
             ChatRoomOutput::OpenPeerProfile(peer) => {
                 self.open_inspector_route(
@@ -1097,6 +1119,24 @@ impl GlyphApp {
         let active_id = self.store.chat_slot.active_config().map(|r| r.0);
 
         match event {
+            AppEvent::Chats(chats) => {
+                let chats = chats.clone();
+                active_entity.update(cx, |room, cx| {
+                    let peer = room.state.chat.peer.or_else(|| {
+                        room.state
+                            .chat
+                            .members
+                            .iter()
+                            .copied()
+                            .find(|m| Some(*m) != room.state.my_id)
+                    });
+                    if let (Some(me), Some(p)) = (room.state.my_id, peer) {
+                        let secret_id = ChatId::secret(me, p);
+                        room.state.has_p2p_chat = chats.iter().any(|c| c.id == secret_id);
+                        cx.notify();
+                    }
+                });
+            }
             AppEvent::Messages { chat_id, messages } => {
                 if active_id == Some(*chat_id) {
                     let messages = messages.clone();
@@ -1176,6 +1216,13 @@ impl GlyphApp {
                 let online = self.store.state.online.clone();
                 active_entity.update(cx, |room, cx| {
                     room.state.online = online;
+                    cx.notify();
+                });
+            }
+            AppEvent::SyncStatus(status) => {
+                let status = *status;
+                active_entity.update(cx, |room, cx| {
+                    room.state.sync_status = status;
                     cx.notify();
                 });
             }
