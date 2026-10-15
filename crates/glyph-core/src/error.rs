@@ -12,6 +12,8 @@ pub enum CoreError {
     Net(#[from] glyph_net::NetError),
     #[error("encryption is not ready for chat {0}")]
     MlsNotReady(glyph_protocol::ChatId),
+    #[error("Сервер синхронизации недоступен. Сообщение не может быть доставлено.")]
+    ServerUnavailable,
     #[error("{0}")]
     Other(String),
 }
@@ -22,6 +24,10 @@ impl CoreError {
             Self::Store(e) => e.is_already_open(),
             _ => false,
         }
+    }
+
+    pub fn is_server_unavailable(&self) -> bool {
+        matches!(self, Self::ServerUnavailable)
     }
 }
 

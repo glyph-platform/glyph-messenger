@@ -663,23 +663,35 @@ async fn add_contact(state: &mut RunState, ticket: InviteTicket) -> Result<ChatI
 }
 
 async fn start_direct_chat(state: &mut RunState, peer: EndpointId) -> Result<ChatId> {
-    let name =
-        state.store.get_contact(peer)?.map(|c| c.display_name).unwrap_or_else(|| peer.fmt_short());
-    let chat = ChatRecord::direct(state.identity.endpoint_id(), peer, name);
-    state.store.upsert_chat(&chat)?;
-    Ok(chat.id)
+    let direct_id = ChatId::direct(state.identity.endpoint_id(), peer);
+    if state.store.get_chat(direct_id)?.is_none() {
+        let name = state
+            .store
+            .get_contact(peer)?
+            .map(|c| c.display_name)
+            .unwrap_or_else(|| peer.fmt_short());
+        let chat = ChatRecord::direct(state.identity.endpoint_id(), peer, name);
+        state.store.upsert_chat(&chat)?;
+    }
+    Ok(direct_id)
 }
 
 async fn start_secret_chat(state: &mut RunState, peer: EndpointId) -> Result<ChatId> {
-    let name =
-        state.store.get_contact(peer)?.map(|c| c.display_name).unwrap_or_else(|| peer.fmt_short());
-    let title = name;
-    let chat = ChatRecord::secret(state.identity.endpoint_id(), peer, title);
-    state.store.upsert_chat(&chat)?;
-    if !state.mls.has_group(chat.id) {
+    let secret_id = ChatId::secret(state.identity.endpoint_id(), peer);
+    if state.store.get_chat(secret_id)?.is_none() {
+        let name = state
+            .store
+            .get_contact(peer)?
+            .map(|c| c.display_name)
+            .unwrap_or_else(|| peer.fmt_short());
+        let title = name;
+        let chat = ChatRecord::secret(state.identity.endpoint_id(), peer, title);
+        state.store.upsert_chat(&chat)?;
+    }
+    if !state.mls.has_group(secret_id) {
         let _ = maybe_bootstrap_dm_mls(state, peer).await;
     }
-    Ok(chat.id)
+    Ok(secret_id)
 }
 
 async fn send_text(state: &mut RunState, chat_id: ChatId, body: String) -> Result<()> {
@@ -983,7 +995,6 @@ async fn emit_messages(state: &RunState, chat_id: ChatId) {
 }
 
 async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<bool> {
-    let is_receipt = matches!(&payload, Payload::Receipt { .. });
     if !state.mls.has_group(chat.id)
         && let Some(peer) = chat.peer
     {
@@ -1011,8 +1022,10 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
         }
     };
 
-    let mut sent_via_cloud = false;
-    if chat.chat_type.is_cloud() && state.sync_client.server_endpoint_id().is_some() {
+    if chat.chat_type.is_cloud() {
+        if state.sync_client.server_endpoint_id().is_none() {
+            return Err(CoreError::ServerUnavailable);
+        }
         let ciphertext = match &to_send {
             Payload::Mls { wire, .. } => wire.clone(),
             other => glyph_protocol::encode_payload(other).map_err(CoreError::from)?,
@@ -1024,19 +1037,21 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
             timestamp_ms: unix_now_ms(),
             ciphertext,
         };
-        if let Ok(saved) = state.sync_client.send_envelope(env).await {
-            let _ = state.store.update_sync_cursor(chat.id, saved.seq_id);
-            let _ = state.store.set_chat_seq_id(chat.id, saved.seq_id);
-            sent_via_cloud = true;
+        match state.sync_client.send_envelope(env).await {
+            Ok(saved) => {
+                let _ = state.store.update_sync_cursor(chat.id, saved.seq_id);
+                let _ = state.store.set_chat_seq_id(chat.id, saved.seq_id);
+                Ok(true)
+            }
+            Err(err) => {
+                warn!(%err, "failed to send envelope to sync server");
+                Err(CoreError::ServerUnavailable)
+            }
         }
-    }
-
-    if !sent_via_cloud {
+    } else {
         send_payload(state, chat, to_send).await?;
-    } else if is_receipt {
-        let _ = send_payload(state, chat, to_send).await;
+        Ok(false)
     }
-    Ok(sent_via_cloud)
 }
 
 async fn send_key_package(state: &mut RunState, peer: EndpointId) -> Result<()> {
@@ -1978,7 +1993,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_p2p_session_communication() {
+    async fn test_cloud_chat_server_unavailable_without_sync_server() {
         let dir1 = std::env::temp_dir().join(format!("glyph-session-1-{}", unix_now_ms()));
         let dir2 = std::env::temp_dir().join(format!("glyph-session-2-{}", unix_now_ms()));
 
@@ -2035,21 +2050,36 @@ mod tests {
             .await
             .unwrap();
 
-        let mut received = false;
+        let mut s1_got_server_unavailable_error = false;
+        let mut s1_got_delivery_failed = false;
+        let mut bob_received = false;
         let start = std::time::Instant::now();
-        while start.elapsed() < timeout && !received {
+        while start.elapsed() < std::time::Duration::from_secs(2) {
             tokio::select! {
+                ev = s1.events.recv() => {
+                    match ev {
+                        Ok(AppEvent::Error(err)) if err.contains("Сервер синхронизации недоступен") => {
+                            s1_got_server_unavailable_error = true;
+                        }
+                        Ok(AppEvent::MessageDeliveryFailed { chat_id: failed_cid, .. }) if failed_cid == chat_id => {
+                            s1_got_delivery_failed = true;
+                        }
+                        _ => {}
+                    }
+                }
                 ev = s2.events.recv() => {
                     if let Ok(AppEvent::IncomingMessage { message, .. }) = ev
                         && message.body == "Hello Bob" {
-                            received = true;
+                            bob_received = true;
                         }
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
             }
         }
 
-        assert!(received, "Bob did not receive message from Alice!");
+        assert!(s1_got_server_unavailable_error, "Alice should receive ServerUnavailable error");
+        assert!(s1_got_delivery_failed, "Alice should receive MessageDeliveryFailed");
+        assert!(!bob_received, "Bob must not receive message when server is unavailable");
 
         let _ = s1.commands().send(AppCommand::Shutdown).await;
         let _ = s2.commands().send(AppCommand::Shutdown).await;
