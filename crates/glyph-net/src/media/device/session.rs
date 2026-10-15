@@ -21,15 +21,19 @@ pub fn run_audio_session(
     muted: Arc<AtomicBool>,
     in_device: Option<String>,
     out_device: Option<String>,
+    channels: u16,
     cap_tx: SyncSender<Vec<i16>>,
     play_rx: Receiver<Vec<i16>>,
 ) -> Result<()> {
+    let channels = channels.clamp(1, 2);
+    let frame_samples = CALL_FRAME_SAMPLES * (channels as usize);
+
     // 1. Setup Input (Microphone) Stream
     let mut in_builder = DeviceBuilder::capture();
     let mut in_builder = in_builder.i16();
     in_builder
         .sample_rate(SampleRate::Sr16000)
-        .capture_channels(1)
+        .capture_channels(channels as u32)
         .period_size_frames(CALL_FRAME_SAMPLES as u32);
 
     if let Some(ref dev_name) = in_device
@@ -41,7 +45,7 @@ pub fn run_audio_session(
     let stop_in = stop.clone();
     let muted_in = muted.clone();
     let cap_tx_in = cap_tx.clone();
-    let mut in_acc: Vec<i16> = Vec::with_capacity(CALL_FRAME_SAMPLES * 2);
+    let mut in_acc: Vec<i16> = Vec::with_capacity(frame_samples * 2);
 
     let capture_device = in_builder.with_callback(move |_cb_dev, input: &[i16]| {
         if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
@@ -49,8 +53,8 @@ pub fn run_audio_session(
         }
 
         in_acc.extend_from_slice(input);
-        while in_acc.len() >= CALL_FRAME_SAMPLES {
-            let frame: Vec<i16> = in_acc.drain(..CALL_FRAME_SAMPLES).collect();
+        while in_acc.len() >= frame_samples {
+            let frame: Vec<i16> = in_acc.drain(..frame_samples).collect();
             let _ = cap_tx_in.try_send(frame);
         }
     });
@@ -76,7 +80,7 @@ pub fn run_audio_session(
     let mut out_builder = out_builder.i16();
     out_builder
         .sample_rate(SampleRate::Sr16000)
-        .playback_channels(1)
+        .playback_channels(channels as u32)
         .period_size_frames(CALL_FRAME_SAMPLES as u32);
 
     if let Some(ref dev_name) = out_device
@@ -85,8 +89,8 @@ pub fn run_audio_session(
         out_builder.playback_device_id(&dev_id);
     }
 
-    // Playback lock-free ring buffer: 16000 * 0.5s = 8000 samples
-    let rb = HeapRb::<i16>::new(8000);
+    // Playback lock-free ring buffer: 16000 * 0.5s * channels
+    let rb = HeapRb::<i16>::new(8000 * (channels as usize));
     let (prod, cons) = rb.split();
     let prod = Arc::new(Mutex::new(prod));
     let cons = Arc::new(Mutex::new(cons));

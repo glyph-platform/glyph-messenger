@@ -363,6 +363,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                     emit_chats(state).await;
                 }
                 Payload::CallInvite { call_id, chat_id, media } => {
+                    ensure_incoming_chat(state, envelope.sender, chat_id, false);
                     state.call =
                         CallPhase::Incoming { call_id, chat_id, peer: envelope.sender, media };
                     let _ = state.node.prepare_call(envelope.sender, media).await;
@@ -1160,6 +1161,17 @@ async fn ingest_mls(
             let chat = ChatRecord::secret(me, sender, title);
             let _ = state.store.upsert_chat(&chat);
             emit_chats(state).await;
+        } else if is_direct && state.store.get_chat(chat_id)?.is_none() {
+            let title = state
+                .store
+                .get_contact(sender)
+                .ok()
+                .flatten()
+                .map(|c| c.display_name)
+                .unwrap_or_else(|| sender.fmt_short());
+            let chat = ChatRecord::direct(me, sender, title);
+            let _ = state.store.upsert_chat(&chat);
+            emit_chats(state).await;
         } else if !is_direct && !is_secret && state.store.get_chat(chat_id)?.is_none() {
             let title = state
                 .store
@@ -1346,13 +1358,22 @@ async fn send_payload(
     chat: &ChatRecord,
     payload: Payload,
 ) -> Result<Vec<u8>> {
+    let is_ephemeral_call_signal = matches!(
+        payload,
+        Payload::CallInvite { .. }
+            | Payload::CallAccept { .. }
+            | Payload::CallReject { .. }
+            | Payload::CallHangup { .. }
+    );
     let (_, packed) = state.identity.sign_envelope(payload)?;
     match chat.kind {
         ChatKind::Direct => {
             if let Some(peer) = chat.peer
                 && let Err(err) = state.node.send_direct(peer, packed.clone()).await
             {
-                state.store.enqueue_outbox(&packed, peer)?;
+                if !is_ephemeral_call_signal {
+                    state.store.enqueue_outbox(&packed, peer)?;
+                }
                 return Err(err.into());
             }
         }
@@ -1517,6 +1538,7 @@ async fn accept_call(state: &mut RunState) -> Result<()> {
     let CallPhase::Incoming { call_id, chat_id, peer, media } = state.call else {
         return Err(CoreError::Other("no incoming call".into()));
     };
+    ensure_incoming_chat(state, peer, chat_id, false);
     let chat =
         state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
     let _ = state.node.prepare_call(peer, media).await;
@@ -1527,9 +1549,10 @@ async fn accept_call(state: &mut RunState) -> Result<()> {
 }
 
 async fn reject_call(state: &mut RunState) -> Result<()> {
-    let CallPhase::Incoming { call_id, chat_id, .. } = state.call else {
+    let CallPhase::Incoming { call_id, chat_id, peer, .. } = state.call else {
         return Err(CoreError::Other("no incoming call".into()));
     };
+    ensure_incoming_chat(state, peer, chat_id, false);
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
         let _ = send_payload(state, &chat, Payload::CallReject { call_id, reason: "busy".into() })
             .await;
@@ -1540,6 +1563,9 @@ async fn reject_call(state: &mut RunState) -> Result<()> {
 }
 
 async fn hangup_call(state: &mut RunState) -> Result<()> {
+    if matches!(state.call, CallPhase::Incoming { .. }) {
+        return reject_call(state).await;
+    }
     let (call_id, chat_id) = match state.call {
         CallPhase::Outgoing { call_id, chat_id, .. }
         | CallPhase::Active { call_id, chat_id, .. } => (call_id, chat_id),
@@ -2192,5 +2218,159 @@ mod tests {
         let s1 = s1.unwrap();
         let _ = s1.commands().send(AppCommand::Shutdown).await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_p2p_voice_call_flow() {
+        let dir1 = std::env::temp_dir().join(format!("glyph-call-test-1-{}", unix_now_ms()));
+        let dir2 = std::env::temp_dir().join(format!("glyph-call-test-2-{}", unix_now_ms()));
+
+        let s1 = Session::start_with_dir(dir1.clone(), Some("Alice".into())).await.unwrap();
+        let s2 = Session::start_with_dir(dir2.clone(), Some("Bob".into())).await.unwrap();
+
+        let mut ticket2 = None;
+        while let Ok(ev) = s2.events.recv().await {
+            if let AppEvent::Ready { ticket, .. } = ev {
+                ticket2 = Some(ticket);
+                break;
+            }
+        }
+        let ticket2 = ticket2.expect("bob ready");
+
+        s1.commands().send(AppCommand::AddContact(ticket2)).await.unwrap();
+
+        let timeout = std::time::Duration::from_secs(8);
+        let start = std::time::Instant::now();
+        let mut s1_saw_s2_online = false;
+        let mut s2_saw_s1_online = false;
+        let mut chat_id = None;
+
+        while start.elapsed() < timeout
+            && (!s1_saw_s2_online || !s2_saw_s1_online || chat_id.is_none())
+        {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    match ev {
+                        Ok(AppEvent::PeerOnline { endpoint_id, .. }) if endpoint_id == s2.endpoint_id => {
+                            s1_saw_s2_online = true;
+                        }
+                        Ok(AppEvent::ChatOpened(cid)) => {
+                            chat_id = Some(cid);
+                        }
+                        _ => {}
+                    }
+                }
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::PeerOnline { endpoint_id, .. }) = ev
+                        && endpoint_id == s1.endpoint_id {
+                            s2_saw_s1_online = true;
+                        }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(s1_saw_s2_online);
+        assert!(s2_saw_s1_online);
+        let chat_id = chat_id.expect("chat opened on s1");
+
+        // 1. Alice starts an audio call to Bob
+        s1.commands().send(AppCommand::StartCall { chat_id, video: false }).await.unwrap();
+
+        // 2. Wait for Alice to enter Outgoing, and Bob to enter Incoming
+        let mut alice_outgoing = false;
+        let mut bob_incoming = false;
+        let start = std::time::Instant::now();
+
+        while start.elapsed() < timeout && (!alice_outgoing || !bob_incoming) {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    if let Ok(AppEvent::Call(CallPhase::Outgoing { .. })) = ev {
+                        alice_outgoing = true;
+                    }
+                }
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::Call(CallPhase::Incoming { .. })) = ev {
+                        bob_incoming = true;
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(alice_outgoing, "Alice must be in Outgoing call phase");
+        assert!(bob_incoming, "Bob must receive Incoming call phase");
+
+        // 3. Bob accepts the call
+        s2.commands().send(AppCommand::AcceptCall).await.unwrap();
+
+        // 4. Both Alice and Bob must become Active
+        let mut alice_active = false;
+        let mut bob_active = false;
+        let start = std::time::Instant::now();
+
+        while start.elapsed() < timeout && (!alice_active || !bob_active) {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    if let Ok(AppEvent::Call(CallPhase::Active { .. })) = ev {
+                        alice_active = true;
+                    }
+                }
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::Call(CallPhase::Active { .. })) = ev {
+                        bob_active = true;
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(alice_active, "Alice must become Active after Bob accepts");
+        assert!(bob_active, "Bob must become Active after accepting");
+
+        // 5. Alice mutes her microphone
+        s1.commands().send(AppCommand::MuteCall { muted: true }).await.unwrap();
+        let mut alice_muted = false;
+        let start = std::time::Instant::now();
+        while start.elapsed() < timeout && !alice_muted {
+            if let Ok(AppEvent::Call(CallPhase::Active { muted: true, .. })) =
+                s1.events.recv().await
+            {
+                alice_muted = true;
+            }
+        }
+        assert!(alice_muted, "Alice's active call must reflect muted state");
+
+        // 6. Bob hangs up the call
+        s2.commands().send(AppCommand::HangupCall).await.unwrap();
+
+        // 7. Both must transition to Idle
+        let mut alice_idle = false;
+        let mut bob_idle = false;
+        let start = std::time::Instant::now();
+
+        while start.elapsed() < timeout && (!alice_idle || !bob_idle) {
+            tokio::select! {
+                ev = s1.events.recv() => {
+                    if let Ok(AppEvent::Call(CallPhase::Idle)) = ev {
+                        alice_idle = true;
+                    }
+                }
+                ev = s2.events.recv() => {
+                    if let Ok(AppEvent::Call(CallPhase::Idle)) = ev {
+                        bob_idle = true;
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+
+        assert!(alice_idle, "Alice must return to Idle after hangup");
+        assert!(bob_idle, "Bob must return to Idle after hangup");
+
+        let _ = s1.commands().send(AppCommand::Shutdown).await;
+        let _ = s2.commands().send(AppCommand::Shutdown).await;
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 }

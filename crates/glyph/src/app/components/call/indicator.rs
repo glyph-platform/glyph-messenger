@@ -2,7 +2,7 @@ use glyph_core::CallPhase;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use crate::app::state::GlyphApp;
 
@@ -35,12 +35,6 @@ impl GlyphApp {
             format!("Вызов {peer_name}…")
         };
 
-        let (action_icon, action_label) = if is_incoming {
-            (IconName::PhoneOff, "Отклонить")
-        } else {
-            (IconName::PhoneOff, "Завершить")
-        };
-
         div()
             .absolute()
             .top(px(44.))
@@ -68,23 +62,47 @@ impl GlyphApp {
                     .child(div().text_sm().font_medium().child(status_desc))
                     .child(
                         Button::new("focus_call_btn")
-                            .primary()
+                            .outline()
                             .small()
                             .label("Окно звонка")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch_no_win(crate::app::mvi::Intent::FocusCallWindow, cx);
                             })),
                     )
-                    .child(
-                        Button::new("hangup_quick_btn")
-                            .danger()
-                            .small()
-                            .icon(action_icon)
-                            .label(action_label)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch_no_win(crate::app::mvi::Intent::HangupCall, cx);
-                            })),
-                    ),
+                    .when(is_incoming, |el| {
+                        el.child(
+                            Button::new("accept_quick_btn")
+                                .primary()
+                                .small()
+                                .icon(IconName::Phone)
+                                .label("Ответить")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dispatch_no_win(crate::app::mvi::Intent::AcceptCall, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("reject_quick_btn")
+                                .danger()
+                                .small()
+                                .icon(IconName::PhoneOff)
+                                .label("Отклонить")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dispatch_no_win(crate::app::mvi::Intent::RejectCall, cx);
+                                })),
+                        )
+                    })
+                    .when(!is_incoming, |el| {
+                        el.child(
+                            Button::new("hangup_quick_btn")
+                                .danger()
+                                .small()
+                                .icon(IconName::PhoneOff)
+                                .label("Завершить")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dispatch_no_win(crate::app::mvi::Intent::HangupCall, cx);
+                                })),
+                        )
+                    }),
             )
             .into_any_element()
     }

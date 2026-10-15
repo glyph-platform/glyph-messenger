@@ -228,6 +228,14 @@ impl GlyphApp {
 
     /// Dispatches an Intent when a window reference is not available (e.g. background channel task).
     pub fn dispatch_no_win(&mut self, intent: Intent, cx: &mut Context<Self>) {
+        let intent = match intent {
+            Intent::SendMessage { text } if text.is_empty() => {
+                let current_text = self.store.composer.read(cx).value().to_string();
+                Intent::SendMessage { text: current_text }
+            }
+            other => other,
+        };
+
         if let Intent::CoreEvent(ref ev) = intent {
             self.handle_special_core_event(ev, cx);
         }
@@ -443,12 +451,13 @@ impl GlyphApp {
                         let (peer_name, peer_short, peer_avatar) =
                             self.store.state.resolve_peer_info(peer);
                         self.store.call_model.update(cx, |m, cx| {
+                            let was_active = matches!(m.phase, CallPhase::Active { .. });
                             m.phase = phase.clone();
                             m.peer_name = peer_name;
                             m.peer_short = peer_short;
                             m.peer_avatar = peer_avatar;
                             m.ended_message = None;
-                            if matches!(phase, CallPhase::Active { .. }) {
+                            if matches!(phase, CallPhase::Active { .. }) && !was_active {
                                 m.elapsed_seconds = 0;
                                 m.remote_video = None;
                             }

@@ -47,6 +47,8 @@ pub enum Intent {
 
     // --- Calls ---
     StartCall { video: bool },
+    AcceptCall,
+    RejectCall,
     FocusCallWindow,
     HangupCall,
     HandleCallPhase(CallPhase),

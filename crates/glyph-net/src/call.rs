@@ -230,7 +230,8 @@ async fn pump_media(
     let frame_samples = FRAME_SAMPLES * (channels_u16 as usize);
     let target_bitrate = media_cfg.audio_quality.bitrate_bps(channels_u16);
 
-    let (capture_rx, playback_tx, _audio) = spawn_audio(stop.clone(), muted, in_device, out_device);
+    let (capture_rx, playback_tx, _audio) =
+        spawn_audio(stop.clone(), muted, in_device, out_device, channels_u16);
     let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
     let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
     let mut video_dec = if video_enabled { VideoDecoder::new().ok() } else { None };
@@ -339,10 +340,20 @@ async fn pump_media(
 
             // Audio transmit tick (every 20ms)
             _ = audio_ticker.tick() => {
-                let raw_pcm = match capture_rx.try_recv() {
+                let mut raw_pcm = match capture_rx.try_recv() {
                     Ok(frame) => frame,
                     Err(_) => vec![0i16; frame_samples],
                 };
+                // If capture buffer accumulated a backlog (e.g. from scheduling jitter),
+                // catch up to the latest real-time frame so latency does not build up.
+                let mut skipped = 0;
+                while let Ok(fresher) = capture_rx.try_recv() {
+                    raw_pcm = fresher;
+                    skipped += 1;
+                    if skipped >= 4 {
+                        break;
+                    }
+                }
                 let pcm = filter_proc.process(&raw_pcm);
 
                 if let Some(enc) = audio_enc.as_mut() {
@@ -381,7 +392,7 @@ async fn pump_media(
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(decoded_pcm) = dec.decode(&packet)
                         {
-                            let _ = playback_tx.send(decoded_pcm);
+                            let _ = playback_tx.try_send(decoded_pcm);
                         }
                     }
                     JitterOutput::Loss => {
@@ -389,7 +400,7 @@ async fn pump_media(
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(plc_pcm) = dec.decode_loss()
                         {
-                            let _ = playback_tx.send(plc_pcm);
+                            let _ = playback_tx.try_send(plc_pcm);
                         }
                     }
                     JitterOutput::Empty => {}
@@ -476,7 +487,7 @@ async fn pump_media(
                                         pcm.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
                                         i += 2;
                                     }
-                                    let _ = playback_tx.send(pcm);
+                                    let _ = playback_tx.try_send(pcm);
                                 }
                             }
                         }
@@ -506,6 +517,7 @@ fn spawn_audio(
     muted: Arc<AtomicBool>,
     in_device: Option<String>,
     out_device: Option<String>,
+    channels: u16,
 ) -> (std::sync::mpsc::Receiver<Vec<i16>>, std::sync::mpsc::SyncSender<Vec<i16>>, AudioGuard) {
     let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
     let (play_tx, play_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
@@ -519,6 +531,7 @@ fn spawn_audio(
                 muted,
                 in_device,
                 out_device,
+                channels,
                 cap_tx,
                 play_rx,
             ) {

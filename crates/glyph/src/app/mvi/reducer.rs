@@ -195,6 +195,12 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 effects.push(Effect::SendCommand(AppCommand::StartCall { chat_id, video }));
             }
         }
+        Intent::AcceptCall => {
+            effects.push(Effect::SendCommand(AppCommand::AcceptCall));
+        }
+        Intent::RejectCall => {
+            effects.push(Effect::SendCommand(AppCommand::RejectCall));
+        }
         Intent::FocusCallWindow => {
             effects.push(Effect::FocusCallWindow);
         }
