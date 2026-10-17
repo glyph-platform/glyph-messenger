@@ -362,8 +362,8 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 state.messages.clear();
                 effects.push(Effect::ResetMessageScroller(0));
             }
-            AppEvent::CallStats { .. } | AppEvent::VideoFrame { .. } => {
-                // Video & stats handled directly by CallViewModel
+            AppEvent::CallStats { .. } | AppEvent::VideoFrame { .. } | AppEvent::Store(_) => {
+                // Video & stats handled directly by CallViewModel; Store events handled by reactive queries
             }
         },
 

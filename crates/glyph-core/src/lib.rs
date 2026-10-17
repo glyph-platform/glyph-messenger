@@ -19,6 +19,8 @@ pub use glyph_protocol::{
     Attachment, BlobHash, CallId, CallMedia, ChatId, ChatType, EndpointId, InviteTicket, MessageId,
     PresenceStatus, unix_now_ms,
 };
-pub use glyph_store::{ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile};
+pub use glyph_store::{
+    ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile, Store, StoreEvent,
+};
 pub use glyph_sync::SyncState;
 pub use session::{Session, data_dir, downloads_glyph_dir, is_image_attachment};

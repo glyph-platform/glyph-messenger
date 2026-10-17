@@ -38,6 +38,7 @@ impl DerefMut for GlyphApp {
 impl GlyphApp {
     pub fn new(
         commands: mpsc::Sender<AppCommand>,
+        db: glyph_core::Store,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -50,7 +51,18 @@ impl GlyphApp {
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Ваше имя"));
         let profile_bio = cx.new(|cx| InputState::new(window, cx).placeholder("О себе"));
         let group_title = cx.new(|cx| InputState::new(window, cx).placeholder("Название группы"));
-        let messages_scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+
+        let chats = db.chats().unwrap_or_default();
+        let contacts = db.contacts().unwrap_or_default();
+        let profile = db.profile().unwrap_or_default();
+        let active = chats.first().map(|c| c.id);
+        let messages = if let Some(first_id) = active {
+            db.messages(first_id, 100).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let messages_count = messages.len();
+        let messages_scroller = cx.new(|cx| MessageScrollerState::new(messages_count, cx));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&messages_scroller, |_this, _state, cx| cx.notify()));
@@ -66,7 +78,13 @@ impl GlyphApp {
 
         let sidebar = cx.new(|cx| {
             crate::app::components::sidebar::SidebarFeature::new(
-                crate::app::components::sidebar::SidebarState::default(),
+                crate::app::components::sidebar::SidebarState {
+                    chats: chats.clone(),
+                    contacts: contacts.clone(),
+                    display_name: profile.display_name.clone(),
+                    user_status: UserStatus::from_str(&profile.status),
+                    ..Default::default()
+                },
                 search.clone(),
                 cx,
             )
@@ -108,9 +126,20 @@ impl GlyphApp {
         let _ = commands.try_send(AppCommand::SetAudioDevices { input: in_dev, output: out_dev });
         let _ = commands.try_send(AppCommand::SetMediaConfig(prefs.media_config()));
 
-        let state = AppState { sidebar_width, ..Default::default() };
+        let state = AppState {
+            sidebar_width,
+            chats,
+            contacts,
+            profile: profile.clone(),
+            display_name: profile.display_name.clone(),
+            user_status: UserStatus::from_str(&profile.status),
+            active,
+            messages,
+            ..Default::default()
+        };
 
         let store = Store::new(
+            db,
             state,
             commands,
             search,
@@ -288,6 +317,36 @@ impl GlyphApp {
                     });
                 }
             }
+            AppEvent::Store(store_ev) => match store_ev {
+                glyph_core::StoreEvent::MessagesChanged { chat_id } => {
+                    if self.store.state.active == Some(*chat_id) {
+                        if let Ok(messages) = self.store.db.messages(*chat_id, 100) {
+                            self.store.state.messages = messages;
+                        }
+                    }
+                    if let Ok(chats) = self.store.db.chats() {
+                        self.store.state.chats = chats;
+                    }
+                }
+                glyph_core::StoreEvent::ChatsChanged => {
+                    if let Ok(chats) = self.store.db.chats() {
+                        self.store.state.chats = chats;
+                    }
+                }
+                glyph_core::StoreEvent::ContactChanged { .. } => {
+                    if let Ok(contacts) = self.store.db.contacts() {
+                        self.store.state.contacts = contacts;
+                    }
+                }
+                glyph_core::StoreEvent::ProfileChanged => {
+                    if let Ok(profile) = self.store.db.profile() {
+                        self.store.state.display_name = profile.display_name.clone();
+                        self.store.state.user_status = UserStatus::from_str(&profile.status);
+                        self.store.state.profile = profile;
+                    }
+                }
+                glyph_core::StoreEvent::OutboxChanged => {}
+            },
             _ => {}
         }
     }
@@ -732,11 +791,8 @@ impl GlyphApp {
         let Some(chat) = self.store.state.chats.iter().find(|c| c.id == chat_id).cloned() else {
             return;
         };
-        let messages = if self.store.state.active == Some(chat_id) {
-            self.store.state.messages.clone()
-        } else {
-            Vec::new()
-        };
+        let messages = self.store.db.messages(chat_id, 100).unwrap_or_default();
+        self.store.state.messages = messages.clone();
         let contacts = self.store.state.contacts.clone();
         let media = self.store.state.media.clone();
         let my_id = self.store.state.endpoint_id;
@@ -1226,6 +1282,55 @@ impl GlyphApp {
                     cx.notify();
                 });
             }
+            AppEvent::Store(store_ev) => match store_ev {
+                glyph_core::StoreEvent::MessagesChanged { chat_id } => {
+                    if active_id == Some(*chat_id) {
+                        if let Ok(messages) = self.store.db.messages(*chat_id, 100) {
+                            self.store.state.messages = messages.clone();
+                            active_entity.update(cx, |room, cx| {
+                                room.state.messages = messages;
+                                let count = room.state.messages.len();
+                                room.scroller.update(cx, |s, cx| {
+                                    s.reset(count, cx);
+                                });
+                                cx.notify();
+                            });
+                        }
+                    }
+                }
+                glyph_core::StoreEvent::ChatsChanged => {
+                    if let Ok(chats) = self.store.db.chats() {
+                        let chats_clone = chats.clone();
+                        active_entity.update(cx, |room, cx| {
+                            let peer = room.state.chat.peer.or_else(|| {
+                                room.state
+                                    .chat
+                                    .members
+                                    .iter()
+                                    .copied()
+                                    .find(|m| Some(*m) != room.state.my_id)
+                            });
+                            if let (Some(me), Some(p)) = (room.state.my_id, peer) {
+                                let secret_id = ChatId::secret(me, p);
+                                room.state.has_p2p_chat =
+                                    chats_clone.iter().any(|c| c.id == secret_id);
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+                glyph_core::StoreEvent::ContactChanged { .. } => {
+                    if let Ok(contacts) = self.store.db.contacts() {
+                        let online = self.store.state.online.clone();
+                        active_entity.update(cx, |room, cx| {
+                            room.state.contacts = contacts;
+                            room.state.online = online;
+                            cx.notify();
+                        });
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         }
     }

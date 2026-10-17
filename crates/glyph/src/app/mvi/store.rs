@@ -13,6 +13,7 @@ use crate::call_window::CallViewModel;
 
 /// The Store holds the single source of truth (`AppState`) and GPUI stateful entities.
 pub struct Store {
+    pub db: glyph_core::Store,
     pub state: AppState,
     pub commands: mpsc::Sender<AppCommand>,
 
@@ -51,6 +52,7 @@ pub struct Store {
 impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
+        db: glyph_core::Store,
         state: AppState,
         commands: mpsc::Sender<AppCommand>,
         search: Entity<InputState>,
@@ -65,6 +67,7 @@ impl Store {
         subscriptions: Vec<Subscription>,
     ) -> Self {
         Self {
+            db,
             state,
             commands,
             search,

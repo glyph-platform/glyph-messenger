@@ -3253,6 +3253,7 @@ dependencies = [
  "redb 2.6.3",
  "serde",
  "thiserror 2.0.20",
+ "tokio",
  "tracing",
 ]
 

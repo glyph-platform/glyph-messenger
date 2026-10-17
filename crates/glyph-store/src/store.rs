@@ -17,11 +17,15 @@ const SYNC_CURSORS: TableDefinition<&[u8], u64> = TableDefinition::new("sync_cur
 
 static OUTBOX_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+use crate::events::StoreEvent;
+use tokio::sync::broadcast;
+
 /// Local source of truth. All values are length-prefixed field encodings so
 /// we don't pull a second serializer into the store crate.
 #[derive(Clone)]
 pub struct Store {
     db: std::sync::Arc<Database>,
+    change_tx: broadcast::Sender<StoreEvent>,
 }
 
 impl Store {
@@ -30,9 +34,20 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         let db = Database::create(path)?;
-        let store = Self { db: std::sync::Arc::new(db) };
+        let (change_tx, _) = broadcast::channel(1024);
+        let store = Self { db: std::sync::Arc::new(db), change_tx };
         store.init()?;
         Ok(store)
+    }
+
+    /// Subscribe to reactive store mutations.
+    pub fn subscribe(&self) -> broadcast::Receiver<StoreEvent> {
+        self.change_tx.subscribe()
+    }
+
+    /// Emit a change notification to all active subscribers.
+    pub fn notify(&self, event: StoreEvent) {
+        let _ = self.change_tx.send(event);
     }
 
     fn init(&self) -> Result<()> {
@@ -87,6 +102,7 @@ impl Store {
             table.insert("display_name", profile.display_name.as_bytes())?;
         }
         tx.commit()?;
+        self.notify(StoreEvent::ProfileChanged);
         Ok(())
     }
 
@@ -104,6 +120,7 @@ impl Store {
             table.insert(contact.endpoint_id.as_bytes().as_slice(), bytes.as_slice())?;
         }
         tx.commit()?;
+        self.notify(StoreEvent::ContactChanged { endpoint_id: contact.endpoint_id });
         Ok(())
     }
 
@@ -114,6 +131,7 @@ impl Store {
             table.remove(id.as_bytes().as_slice())?;
         }
         tx.commit()?;
+        self.notify(StoreEvent::ContactChanged { endpoint_id: id });
         Ok(())
     }
 
@@ -136,6 +154,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.notify(StoreEvent::ChatsChanged);
         Ok(())
     }
 
@@ -168,6 +187,7 @@ impl Store {
             table.insert(chat.id.as_bytes().as_slice(), bytes.as_slice())?;
         }
         tx.commit()?;
+        self.notify(StoreEvent::ChatsChanged);
         Ok(())
     }
 
@@ -241,6 +261,8 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.notify(StoreEvent::MessagesChanged { chat_id: msg.chat_id });
+        self.notify(StoreEvent::ChatsChanged);
         Ok(())
     }
 
@@ -303,6 +325,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.notify(StoreEvent::ChatsChanged);
         Ok(())
     }
 
@@ -392,6 +415,56 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.notify(StoreEvent::MessagesChanged { chat_id });
+        self.notify(StoreEvent::ChatsChanged);
+        Ok(())
+    }
+
+    pub fn delete_message(&self, chat_id: ChatId, id: MessageId) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let mut target_key = None;
+            {
+                let by_id = tx.open_table(MESSAGE_BY_ID)?;
+                if let Some(pk_ref) = by_id.get(&id.0)? {
+                    let pk = pk_ref.value();
+                    if pk.len() >= 32 && pk[..32] == chat_id.0 {
+                        target_key = Some(pk.to_vec());
+                    }
+                }
+            }
+
+            let mut table = tx.open_table(MESSAGES)?;
+            let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
+            if let Some(key) = target_key {
+                table.remove(key.as_slice())?;
+                by_id.remove(&id.0)?;
+            } else {
+                let mut start = Vec::with_capacity(32 + 24);
+                start.extend_from_slice(&chat_id.0);
+                start.extend_from_slice(&[0u8; 24]);
+                let mut end = Vec::with_capacity(32 + 24);
+                end.extend_from_slice(&chat_id.0);
+                end.extend_from_slice(&[0xff; 24]);
+
+                let mut found_key = None;
+                for entry in table.range(start.as_slice()..=end.as_slice())? {
+                    let (k, _) = entry?;
+                    let key = k.value();
+                    if key.len() >= 56 && key[40..56] == id.0 {
+                        found_key = Some(key.to_vec());
+                        break;
+                    }
+                }
+                if let Some(key) = found_key {
+                    table.remove(key.as_slice())?;
+                    by_id.remove(&id.0)?;
+                }
+            }
+        }
+        tx.commit()?;
+        self.notify(StoreEvent::MessagesChanged { chat_id });
+        self.notify(StoreEvent::ChatsChanged);
         Ok(())
     }
 
@@ -510,6 +583,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.notify(StoreEvent::MessagesChanged { chat_id });
         Ok(())
     }
 
@@ -526,6 +600,7 @@ impl Store {
             table.insert(key.as_slice(), packed_envelope)?;
         }
         tx.commit()?;
+        self.notify(StoreEvent::OutboxChanged);
         Ok(())
     }
 
@@ -561,6 +636,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.notify(StoreEvent::OutboxChanged);
         Ok(())
     }
 
@@ -1310,6 +1386,41 @@ mod tests {
 
         assert_eq!(store.get_contact(peer1).unwrap().unwrap().presence, PresenceStatus::Offline);
         assert_eq!(store.get_contact(peer2).unwrap().unwrap().presence, PresenceStatus::Offline);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_reactive_store_events() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-store-reactive-{}", glyph_protocol::unix_now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let mut sub = store.subscribe();
+
+        let me = EndpointId([10u8; 32]);
+        let peer = EndpointId([20u8; 32]);
+        let chat = ChatRecord::direct(me, peer, "Bob".into());
+        store.upsert_chat(&chat).unwrap();
+
+        assert_eq!(sub.recv().await.unwrap(), StoreEvent::ChatsChanged);
+
+        let msg = MessageRecord {
+            id: glyph_protocol::MessageId::new(),
+            chat_id: chat.id,
+            sender: me,
+            body: "Reactive Hello".into(),
+            timestamp_ms: glyph_protocol::unix_now_ms(),
+            status: MessageStatus::Pending,
+            outgoing: true,
+            attachments: Vec::new(),
+        };
+        store.insert_message(&msg).unwrap();
+
+        assert_eq!(sub.recv().await.unwrap(), StoreEvent::MessagesChanged { chat_id: chat.id });
+        assert_eq!(sub.recv().await.unwrap(), StoreEvent::ChatsChanged);
+
+        store.set_message_status(chat.id, msg.id, MessageStatus::Sent).unwrap();
+        assert_eq!(sub.recv().await.unwrap(), StoreEvent::MessagesChanged { chat_id: chat.id });
 
         let _ = std::fs::remove_dir_all(&dir);
     }

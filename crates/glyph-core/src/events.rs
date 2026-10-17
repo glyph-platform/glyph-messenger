@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use glyph_protocol::{
     CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
 };
-use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile};
+use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile, StoreEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallPhase {
@@ -77,6 +77,7 @@ pub enum AppEvent {
     VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
     SyncStatus(glyph_sync::SyncState),
+    Store(StoreEvent),
     Error(String),
 }
 

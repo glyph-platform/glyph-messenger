@@ -121,9 +121,10 @@ pub fn start(cx: &mut App, session: Session) {
                     }
                     false
                 });
+                let db = session.store.clone();
                 let view = cx.new(|cx| {
                     crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
-                    let mut app = GlyphApp::new(commands, window, cx);
+                    let mut app = GlyphApp::new(commands, db, window, cx);
                     app.subscribe_events(events, cx);
                     app.subscribe_video_frames(video_frames, cx);
                     app.set_tray(tray);

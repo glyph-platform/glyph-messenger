@@ -24,6 +24,7 @@ pub struct Session {
     cmd_tx: mpsc::Sender<AppCommand>,
     pub endpoint_id: EndpointId,
     pub data_dir: PathBuf,
+    pub store: Store,
 }
 
 impl Session {
@@ -88,9 +89,17 @@ impl Session {
 
         let video_frames = node.video_frames.clone();
 
+        let mut store_sub = store.subscribe();
+        let store_app_tx = app_tx.clone();
+        tokio::spawn(async move {
+            while let Ok(event) = store_sub.recv().await {
+                let _ = store_app_tx.send(AppEvent::Store(event)).await;
+            }
+        });
+
         tokio::spawn(run(RunState {
             identity,
-            store,
+            store: store.clone(),
             node,
             mls,
             key_packages: HashMap::new(),
@@ -104,11 +113,15 @@ impl Session {
             sync_rx,
         }));
 
-        Ok(Self { events: app_rx, video_frames, cmd_tx, endpoint_id, data_dir })
+        Ok(Self { events: app_rx, video_frames, cmd_tx, endpoint_id, data_dir, store })
     }
 
     pub fn commands(&self) -> mpsc::Sender<AppCommand> {
         self.cmd_tx.clone()
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
     }
 }
 

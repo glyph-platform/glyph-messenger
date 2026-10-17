@@ -12,3 +12,5 @@ redb.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 serde.workspace = true
+tokio.workspace = true
+
