@@ -1140,8 +1140,8 @@ impl GlyphApp {
             .bg(cx.theme().background)
             .child(
                 h_flex()
-                    .h(px(48.))
-                    .px_3()
+                    .h(px(52.))
+                    .px_4()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .items_center()
@@ -1154,7 +1154,7 @@ impl GlyphApp {
                                 h.child(
                                     Button::new("inspector-back")
                                         .ghost()
-                                        .xsmall()
+                                        .small()
                                         .icon(IconName::ArrowLeft)
                                         .tooltip("Назад")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1173,8 +1173,8 @@ impl GlyphApp {
                     .child(
                         Button::new("inspector-close")
                             .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
+                            .small()
+                            .icon(IconName::Close)
                             .tooltip("Закрыть")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.store.inspector_stack.clear(cx);

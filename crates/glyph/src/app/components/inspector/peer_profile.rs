@@ -193,6 +193,8 @@ impl Render for PeerProfileView {
                             .bg(cx.theme().muted.opacity(0.3))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_xs()
                                     .overflow_hidden()
                                     .text_ellipsis()

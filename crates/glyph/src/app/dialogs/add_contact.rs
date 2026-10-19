@@ -67,7 +67,11 @@ impl Render for AddContactModal {
                                     v_flex()
                                         .id("contacts-list")
                                         .gap_1()
-                                        .max_h(px(160.))
+                                        .max_h(px(180.))
+                                        .p_1()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().border.opacity(0.6))
                                         .overflow_y_scroll()
                                         .children(contacts.iter().map(|c| {
                                             let peer = c.endpoint_id;
@@ -77,15 +81,25 @@ impl Render for AddContactModal {
                                                 .gap_2()
                                                 .items_center()
                                                 .justify_between()
-                                                .p_2()
+                                                .px_2()
+                                                .py_1p5()
                                                 .rounded(cx.theme().radius)
                                                 .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
                                                 .child(
                                                     h_flex()
                                                         .gap_2()
                                                         .items_center()
+                                                        .min_w_0()
+                                                        .flex_1()
                                                         .child(Avatar::new().name(name.clone()).small())
-                                                        .child(div().text_sm().font_medium().child(name)),
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .font_medium()
+                                                                .truncate()
+                                                                .min_w_0()
+                                                                .child(name),
+                                                        ),
                                                 )
                                                 .child(
                                                     h_flex()

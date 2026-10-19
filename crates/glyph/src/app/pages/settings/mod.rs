@@ -65,7 +65,7 @@ impl GlyphApp {
 
         let header = h_flex()
             .id("settings-page-header")
-            .h(px(46.))
+            .h(px(52.))
             .px_4()
             .items_center()
             .justify_between()
@@ -99,7 +99,7 @@ impl GlyphApp {
             .child(
                 Button::new("btn-settings-close")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(IconName::Close)
                     .tooltip("Закрыть (Esc)")
                     .on_click(cx.listener(|this, _, _, cx| {
