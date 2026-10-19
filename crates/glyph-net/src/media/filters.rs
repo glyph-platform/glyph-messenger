@@ -100,11 +100,6 @@ impl AudioFilterProcessor {
                     self.output_fifo.drain(0..excess);
                 }
                 return self.output_fifo.drain(0..pcm.len()).collect();
-            } else if !self.output_fifo.is_empty() {
-                let mut res: Vec<i16> = self.output_fifo.drain(..).collect();
-                let fallback = self.process_rust_fallback(&pcm[res.len()..]);
-                res.extend(fallback);
-                return res;
             }
         }
 
@@ -350,7 +345,21 @@ impl FfmpegAudioGraph {
             return None;
         }
 
-        current_ctx.link(0, &mut out_ctx, 0);
+        let aformat = ffmpeg_next::filter::find("aformat")?;
+        let aformat_args = format!(
+            "sample_fmts=s16:sample_rates={}:channel_layouts={}",
+            sample_rate, layout_str
+        );
+        let mut fmt_ctx = match graph.add(&aformat, "out_aformat", &aformat_args) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                warn!(%e, "Failed to instantiate aformat in graph");
+                return None;
+            }
+        };
+
+        current_ctx.link(0, &mut fmt_ctx, 0);
+        fmt_ctx.link(0, &mut out_ctx, 0);
 
         if let Err(e) = graph.validate() {
             warn!(%e, "FFmpeg audio filtergraph validation failed, falling back to Rust DSP");
@@ -516,17 +525,29 @@ mod tests {
     #[test]
     fn test_audio_filter_processor_f32_and_rates() {
         let pipeline = FfmpegFilterPipeline::default();
-        let mut proc = AudioFilterProcessor::new(pipeline, 48_000.0);
-
-        // Test float processing at 48kHz with chunks of 480 samples (10ms)
-        for _ in 0..5 {
-            let float_input = vec![0.05f32; 480];
-            let float_output = proc.process_f32(&float_input);
-            assert_eq!(float_output.len(), 480);
+        for filter_item in &pipeline.filters {
+            let single_pipe = FfmpegFilterPipeline {
+                enabled: true,
+                filters: vec![filter_item.clone()],
+            };
+            let mut single_proc = AudioFilterProcessor::with_channels(single_pipe, 48_000.0, 1);
+            for _ in 0..6 {
+                let float_input = vec![0.05f32; 480];
+                let float_output = single_proc.process_f32(&float_input);
+                assert_eq!(float_output.len(), 480);
+                let max = float_output.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
+                assert!(
+                    max <= 0.15,
+                    "Filter {} amplified quiet input (0.05) to unexpected level {}",
+                    filter_item.ffmpeg_name,
+                    max
+                );
+            }
         }
 
         // Test in-place processing
         let mut in_place_buf = vec![0.08f32; 480];
+        let mut proc = AudioFilterProcessor::with_channels(pipeline, 48_000.0, 1);
         proc.process_f32_in_place(&mut in_place_buf);
         assert_eq!(in_place_buf.len(), 480);
     }

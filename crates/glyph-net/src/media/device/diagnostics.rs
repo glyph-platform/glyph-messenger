@@ -8,7 +8,7 @@ use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
 use parking_lot::{Mutex, RwLock};
 use ringbuf::HeapRb;
-use ringbuf::traits::{Consumer, Producer, Split};
+use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use tracing::warn;
 
 use crate::error::{NetError, Result};
@@ -17,6 +17,13 @@ use crate::media::device::types::{
     MicCaptureDiagnostics, VoiceHighPassFilter, calculate_rms_level, format_audio_stream_error,
 };
 use crate::media::filters::AudioFilterProcessor;
+
+/// Low-latency period size: 10 ms at 48 kHz (480 frames).
+pub const LOW_LATENCY_PERIOD_FRAMES: u32 = 480;
+/// Maximum target lag in loopback ring buffer: ~20 ms at 48 kHz.
+pub const MAX_LOOPBACK_LATENCY_SAMPLES: usize = 960;
+/// Total capacity of the loopback ring buffer: ~80 ms at 48 kHz (3840 samples).
+pub const LOOPBACK_BUFFER_CAPACITY: usize = 3840;
 
 /// Check and verify microphone capture for a short duration, returning diagnostics.
 pub fn check_mic_capture(
@@ -139,8 +146,8 @@ pub fn start_mic_test<F>(
 where
     F: Fn(f32, bool) + Send + Sync + 'static,
 {
-    // Ring buffer for loopback: 48000 * 0.4s = 19200 samples capacity
-    let rb = HeapRb::<f32>::new(19200);
+    // Ring buffer for loopback: low-latency bounded queue (3840 samples = 80ms capacity)
+    let rb = HeapRb::<f32>::new(LOOPBACK_BUFFER_CAPACITY);
     let (prod, cons) = rb.split();
     let prod = Arc::new(Mutex::new(prod));
     let cons = Arc::new(Mutex::new(cons));
@@ -153,7 +160,7 @@ where
     let mut hp_filter = VoiceHighPassFilter::new(48000.0, 80.0);
     let on_level = Arc::new(on_level);
 
-    // 1. Build capture device
+    // 1. Build capture device (native WASAPI shared mode period, ~10ms)
     let mut in_builder = DeviceBuilder::capture();
     let mut in_builder = in_builder.f32();
     in_builder.sample_rate(SampleRate::Sr48000).capture_channels(1);
@@ -202,9 +209,10 @@ where
 
             let total_cb = total_callbacks_in.fetch_add(1, Ordering::Relaxed) + 1;
             let last_sig = last_signal_ms_in.load(Ordering::Relaxed);
-            // Flag as digital silence if at least 35 callbacks arrived (~350ms)
-            // and either no signal ever arrived or silence has lasted > 2000ms
-            let is_digital_silence = total_cb >= 35 && (last_sig == 0 || elapsed_ms.saturating_sub(last_sig) > 2000);
+            // Flag as digital silence only if at least 100 callbacks arrived (~1 sec)
+            // and NOT A SINGLE non-zero sample was ever received (last_sig == 0).
+            // Normal speech pauses after sound has been detected must NOT be flagged as digital silence.
+            let is_digital_silence = total_cb >= 100 && last_sig == 0;
 
             let mut filtered = input.to_vec();
             hp_filter.process_in_place(&mut filtered);
@@ -229,7 +237,7 @@ where
         })
         .map_err(|e| NetError::Other(format_audio_stream_error(&e.to_string())))?;
 
-    // 2. Build playback device for hearing yourself
+    // 2. Build playback device for hearing yourself (native WASAPI shared mode period, ~10ms)
     let mut out_builder = DeviceBuilder::playback();
     let mut out_builder = out_builder.f32();
     out_builder.sample_rate(SampleRate::Sr48000).playback_channels(1);
@@ -248,14 +256,39 @@ where
     let stop_out = stop.clone();
     let loopback_out = loopback.clone();
     let cons_out = cons.clone();
+    let mut was_loopback_active = false;
 
     let playback_device = out_builder.with_callback(move |_cb_dev, output: &mut [f32]| {
-        if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
+        let is_loopback = loopback_out.load(Ordering::Relaxed);
+        if stop_out.load(Ordering::Relaxed) || !is_loopback {
+            if was_loopback_active {
+                // Toggled off: clear buffer to avoid hearing stale audio if re-enabled later
+                cons_out.lock().clear();
+                was_loopback_active = false;
+            }
             output.fill(0.0);
             return;
         }
 
         let mut c = cons_out.lock();
+        if !was_loopback_active {
+            was_loopback_active = true;
+        }
+
+        let occupied = c.occupied_len();
+        // Allow a small pre-roll before starting playback so minor scheduling jitter doesn't underflow
+        if occupied < output.len() {
+            output.fill(0.0);
+            return;
+        }
+
+        // Latency control: keep queue backlog under target limit (output requested + max margin)
+        let target_max_backlog = output.len() + MAX_LOOPBACK_LATENCY_SAMPLES;
+        if occupied > target_max_backlog {
+            let excess = occupied - target_max_backlog;
+            c.skip(excess);
+        }
+
         let read = c.pop_slice(output);
         if read < output.len() {
             output[read..].fill(0.0);

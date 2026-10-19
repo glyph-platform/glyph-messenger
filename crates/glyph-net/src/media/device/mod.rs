@@ -89,6 +89,62 @@ mod tests {
     }
 
     #[test]
+    fn test_ringbuf_latency_methods() {
+        use ringbuf::HeapRb;
+        use ringbuf::traits::{Consumer, Observer, Producer, Split};
+
+        let rb = HeapRb::<f32>::new(1024);
+        let (mut prod, mut cons) = rb.split();
+
+        let input = vec![1.0f32; 500];
+        assert_eq!(prod.push_slice(&input), 500);
+        assert_eq!(cons.occupied_len(), 500);
+
+        // test skip
+        let skipped = cons.skip(300);
+        assert_eq!(skipped, 300);
+        assert_eq!(cons.occupied_len(), 200);
+
+        // test clear
+        cons.clear();
+        assert_eq!(cons.occupied_len(), 0);
+    }
+
+    #[test]
+    fn test_loopback_latency_cushion_drop() {
+        use super::diagnostics::{
+            LOOPBACK_BUFFER_CAPACITY, LOW_LATENCY_PERIOD_FRAMES, MAX_LOOPBACK_LATENCY_SAMPLES,
+        };
+        use ringbuf::HeapRb;
+        use ringbuf::traits::{Consumer, Observer, Producer, Split};
+
+        let rb = HeapRb::<f32>::new(LOOPBACK_BUFFER_CAPACITY);
+        let (mut prod, mut cons) = rb.split();
+
+        // Simulate startup accumulation of 3000 samples (~62 ms)
+        let chunk = vec![0.5f32; 3000];
+        assert_eq!(prod.push_slice(&chunk), 3000);
+        assert_eq!(cons.occupied_len(), 3000);
+
+        // First playback callback arrives asking for 480 samples
+        let output_len = LOW_LATENCY_PERIOD_FRAMES as usize; // 480
+        let target_max_backlog = output_len + MAX_LOOPBACK_LATENCY_SAMPLES; // 480 + 960 = 1440
+        let occupied = cons.occupied_len();
+        if occupied > target_max_backlog {
+            let excess = occupied - target_max_backlog;
+            cons.skip(excess);
+        }
+
+        assert_eq!(cons.occupied_len(), target_max_backlog);
+
+        let mut output = vec![0.0f32; output_len];
+        let read = cons.pop_slice(&mut output);
+        assert_eq!(read, 480);
+        // Leftover cushion is exactly MAX_LOOPBACK_LATENCY_SAMPLES (960 = 20 ms)
+        assert_eq!(cons.occupied_len(), MAX_LOOPBACK_LATENCY_SAMPLES);
+    }
+
+    #[test]
     fn test_check_mic_capture_live() {
         let diag = check_mic_capture(None, Duration::from_millis(150));
         println!("check_mic_capture result: {:?}", diag);
@@ -97,4 +153,45 @@ mod tests {
             assert_eq!(info.sample_rate, 48000);
         }
     }
+
+    #[test]
+    fn test_play_test_sound_live() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stop_clone.store(true, Ordering::Relaxed);
+        });
+        let res = play_test_sound(None, stop, None);
+        assert!(res.is_ok(), "play_test_sound failed: {:?}", res);
+    }
+
+    #[test]
+    fn test_start_mic_test_live() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        let loopback = Arc::new(AtomicBool::new(true));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            stop_clone.store(true, Ordering::Relaxed);
+        });
+        let count = Arc::new(AtomicUsize::new(0));
+        let count_cb = count.clone();
+        let pipeline = Arc::new(parking_lot::RwLock::new(glyph_protocol::FfmpegFilterPipeline::default()));
+        let res = start_mic_test(None, None, loopback, stop, Some(pipeline), move |lvl, _silence| {
+            let c = count_cb.fetch_add(1, Ordering::Relaxed) + 1;
+            assert!(lvl >= 0.0 && lvl <= 1.0, "Invalid audio level: {}", lvl);
+            if c > 5 {
+                // After warmup DC settling, quiet room level must not be pegged to 1.0
+                assert!(lvl < 0.8, "Audio level pegged to clipping ({}) in quiet room", lvl);
+            }
+        });
+        assert!(res.is_ok(), "start_mic_test failed: {:?}", res);
+        assert!(count.load(Ordering::Relaxed) > 0, "No callbacks received during mic test");
+    }
 }
+
