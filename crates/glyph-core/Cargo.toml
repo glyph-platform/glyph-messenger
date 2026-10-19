@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "Glyph session: coordinates store, crypto, and the iroh node"
 
 [dependencies]
+iroh-p2p-core.workspace = true
 async-channel.workspace = true
 dirs.workspace = true
 glyph-crypto.workspace = true

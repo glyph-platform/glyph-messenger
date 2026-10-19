@@ -108,6 +108,8 @@ impl GlyphApp {
             commands: commands.clone(),
             remote_video: None,
             stats: None,
+            is_screen_sharing: false,
+            remote_is_screen_sharing: false,
         });
 
         let prefs = crate::prefs::Preferences::global(cx);
@@ -297,6 +299,20 @@ impl GlyphApp {
                     });
                 }
             }
+            AppEvent::ScreenShareChanged { peer, active } => {
+                if let Some(active_peer) = self.store.state.call.peer()
+                    && active_peer == *peer
+                {
+                    let is_active = *active;
+                    self.store.call_model.update(cx, |m, cx| {
+                        m.remote_is_screen_sharing = is_active;
+                        if !is_active && !m.phase.is_video() && !m.is_screen_sharing {
+                            m.remote_video = None;
+                        }
+                        cx.notify();
+                    });
+                }
+            }
             AppEvent::VideoFrame { peer, width, height, rgba } => {
                 if let Some(active_peer) = self.store.state.call.peer()
                     && active_peer == *peer
@@ -319,10 +335,10 @@ impl GlyphApp {
             }
             AppEvent::Store(store_ev) => match store_ev {
                 glyph_core::StoreEvent::MessagesChanged { chat_id } => {
-                    if self.store.state.active == Some(*chat_id) {
-                        if let Ok(messages) = self.store.db.messages(*chat_id, 100) {
-                            self.store.state.messages = messages;
-                        }
+                    if self.store.state.active == Some(*chat_id)
+                        && let Ok(messages) = self.store.db.messages(*chat_id, 100)
+                    {
+                        self.store.state.messages = messages;
                     }
                     if let Ok(chats) = self.store.db.chats() {
                         self.store.state.chats = chats;
@@ -516,9 +532,14 @@ impl GlyphApp {
                             m.peer_short = peer_short;
                             m.peer_avatar = peer_avatar;
                             m.ended_message = None;
-                            if matches!(phase, CallPhase::Active { .. }) && !was_active {
+                            if !matches!(phase, CallPhase::Active { .. }) {
+                                m.is_screen_sharing = false;
+                                m.remote_is_screen_sharing = false;
+                            } else if !was_active {
                                 m.elapsed_seconds = 0;
                                 m.remote_video = None;
+                                m.is_screen_sharing = false;
+                                m.remote_is_screen_sharing = false;
                             }
                             cx.notify();
                         });
@@ -528,6 +549,8 @@ impl GlyphApp {
                             m.phase = CallPhase::Idle;
                             m.elapsed_seconds = 0;
                             m.remote_video = None;
+                            m.is_screen_sharing = false;
+                            m.remote_is_screen_sharing = false;
                             cx.notify();
                         });
                     }
@@ -1284,18 +1307,18 @@ impl GlyphApp {
             }
             AppEvent::Store(store_ev) => match store_ev {
                 glyph_core::StoreEvent::MessagesChanged { chat_id } => {
-                    if active_id == Some(*chat_id) {
-                        if let Ok(messages) = self.store.db.messages(*chat_id, 100) {
-                            self.store.state.messages = messages.clone();
-                            active_entity.update(cx, |room, cx| {
-                                room.state.messages = messages;
-                                let count = room.state.messages.len();
-                                room.scroller.update(cx, |s, cx| {
-                                    s.reset(count, cx);
-                                });
-                                cx.notify();
+                    if active_id == Some(*chat_id)
+                        && let Ok(messages) = self.store.db.messages(*chat_id, 100)
+                    {
+                        self.store.state.messages = messages.clone();
+                        active_entity.update(cx, |room, cx| {
+                            room.state.messages = messages;
+                            let count = room.state.messages.len();
+                            room.scroller.update(cx, |s, cx| {
+                                s.reset(count, cx);
                             });
-                        }
+                            cx.notify();
+                        });
                     }
                 }
                 glyph_core::StoreEvent::ChatsChanged => {

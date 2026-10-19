@@ -40,6 +40,7 @@ impl CallView {
 
         // Self-view PiP box
         let pip_box = {
+            let is_screen_sharing = model.is_screen_sharing;
             let camera_on = model.local_camera_enabled;
             v_flex()
                 .absolute()
@@ -65,15 +66,19 @@ impl CallView {
                                 .text_color(cx.theme().foreground)
                                 .child("Вы"),
                         )
-                        .child(
+                        .child(if is_screen_sharing {
+                            Icon::new(IconName::ScreenShare)
+                                .size(px(12.))
+                                .text_color(cx.theme().chart_bullish)
+                        } else {
                             Icon::new(if camera_on { IconName::Video } else { IconName::VideoOff })
                                 .size(px(12.))
                                 .text_color(if camera_on {
                                     cx.theme().chart_bullish
                                 } else {
                                     cx.theme().danger
-                                }),
-                        ),
+                                })
+                        }),
                 )
                 .child(
                     v_flex()
@@ -81,17 +86,23 @@ impl CallView {
                         .items_center()
                         .justify_center()
                         .gap_1()
-                        .child(
+                        .child(if is_screen_sharing {
+                            Icon::new(IconName::ScreenShare)
+                                .size(px(24.))
+                                .text_color(cx.theme().primary)
+                        } else {
                             Icon::new(if camera_on { IconName::Video } else { IconName::VideoOff })
                                 .size(px(24.))
                                 .text_color(if camera_on {
                                     cx.theme().primary
                                 } else {
                                     cx.theme().muted_foreground
-                                }),
-                        )
+                                })
+                        })
                         .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                            if camera_on {
+                            if is_screen_sharing {
+                                "Трансляция экрана"
+                            } else if camera_on {
                                 "Камера вкл."
                             } else {
                                 "Камера выкл."
@@ -117,6 +128,41 @@ impl CallView {
                     .items_center()
                     .justify_center()
                     .child(img(ImageSource::Render(remote_img.clone())).size_full())
+            } else if model.is_screen_sharing {
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .size(px(88.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(cx.theme().primary.opacity(0.15))
+                            .border_2()
+                            .border_color(cx.theme().primary)
+                            .child(
+                                Icon::new(IconName::ScreenShare)
+                                    .size(px(40.))
+                                    .text_color(cx.theme().primary),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_bold()
+                            .text_color(cx.theme().foreground)
+                            .child("Вы демонстрируете экран"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Собеседник видит изображение вашего рабочего стола"),
+                    )
             } else {
                 v_flex()
                     .size_full()
@@ -178,6 +224,26 @@ impl CallView {
                             .text_color(cx.theme().foreground)
                             .child(model.peer_name),
                     )
+                    .when(model.remote_is_screen_sharing, |el| {
+                        el.child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        Icon::new(IconName::ScreenShare)
+                                            .size(px(12.))
+                                            .text_color(cx.theme().primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().primary)
+                                            .child("Экран"),
+                                    ),
+                            )
+                    })
                     .when(is_active, |el| {
                         let stats_summary = if let Some(st) = &model.stats {
                             let w = st.video_rx_width.max(st.video_tx_width);
@@ -295,6 +361,33 @@ impl CallView {
                             });
                         }),
                 )
+                .child({
+                    let cmd_screen = model.commands.clone();
+                    let state_entity = self.model.clone();
+                    let is_sharing = model.is_screen_sharing;
+                    Button::new("screen-share")
+                        .outline()
+                        .icon(if is_sharing {
+                            IconName::ScreenShareOff
+                        } else {
+                            IconName::ScreenShare
+                        })
+                        .label(if is_sharing { "Остановить" } else { "Экран" })
+                        .tooltip(if is_sharing {
+                            "Остановить демонстрацию экрана"
+                        } else {
+                            "Демонстрация экрана"
+                        })
+                        .on_click(move |_, _, cx| {
+                            let next = !is_sharing;
+                            state_entity.update(cx, |m, cx| {
+                                m.is_screen_sharing = next;
+                                cx.notify();
+                            });
+                            let _ =
+                                cmd_screen.try_send(AppCommand::SetScreenShare { enabled: next });
+                        })
+                })
                 .child(
                     Button::new("video-call-filters")
                         .outline()

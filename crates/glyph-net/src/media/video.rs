@@ -564,11 +564,33 @@ impl CameraSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VideoSourceType {
+    #[default]
+    Camera,
+    Screen,
+}
+
+impl VideoSourceType {
+    pub fn is_screen(self) -> bool {
+        matches!(self, Self::Screen)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Camera => "Камера",
+            Self::Screen => "Демонстрация экрана",
+        }
+    }
+}
+
 /// Spawns the background video capture and encoding pipeline.
 pub fn spawn_video_pipeline(
     stop: Arc<AtomicBool>,
     width: usize,
     height: usize,
+    source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
+    active: Arc<AtomicBool>,
 ) -> (
     tokio::sync::mpsc::Receiver<EncodedVideoPacket>,
     Arc<AtomicBool>,
@@ -582,6 +604,9 @@ pub fn spawn_video_pipeline(
 
     std::thread::spawn(move || {
         let mut camera = CameraSource::new(width, height);
+        let mut screen = super::screen::ScreenCaptureSource::new(width, height);
+        let mut current_source = *source_type.read();
+
         let mut encoder = match VideoEncoder::new(width, height) {
             Ok(enc) => {
                 *active_encoder_clone.write() = encoder_label(enc.encoder_name()).to_string();
@@ -595,13 +620,28 @@ pub fn spawn_video_pipeline(
 
         let frame_duration = Duration::from_millis(33); // ~30 fps
         while !stop.load(Ordering::Relaxed) {
+            if !active.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+
             let start = Instant::now();
+
+            let new_source = *source_type.read();
+            if new_source != current_source {
+                current_source = new_source;
+                encoder.request_keyframe();
+            }
 
             if pli_signal_clone.swap(false, Ordering::Relaxed) {
                 encoder.request_keyframe();
             }
 
-            let rgba = camera.next_frame();
+            let rgba = match current_source {
+                VideoSourceType::Camera => camera.next_frame(),
+                VideoSourceType::Screen => screen.next_frame(),
+            };
+
             match encoder.encode_rgba(&rgba) {
                 Ok(Some(packet)) => {
                     if tx.blocking_send(packet).is_err() {

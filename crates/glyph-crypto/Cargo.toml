@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "Identity and signatures for Glyph. One Ed25519 key is both the iroh endpoint id and the application signing key."
 
 [dependencies]
+iroh-p2p-core.workspace = true
 glyph-protocol.workspace = true
 iroh-base.workspace = true
 openmls.workspace = true

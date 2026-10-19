@@ -1,5 +1,5 @@
 use anyhow::Result;
-use glyph_crypto::Identity;
+use glyph_crypto::{Identity, IdentityExt};
 use glyph_protocol::{InviteTicket, SYNC_ALPN};
 use glyph_server::{ServerDb, ServerProtocol};
 use iroh::Endpoint;

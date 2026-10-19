@@ -23,16 +23,30 @@ impl GlyphApp {
             })
             .unwrap_or_default();
 
-        let is_video = self.call.is_video();
+        let call_m = self.store.call_model.read(cx);
+        let is_local_screen = call_m.is_screen_sharing;
+        let is_remote_screen = call_m.remote_is_screen_sharing;
         let is_active = matches!(self.call, CallPhase::Active { .. });
         let is_incoming = matches!(self.call, CallPhase::Incoming { .. });
 
         let status_desc = if is_incoming {
             format!("Входящий звонок от {peer_name}")
+        } else if is_local_screen {
+            format!("Демонстрация экрана для {peer_name}")
+        } else if is_remote_screen {
+            format!("{peer_name} демонстрирует экран")
         } else if is_active {
             format!("Разговор с {peer_name}")
         } else {
             format!("Вызов {peer_name}…")
+        };
+
+        let icon_name = if is_local_screen || is_remote_screen {
+            IconName::ScreenShare
+        } else if self.call.is_video() {
+            IconName::Video
+        } else {
+            IconName::Phone
         };
 
         div()
@@ -54,11 +68,7 @@ impl GlyphApp {
                     .bg(cx.theme().popover)
                     .text_color(cx.theme().popover_foreground)
                     .shadow_lg()
-                    .child(
-                        Icon::new(if is_video { IconName::Video } else { IconName::Phone })
-                            .small()
-                            .text_color(cx.theme().primary),
-                    )
+                    .child(Icon::new(icon_name).small().text_color(cx.theme().primary))
                     .child(div().text_sm().font_medium().child(status_desc))
                     .child(
                         Button::new("focus_call_btn")

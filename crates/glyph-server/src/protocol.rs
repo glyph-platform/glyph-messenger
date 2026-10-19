@@ -1,5 +1,5 @@
 use anyhow::Result;
-use glyph_crypto::{Identity, ReplayFilter, verify_envelope_with_replay};
+use glyph_crypto::{Identity, IdentityExt, ReplayFilter, verify_envelope_with_replay};
 use glyph_protocol::{
     BlobResponse, EndpointId, KeyPackageResponse, PROTOCOL_VERSION, Payload, ServerEnvelope,
     ServerEnvelopeAck,
@@ -8,32 +8,20 @@ use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh_blobs::store::fs::FsStore;
 use std::sync::Arc;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::broadcast;
 use tracing::{debug, info, warn};
 
 use crate::db::ServerDb;
 
-pub const MAX_FRAME: usize = 16_777_216; // 16MB max batch
+pub const MAX_FRAME: usize = iroh_p2p_core::DEFAULT_MAX_FRAME_SIZE;
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, bytes: &[u8]) -> Result<()> {
-    if bytes.len() > MAX_FRAME {
-        return Err(anyhow::anyhow!("frame too large"));
-    }
-    writer.write_u32(bytes.len() as u32).await?;
-    writer.write_all(bytes).await?;
-    writer.flush().await?;
-    Ok(())
+    iroh_p2p_core::framing::write_frame(writer, bytes).await.map_err(Into::into)
 }
 
 pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>> {
-    let len = reader.read_u32().await? as usize;
-    if len == 0 || len > MAX_FRAME {
-        return Err(anyhow::anyhow!("invalid frame length {len}"));
-    }
-    let mut buf = vec![0u8; len];
-    reader.read_exact(&mut buf).await?;
-    Ok(buf)
+    iroh_p2p_core::framing::read_frame(reader, MAX_FRAME).await.map_err(Into::into)
 }
 
 #[derive(Clone)]

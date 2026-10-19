@@ -74,6 +74,7 @@ pub enum AppEvent {
     MediaReady { hash: [u8; 32], path: PathBuf },
     Call(CallPhase),
     CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
+    ScreenShareChanged { peer: EndpointId, active: bool },
     VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
     SyncStatus(glyph_sync::SyncState),
@@ -146,6 +147,9 @@ pub enum AppCommand {
     HangupCall,
     MuteCall {
         muted: bool,
+    },
+    SetScreenShare {
+        enabled: bool,
     },
     SetAudioDevices {
         input: Option<String>,

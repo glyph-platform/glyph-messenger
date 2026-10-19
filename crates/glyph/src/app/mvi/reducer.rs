@@ -207,6 +207,9 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         Intent::HangupCall => {
             effects.push(Effect::SendCommand(AppCommand::HangupCall));
         }
+        Intent::SetScreenShare { enabled } => {
+            effects.push(Effect::SendCommand(AppCommand::SetScreenShare { enabled }));
+        }
         Intent::HandleCallPhase(phase) => {
             let is_now_active = !phase.is_idle();
             state.call = phase.clone();
@@ -362,8 +365,11 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 state.messages.clear();
                 effects.push(Effect::ResetMessageScroller(0));
             }
-            AppEvent::CallStats { .. } | AppEvent::VideoFrame { .. } | AppEvent::Store(_) => {
-                // Video & stats handled directly by CallViewModel; Store events handled by reactive queries
+            AppEvent::CallStats { .. }
+            | AppEvent::VideoFrame { .. }
+            | AppEvent::ScreenShareChanged { .. }
+            | AppEvent::Store(_) => {
+                // Video, stats & screen share handled directly by CallViewModel; Store events handled by reactive queries
             }
         },
 

@@ -14,6 +14,8 @@ pub enum NetError {
     Closed,
     #[error("peer not connected")]
     NotConnected,
+    #[error("p2p: {0}")]
+    P2p(#[from] iroh_p2p_core::P2pError),
     #[error("{0}")]
     Other(String),
 }

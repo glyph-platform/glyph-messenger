@@ -26,7 +26,7 @@ use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
 use crate::media::{
     AudioDecoder, AudioEncoder, AudioFilterProcessor, JitterBuffer, JitterOutput, VideoDecoder,
-    detect_hardware_encoder_name, spawn_video_pipeline,
+    VideoSourceType, detect_hardware_encoder_name, spawn_video_pipeline,
 };
 
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -34,6 +34,7 @@ pub const FRAME_SAMPLES: usize = 320; // 20 ms
 const TAG_AUDIO_OPUS: u8 = 0x01;
 const TAG_VIDEO_FRAME: u8 = 0x02;
 const TAG_VIDEO_PLI: u8 = 0x03;
+const TAG_SCREEN_SHARE_STATE: u8 = 0x04;
 
 #[derive(Clone)]
 pub struct CallProtocol {
@@ -55,6 +56,9 @@ struct CallInner {
 struct LiveCall {
     peer: EndpointId,
     stop: Arc<AtomicBool>,
+    source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
+    video_active: Arc<AtomicBool>,
+    screen_share_tx: tokio::sync::mpsc::Sender<bool>,
 }
 
 impl std::fmt::Debug for CallProtocol {
@@ -106,6 +110,23 @@ impl CallProtocol {
         self.inner.muted.store(muted, Ordering::Relaxed);
     }
 
+    pub async fn set_screen_sharing(&self, enabled: bool) {
+        if let Some(live) = self.inner.session.lock().await.as_ref() {
+            if enabled {
+                *live.source_type.write() = VideoSourceType::Screen;
+                live.video_active.store(true, Ordering::Relaxed);
+            } else {
+                *live.source_type.write() = VideoSourceType::Camera;
+                let is_video = self.inner.active_media.read().get(&live.peer).copied()
+                    == Some(CallMedia::AudioVideo);
+                if !is_video {
+                    live.video_active.store(false, Ordering::Relaxed);
+                }
+            }
+            let _ = live.screen_share_tx.send(enabled).await;
+        }
+    }
+
     pub async fn hangup(&self) {
         self.inner.active_media.write().clear();
         if let Some(live) = self.inner.session.lock().await.take() {
@@ -146,12 +167,24 @@ impl CallProtocol {
             }
         }
         let stop = Arc::new(AtomicBool::new(false));
+        let (screen_share_tx, screen_share_rx) = tokio::sync::mpsc::channel(8);
+        let media = self.inner.active_media.read().get(&peer).copied().unwrap_or(CallMedia::Audio);
+        let video_enabled = matches!(media, CallMedia::AudioVideo);
+        let source_type = Arc::new(parking_lot::RwLock::new(VideoSourceType::Camera));
+        let video_active = Arc::new(AtomicBool::new(video_enabled));
+
         {
             let mut slot = self.inner.session.lock().await;
             if let Some(existing) = slot.take() {
                 existing.stop.store(true, Ordering::Relaxed);
             }
-            *slot = Some(LiveCall { peer, stop: stop.clone() });
+            *slot = Some(LiveCall {
+                peer,
+                stop: stop.clone(),
+                source_type: source_type.clone(),
+                video_active: video_active.clone(),
+                screen_share_tx,
+            });
         }
         let muted = self.inner.muted.clone();
         muted.store(false, Ordering::Relaxed);
@@ -159,9 +192,6 @@ impl CallProtocol {
         let session = self.inner.clone();
         let (in_dev, out_dev) = self.inner.audio_devices.read().clone();
         let media_config = self.inner.media_config.clone();
-
-        let media = self.inner.active_media.read().get(&peer).copied().unwrap_or(CallMedia::Audio);
-        let video_enabled = matches!(media, CallMedia::AudioVideo);
 
         let video_tx = self.inner.video_tx.clone();
 
@@ -178,7 +208,9 @@ impl CallProtocol {
                 in_dev,
                 out_dev,
                 media_config,
-                video_enabled,
+                source_type,
+                video_active,
+                screen_share_rx,
             )
             .await
             {
@@ -220,7 +252,9 @@ async fn pump_media(
     in_device: Option<String>,
     out_device: Option<String>,
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
-    video_enabled: bool,
+    source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
+    video_active: Arc<AtomicBool>,
+    mut screen_share_rx: tokio::sync::mpsc::Receiver<bool>,
 ) -> Result<()> {
     let media_cfg = media_config.read().clone();
     let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
@@ -234,7 +268,8 @@ async fn pump_media(
         spawn_audio(stop.clone(), muted, in_device, out_device, channels_u16);
     let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
     let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
-    let mut video_dec = if video_enabled { VideoDecoder::new().ok() } else { None };
+    let mut video_dec =
+        if video_active.load(Ordering::Relaxed) { VideoDecoder::new().ok() } else { None };
     let mut filter_proc = AudioFilterProcessor::with_channels(
         media_cfg.ffmpeg_filters.clone(),
         SAMPLE_RATE as f32,
@@ -244,12 +279,14 @@ async fn pump_media(
     let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
 
     let (video_w, video_h) = media_cfg.video_quality.dimensions();
-    let (mut video_rx, pli_signal, active_encoder_label) = if video_enabled {
-        let (rx, pli, label) = spawn_video_pipeline(stop.clone(), video_w, video_h);
-        (Some(rx), pli, label)
-    } else {
-        (None, Arc::new(AtomicBool::new(false)), Arc::new(parking_lot::RwLock::new(String::new())))
-    };
+    let (video_rx_stream, pli_signal, active_encoder_label) = spawn_video_pipeline(
+        stop.clone(),
+        video_w,
+        video_h,
+        source_type.clone(),
+        video_active.clone(),
+    );
+    let mut video_rx = Some(video_rx_stream);
 
     let mut audio_ticker = interval(Duration::from_millis(20));
     let mut stats_ticker = interval(Duration::from_millis(1000));
@@ -282,12 +319,19 @@ async fn pump_media(
                     0.0
                 };
 
-                let enc_name = if video_enabled {
+                let is_sharing_screen = source_type.read().is_screen();
+                let is_vid_active = video_active.load(Ordering::Relaxed);
+                let enc_name = if is_vid_active {
                     let name = active_encoder_label.read().clone();
-                    if name.is_empty() {
+                    let base = if name.is_empty() {
                         detect_hardware_encoder_name()
                     } else {
                         name
+                    };
+                    if is_sharing_screen {
+                        format!("{base} (Экран)")
+                    } else {
+                        base
                     }
                 } else {
                     "Disabled".to_string()
@@ -303,13 +347,13 @@ async fn pump_media(
                     audio_rx_packets_per_sec: sec_audio_rx_packets,
                     audio_rx_loss_percent: loss_pct,
                     audio_jitter_ms: 40,
-                    video_tx_enabled: video_enabled && sec_video_tx_frames > 0,
-                    video_tx_width: if video_enabled { video_w as u32 } else { 0 },
-                    video_tx_height: if video_enabled { video_h as u32 } else { 0 },
+                    video_tx_enabled: is_vid_active && sec_video_tx_frames > 0,
+                    video_tx_width: if is_vid_active { video_w as u32 } else { 0 },
+                    video_tx_height: if is_vid_active { video_h as u32 } else { 0 },
                     video_tx_fps: sec_video_tx_frames,
                     video_tx_bitrate_kbps: (sec_video_tx_bytes * 8) / 1000,
                     video_tx_encoder: enc_name,
-                    video_rx_enabled: video_enabled && sec_video_rx_frames > 0,
+                    video_rx_enabled: sec_video_rx_frames > 0,
                     video_rx_width: last_rx_w,
                     video_rx_height: last_rx_h,
                     video_rx_fps: sec_video_rx_frames,
@@ -336,6 +380,13 @@ async fn pump_media(
                     let _ = enc.set_bitrate(live_bitrate);
                 }
                 filter_proc.update_pipeline(live_cfg.ffmpeg_filters);
+            }
+
+            // Screen share toggle signal from local UI
+            Some(is_sharing) = screen_share_rx.recv() => {
+                let state_pkt = vec![TAG_SCREEN_SHARE_STATE, if is_sharing { 1 } else { 0 }];
+                let _ = write_frame(&mut send, &state_pkt).await;
+                pli_signal.store(true, Ordering::Relaxed);
             }
 
             // Audio transmit tick (every 20ms)
@@ -438,6 +489,10 @@ async fn pump_media(
                             continue;
                         }
                         match bytes[0] {
+                            TAG_SCREEN_SHARE_STATE if bytes.len() >= 2 => {
+                                let active = bytes[1] == 1;
+                                let _ = events.send(NetEvent::ScreenShareChanged { peer, active }).await;
+                            }
                             TAG_AUDIO_OPUS if bytes.len() >= 5 => {
                                 let seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
                                 let payload = bytes[5..].to_vec();
@@ -451,6 +506,9 @@ async fn pump_media(
                                 let video_data = &bytes[6..];
                                 sec_video_rx_bytes = sec_video_rx_bytes.saturating_add(bytes.len() as u32);
                                 sec_video_rx_frames = sec_video_rx_frames.saturating_add(1);
+                                if video_dec.is_none() {
+                                    video_dec = VideoDecoder::new().ok();
+                                }
                                 if let Some(dec) = video_dec.as_mut() {
                                     match dec.decode(video_data) {
                                         Ok(Some(video_frame)) => {

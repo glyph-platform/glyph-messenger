@@ -31,6 +31,8 @@ pub struct CallViewModel {
     pub commands: mpsc::Sender<AppCommand>,
     pub remote_video: Option<Arc<RenderImage>>,
     pub stats: Option<glyph_protocol::CallMediaStats>,
+    pub is_screen_sharing: bool,
+    pub remote_is_screen_sharing: bool,
 }
 
 impl CallViewModel {
@@ -95,14 +97,25 @@ impl CallView {
 
 impl Render for CallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_video = self.model.read(cx).phase.is_video();
-        let cmd = self.model.read(cx).commands.clone();
-        let phase = self.model.read(cx).phase.clone();
+        let m = self.model.read(cx);
+        let has_screen_share = m.is_screen_sharing || m.remote_is_screen_sharing;
+        let is_video = m.phase.is_video() || m.remote_video.is_some() || has_screen_share;
+        let cmd = m.commands.clone();
+        let phase = m.phase.clone();
 
-        let title_str = if is_video {
+        let title_str = if has_screen_share {
+            "GLYPH · ДЕМОНСТРАЦИЯ ЭКРАНА"
+        } else if is_video {
             "GLYPH · ВИДЕОЗВОНОК"
         } else {
             "GLYPH · АУДИОЗВОНОК"
+        };
+        let title_icon = if has_screen_share {
+            IconName::ScreenShare
+        } else if is_video {
+            IconName::Video
+        } else {
+            IconName::Phone
         };
 
         v_flex()
@@ -131,9 +144,7 @@ impl Render for CallView {
                             .px_3()
                             .gap_2()
                             .child(
-                                Icon::new(if is_video { IconName::Video } else { IconName::Phone })
-                                    .size(px(14.))
-                                    .text_color(cx.theme().primary),
+                                Icon::new(title_icon).size(px(14.)).text_color(cx.theme().primary),
                             )
                             .child(
                                 div()
@@ -157,7 +168,11 @@ pub fn open_call_window(
     cx: &mut App,
     model: Entity<CallViewModel>,
 ) -> gpui_kit::Result<WindowHandle<Root>> {
-    let is_video = model.read(cx).phase.is_video();
+    let m = model.read(cx);
+    let is_video = m.phase.is_video()
+        || m.is_screen_sharing
+        || m.remote_video.is_some()
+        || m.remote_is_screen_sharing;
     let (width, height) = if is_video { (px(760.), px(540.)) } else { (px(440.), px(540.)) };
     let bounds = Bounds::centered(None, gpui_kit::size(width, height), cx);
     let min_size = if is_video {

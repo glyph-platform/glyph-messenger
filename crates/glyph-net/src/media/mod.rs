@@ -2,6 +2,7 @@ pub mod audio;
 pub mod device;
 pub mod filters;
 pub mod jitter;
+pub mod screen;
 pub mod video;
 
 pub use audio::{
@@ -16,8 +17,9 @@ pub use device::{
 };
 pub use filters::AudioFilterProcessor;
 pub use jitter::{JitterBuffer, JitterOutput};
+pub use screen::ScreenCaptureSource;
 pub use video::{
     Av1Decoder, Av1Encoder, CameraSource, DecodedVideoFrame, EncodedVideoPacket, H264Decoder,
-    H264Encoder, VideoDecoder, VideoEncoder, detect_hardware_encoder_name, ensure_ffmpeg_init,
-    spawn_video_pipeline,
+    H264Encoder, VideoDecoder, VideoEncoder, VideoSourceType, detect_hardware_encoder_name,
+    ensure_ffmpeg_init, spawn_video_pipeline,
 };

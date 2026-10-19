@@ -12,6 +12,7 @@ pub enum NetEvent {
     CallConnected { peer: EndpointId },
     CallEnded { peer: EndpointId },
     CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
+    ScreenShareChanged { peer: EndpointId, active: bool },
     Error { message: String },
 }
 
@@ -65,6 +66,9 @@ pub enum NetCommand {
     HangupCall,
     MuteCall {
         muted: bool,
+    },
+    SetScreenShare {
+        enabled: bool,
     },
     SetAudioDevices {
         input: Option<String>,

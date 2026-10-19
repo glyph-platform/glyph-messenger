@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glyph_crypto::{Identity, ReplayFilter, verify_envelope_with_replay};
+use glyph_crypto::{Identity, IdentityExt, ReplayFilter, verify_envelope_with_replay};
 use glyph_protocol::{ALPN, EndpointId, Payload};
 use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream};

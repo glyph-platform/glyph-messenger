@@ -116,7 +116,7 @@ impl Node {
         relay_url: Option<String>,
         addrs: Vec<String>,
     ) {
-        let _ = self.peer_book.update_raw(peer, relay_url.as_deref(), &addrs);
+        let _ = self.peer_book.update_raw_strings(peer, relay_url.as_deref(), &addrs);
     }
 
     pub fn add_peer_addr(&self, addr: iroh::EndpointAddr) {
@@ -213,6 +213,10 @@ impl Node {
 
     pub async fn mute_call(&self, muted: bool) -> Result<()> {
         self.cmd_tx.send(NetCommand::MuteCall { muted }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn set_screen_share(&self, enabled: bool) -> Result<()> {
+        self.cmd_tx.send(NetCommand::SetScreenShare { enabled }).await.map_err(|_| NetError::Closed)
     }
 
     pub async fn set_audio_devices(
@@ -370,6 +374,9 @@ async fn command_loop(
             NetCommand::MuteCall { muted } => {
                 calls.set_muted(muted).await;
             }
+            NetCommand::SetScreenShare { enabled } => {
+                calls.set_screen_sharing(enabled).await;
+            }
             NetCommand::SetAudioDevices { input, output } => {
                 calls.set_audio_devices(input, output);
             }
@@ -401,6 +408,7 @@ fn dirs_fallback() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glyph_crypto::IdentityExt;
     use glyph_protocol::Payload;
 
     #[tokio::test]

@@ -51,6 +51,7 @@ pub enum Intent {
     RejectCall,
     FocusCallWindow,
     HangupCall,
+    SetScreenShare { enabled: bool },
     HandleCallPhase(CallPhase),
 
     // --- Media & Config ---

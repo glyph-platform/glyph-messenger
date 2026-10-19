@@ -14,6 +14,8 @@ pub enum ProtocolError {
     Ticket,
     #[error("utf-8: {0}")]
     Utf8(#[from] std::str::Utf8Error),
+    #[error("p2p: {0}")]
+    P2p(#[from] iroh_p2p_core::P2pError),
 }
 
 pub type Result<T> = std::result::Result<T, ProtocolError>;

@@ -1,3 +1,4 @@
+use glyph_crypto::IdentityExt;
 use glyph_protocol::{EndpointId, InviteTicket};
 use iroh::{EndpointAddr, PublicKey, RelayUrl, TransportAddr};
 
@@ -56,91 +57,7 @@ pub fn transport_addrs(addr: &EndpointAddr) -> Vec<TransportAddr> {
     addr.addrs.iter().cloned().collect()
 }
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::Arc;
-
-#[derive(Clone, Default, Debug)]
-pub struct PeerBook {
-    addrs: Arc<parking_lot::RwLock<HashMap<EndpointId, EndpointAddr>>>,
-}
-
-impl PeerBook {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Insert or update addresses for a peer.
-    pub fn update(&self, addr: EndpointAddr) {
-        let peer = glyph_id(addr.id);
-        let mut map = self.addrs.write();
-        let entry = map.entry(peer).or_insert_with(|| EndpointAddr::new(addr.id));
-        for ip in addr.ip_addrs() {
-            *entry = entry.clone().with_ip_addr(*ip);
-        }
-        for relay in addr.relay_urls() {
-            *entry = entry.clone().with_relay_url(relay.clone());
-        }
-    }
-
-    /// Update with peer ID and raw string addresses / relay url (e.g. from ContactRecord).
-    pub fn update_raw(
-        &self,
-        peer: EndpointId,
-        relay_url: Option<&str>,
-        addrs: &[String],
-    ) -> Result<()> {
-        let pubkey = iroh_id(peer)?;
-        let mut addr = EndpointAddr::new(pubkey);
-        if let Some(url) = relay_url {
-            let trimmed = url.trim();
-            if !trimmed.is_empty()
-                && let Ok(relay) = trimmed.parse::<RelayUrl>()
-            {
-                addr = addr.with_relay_url(relay);
-            }
-        }
-        for s in addrs {
-            if let Ok(ip) = s.parse::<SocketAddr>() {
-                addr = addr.with_ip_addr(ip);
-            }
-        }
-        self.update(addr);
-        Ok(())
-    }
-
-    /// Add a direct socket address for a peer (e.g. from an active connection).
-    pub fn add_ip(&self, peer: EndpointId, ip: SocketAddr) {
-        if let Ok(pubkey) = iroh_id(peer) {
-            let mut map = self.addrs.write();
-            let entry = map.entry(peer).or_insert_with(|| EndpointAddr::new(pubkey));
-            *entry = entry.clone().with_ip_addr(ip);
-        }
-    }
-
-    /// Add a relay URL for a peer.
-    pub fn add_relay(&self, peer: EndpointId, relay: RelayUrl) {
-        if let Ok(pubkey) = iroh_id(peer) {
-            let mut map = self.addrs.write();
-            let entry = map.entry(peer).or_insert_with(|| EndpointAddr::new(pubkey));
-            *entry = entry.clone().with_relay_url(relay);
-        }
-    }
-
-    /// Get known EndpointAddr for a peer, if any.
-    pub fn get(&self, peer: EndpointId) -> Option<EndpointAddr> {
-        self.addrs.read().get(&peer).cloned()
-    }
-
-    /// Get or create EndpointAddr for dialing (falls back to EndpointAddr::new(pubkey)).
-    pub fn get_or_create(&self, peer: EndpointId) -> Result<EndpointAddr> {
-        if let Some(addr) = self.get(peer) {
-            Ok(addr)
-        } else {
-            Ok(EndpointAddr::new(iroh_id(peer)?))
-        }
-    }
-}
+pub use iroh_p2p_core::PeerBook;
 
 #[cfg(test)]
 mod tests {
@@ -183,7 +100,7 @@ mod tests {
         assert_eq!(initial.ip_addrs().count(), 0);
 
         // Update raw
-        book.update_raw(
+        book.update_raw_strings(
             peer,
             Some("https://relay.example.com"),
             &["192.168.1.100:5000".to_string(), "10.0.0.1:5000".to_string()],

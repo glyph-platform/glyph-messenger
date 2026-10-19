@@ -18,6 +18,12 @@ pub enum CoreError {
     Other(String),
 }
 
+impl From<iroh_p2p_core::P2pError> for CoreError {
+    fn from(err: iroh_p2p_core::P2pError) -> Self {
+        Self::Crypto(glyph_crypto::CryptoError::from(err))
+    }
+}
+
 impl CoreError {
     pub fn is_already_running(&self) -> bool {
         match self {

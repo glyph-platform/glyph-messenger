@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use glyph_crypto::{Identity, MlsEngine, MlsPlaintext};
+use glyph_crypto::{Identity, IdentityExt, MlsEngine, MlsPlaintext};
 use glyph_net::{NetEvent, Node, NodeConfig};
 use glyph_protocol::{
     Attachment, BlobHash, CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, Payload,
@@ -469,6 +469,9 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
         NetEvent::CallStats { peer, stats } => {
             let _ = state.app_tx.send(AppEvent::CallStats { peer, stats }).await;
         }
+        NetEvent::ScreenShareChanged { peer, active } => {
+            let _ = state.app_tx.send(AppEvent::ScreenShareChanged { peer, active }).await;
+        }
         NetEvent::Error { message } => {
             let _ = state.app_tx.send(AppEvent::Error(message)).await;
         }
@@ -639,6 +642,9 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
                 let _ = state.node.mute_call(muted).await;
                 let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
+        }
+        AppCommand::SetScreenShare { enabled } => {
+            let _ = state.node.set_screen_share(enabled).await;
         }
         AppCommand::SetAudioDevices { input, output } => {
             let _ = state.node.set_audio_devices(input, output).await;

@@ -1,84 +1,19 @@
-use std::path::Path;
+pub use iroh_p2p_core::Identity;
 
 use glyph_protocol::{
     EndpointId, Envelope, InviteTicket, Payload, encode_envelope, encode_payload,
     envelope_sign_bytes, ticket_sign_bytes,
 };
-use iroh_base::{PublicKey, SecretKey, Signature};
 
-use crate::error::{CryptoError, Result};
+use crate::error::Result;
 
-/// Persistent node identity. The public key is the iroh `EndpointId`.
-#[derive(Clone)]
-pub struct Identity {
-    secret: SecretKey,
+pub trait IdentityExt {
+    fn sign_envelope(&self, payload: Payload) -> Result<(Envelope, Vec<u8>)>;
+    fn sign_ticket(&self, ticket: InviteTicket) -> Result<InviteTicket>;
 }
 
-impl Identity {
-    pub fn generate() -> Self {
-        Self { secret: SecretKey::generate() }
-    }
-
-    pub fn from_secret(secret: SecretKey) -> Self {
-        Self { secret }
-    }
-
-    pub fn load_or_create(path: &Path) -> Result<Self> {
-        if path.exists() {
-            Self::load(path)
-        } else {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let id = Self::generate();
-            id.save(path)?;
-            Ok(id)
-        }
-    }
-
-    pub fn load(path: &Path) -> Result<Self> {
-        let bytes = std::fs::read(path)?;
-        if bytes.len() != 32 {
-            return Err(CryptoError::PublicKey);
-        }
-        let mut key = [0u8; 32];
-        key.copy_from_slice(&bytes);
-        Ok(Self { secret: SecretKey::from_bytes(&key) })
-    }
-
-    pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, self.secret.to_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(path)?.permissions();
-            perms.set_mode(0o600);
-            std::fs::set_permissions(path, perms)?;
-        }
-        Ok(())
-    }
-
-    pub fn secret(&self) -> &SecretKey {
-        &self.secret
-    }
-
-    pub fn public(&self) -> PublicKey {
-        self.secret.public()
-    }
-
-    pub fn endpoint_id(&self) -> EndpointId {
-        EndpointId(*self.public().as_bytes())
-    }
-
-    pub fn sign(&self, msg: &[u8]) -> [u8; 64] {
-        let sig = self.secret.sign(msg);
-        sig.to_bytes()
-    }
-
-    pub fn sign_envelope(&self, payload: Payload) -> Result<(Envelope, Vec<u8>)> {
+impl IdentityExt for Identity {
+    fn sign_envelope(&self, payload: Payload) -> Result<(Envelope, Vec<u8>)> {
         let mut env = Envelope::unsigned(self.endpoint_id(), payload);
         let payload_bytes = encode_payload(&env.payload)?;
         let to_sign = envelope_sign_bytes(
@@ -93,11 +28,19 @@ impl Identity {
         Ok((env, packed))
     }
 
-    pub fn sign_ticket(&self, mut ticket: InviteTicket) -> Result<InviteTicket> {
+    fn sign_ticket(&self, mut ticket: InviteTicket) -> Result<InviteTicket> {
         ticket.endpoint_id = self.endpoint_id();
         ticket.signature = self.sign(&ticket_sign_bytes(&ticket));
         Ok(ticket)
     }
+}
+
+pub fn sign_envelope(identity: &Identity, payload: Payload) -> Result<(Envelope, Vec<u8>)> {
+    identity.sign_envelope(payload)
+}
+
+pub fn sign_ticket(identity: &Identity, ticket: InviteTicket) -> Result<InviteTicket> {
+    identity.sign_ticket(ticket)
 }
 
 pub fn verify_envelope(packed: &[u8]) -> Result<Envelope> {
@@ -122,9 +65,7 @@ pub fn verify_ticket(ticket: &InviteTicket) -> Result<()> {
 }
 
 pub fn verify(sender: &EndpointId, msg: &[u8], signature: &[u8; 64]) -> Result<()> {
-    let pk = PublicKey::from_bytes(sender.as_bytes()).map_err(|_| CryptoError::PublicKey)?;
-    let sig = Signature::from_bytes(signature);
-    pk.verify(msg, &sig).map_err(|_| CryptoError::Signature)
+    iroh_p2p_core::verify(sender, msg, signature).map_err(Into::into)
 }
 
 #[cfg(test)]

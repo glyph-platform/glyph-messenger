@@ -161,6 +161,8 @@ impl CallView {
             let cmd_mute = model.commands.clone();
             let cmd_hangup = model.commands.clone();
             let cmd_filters = model.commands.clone();
+            let cmd_screen = model.commands.clone();
+            let state_entity = self.model.clone();
             h_flex()
                 .gap_3()
                 .items_center()
@@ -176,6 +178,21 @@ impl CallView {
                         })
                         .on_click(move |_, _, _| {
                             let _ = cmd_mute.try_send(AppCommand::MuteCall { muted: !muted });
+                        }),
+                )
+                .child(
+                    Button::new("audio-screen-share")
+                        .outline()
+                        .icon(IconName::ScreenShare)
+                        .label("Экран")
+                        .tooltip("Начать демонстрацию экрана")
+                        .on_click(move |_, _, cx| {
+                            state_entity.update(cx, |m, cx| {
+                                m.is_screen_sharing = true;
+                                cx.notify();
+                            });
+                            let _ =
+                                cmd_screen.try_send(AppCommand::SetScreenShare { enabled: true });
                         }),
                 )
                 .child(

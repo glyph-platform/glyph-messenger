@@ -5,18 +5,12 @@ use std::str::FromStr;
 
 use crate::error::{ProtocolError, Result};
 
-pub const ENDPOINT_ID_LEN: usize = 32;
+pub use iroh_p2p_core::{ENDPOINT_ID_LEN, EndpointId, SIGNATURE_LEN};
+
 pub const CHAT_ID_LEN: usize = 32;
 pub const MESSAGE_ID_LEN: usize = 16;
 pub const NONCE_LEN: usize = 16;
 pub const HASH_LEN: usize = 32;
-pub const SIGNATURE_LEN: usize = 64;
-
-/// 32-byte iroh endpoint id / ed25519 public key.
-#[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub struct EndpointId(pub [u8; ENDPOINT_ID_LEN]);
 
 /// Deterministic 1:1 chat id, or random gossip topic for groups.
 #[derive(
@@ -38,20 +32,6 @@ pub struct CallId(pub [u8; MESSAGE_ID_LEN]);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BlobHash(pub [u8; HASH_LEN]);
-
-impl EndpointId {
-    pub fn from_slice(bytes: &[u8]) -> Result<Self> {
-        parse_fixed(bytes, "endpoint id").map(Self)
-    }
-
-    pub fn as_bytes(&self) -> &[u8; ENDPOINT_ID_LEN] {
-        &self.0
-    }
-
-    pub fn fmt_short(&self) -> String {
-        hex_prefix(&self.0, 4)
-    }
-}
 
 impl ChatId {
     pub fn from_slice(bytes: &[u8]) -> Result<Self> {
@@ -139,27 +119,6 @@ impl BlobHash {
 
     pub fn of(bytes: &[u8]) -> Self {
         Self(*blake3::hash(bytes).as_bytes())
-    }
-}
-
-impl fmt::Debug for EndpointId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "EndpointId({})", self.fmt_short())
-    }
-}
-
-impl fmt::Display for EndpointId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&hex_encode(&self.0))
-    }
-}
-
-impl FromStr for EndpointId {
-    type Err = ProtocolError;
-
-    fn from_str(s: &str) -> Result<Self> {
-        let bytes = hex_decode(s).ok_or(ProtocolError::InvalidField("endpoint id"))?;
-        Self::from_slice(&bytes)
     }
 }
 
