@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use std::collections::HashMap;
 
+use bytes::{BufMut, BytesMut};
 use glyph_protocol::{
     AudioChannelsMode, CALL_ALPN, CallMedia, CallMediaStats, EndpointId, MediaConfig,
 };
@@ -25,12 +26,12 @@ use crate::error::{NetError, Result};
 use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
 use crate::media::{
-    AudioDecoder, AudioEncoder, AudioFilterProcessor, JitterBuffer, JitterOutput, VideoDecoder,
-    VideoSourceType, detect_hardware_encoder_name, spawn_video_pipeline,
+    AudioDecoder, AudioEncoder, AudioFilterProcessor, Consumer, JitterBuffer, JitterOutput,
+    Producer, VideoDecoder, VideoSourceType, detect_hardware_encoder_name, spawn_video_pipeline,
 };
 
-pub const SAMPLE_RATE: u32 = 16_000;
-pub const FRAME_SAMPLES: usize = 320; // 20 ms
+pub const SAMPLE_RATE: u32 = 48_000;
+pub const FRAME_SAMPLES: usize = 960; // 20 ms at 48 kHz
 const TAG_AUDIO_OPUS: u8 = 0x01;
 const TAG_VIDEO_FRAME: u8 = 0x02;
 const TAG_VIDEO_PLI: u8 = 0x03;
@@ -195,10 +196,12 @@ impl CallProtocol {
 
         let video_tx = self.inner.video_tx.clone();
 
+        let conn_pump = conn.clone();
         tokio::spawn(async move {
             let _ = events.send(NetEvent::CallConnected { peer }).await;
             if let Err(err) = pump_media(
                 peer,
+                conn_pump,
                 send,
                 recv,
                 stop.clone(),
@@ -243,6 +246,7 @@ impl ProtocolHandler for CallProtocol {
 #[allow(clippy::too_many_arguments)]
 async fn pump_media(
     peer: EndpointId,
+    conn: Connection,
     mut send: SendStream,
     mut recv: RecvStream,
     stop: Arc<AtomicBool>,
@@ -264,7 +268,7 @@ async fn pump_media(
     let frame_samples = FRAME_SAMPLES * (channels_u16 as usize);
     let target_bitrate = media_cfg.audio_quality.bitrate_bps(channels_u16);
 
-    let (capture_rx, playback_tx, _audio) =
+    let (mut capture_cons, mut playback_prod, _audio) =
         spawn_audio(stop.clone(), muted, in_device, out_device, channels_u16);
     let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
     let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
@@ -292,7 +296,8 @@ async fn pump_media(
     audio_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut stats_ticker = interval(Duration::from_millis(1000));
     stats_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut audio_seq = 0u32;
+    let mut audio_seq = 0u16;
+    let mut audio_timestamp = 0u32;
     let mut has_started_audio = false;
     let mut consecutive_empty = 0usize;
 
@@ -378,10 +383,13 @@ async fn pump_media(
                 // Sync dynamic audio bitrate and ffmpeg filters if modified during call
                 let live_cfg = media_config.read().clone();
                 let live_bitrate = live_cfg.audio_quality.bitrate_bps(channels_u16);
-                if let Some(enc) = audio_enc.as_mut()
-                    && enc.bitrate_bps() != live_bitrate
-                {
-                    let _ = enc.set_bitrate(live_bitrate);
+                if let Some(enc) = audio_enc.as_mut() {
+                    if enc.bitrate_bps() != live_bitrate {
+                        let _ = enc.set_bitrate(live_bitrate);
+                    }
+                    // Adapt In-Band FEC budget to observed network packet loss
+                    let loss_int = loss_pct.round().clamp(0.0, 100.0) as u8;
+                    let _ = enc.set_packet_loss_perc(loss_int.max(10));
                 }
                 if filter_proc.pipeline() != &live_cfg.ffmpeg_filters {
                     filter_proc.update_pipeline(live_cfg.ffmpeg_filters);
@@ -397,53 +405,32 @@ async fn pump_media(
 
             // Audio transmit tick (every 20ms)
             _ = audio_ticker.tick() => {
-                let mut frames_to_send = Vec::new();
-                if let Ok(first) = capture_rx.try_recv() {
-                    frames_to_send.push(first);
-                    // If capture accumulated a burst (e.g. from Bluetooth scheduling jitter),
-                    // drain up to 2 additional frames so speech is never dropped!
-                    while frames_to_send.len() < 3 {
-                        if let Ok(next) = capture_rx.try_recv() {
-                            frames_to_send.push(next);
-                        } else {
-                            break;
-                        }
-                    }
-                } else {
-                    frames_to_send.push(vec![0i16; frame_samples]);
+                let target_samples = frame_samples;
+                let mut raw_pcm = vec![0i16; target_samples];
+                let read = capture_cons.pop_slice(&mut raw_pcm);
+                if read < target_samples {
+                    raw_pcm[read..].fill(0);
                 }
 
-                for raw_pcm in frames_to_send {
-                    let pcm = filter_proc.process(&raw_pcm);
+                let pcm = filter_proc.process(&raw_pcm);
 
-                    if let Some(enc) = audio_enc.as_mut() {
-                        if let Ok(opus_bytes) = enc.encode(&pcm) {
-                            let mut packet = Vec::with_capacity(1 + 4 + opus_bytes.len());
-                            packet.push(TAG_AUDIO_OPUS);
-                            packet.extend_from_slice(&audio_seq.to_le_bytes());
-                            packet.extend_from_slice(&opus_bytes);
-                            audio_seq = audio_seq.wrapping_add(1);
-                            sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
-                            sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
-                            if let Err(err) = write_frame(&mut send, &packet).await {
-                                debug!(%err, "audio send error");
-                                break;
-                            }
-                        }
-                    } else {
-                        // Fallback to raw PCM
-                        let mut packet = Vec::with_capacity(4 + pcm.len() * 2);
-                        packet.extend_from_slice(&audio_seq.to_le_bytes());
-                        for s in pcm {
-                            packet.extend_from_slice(&s.to_le_bytes());
-                        }
+                if let Some(enc) = audio_enc.as_mut() {
+                    let mut opus_buf = [0u8; 1275];
+                    if let Ok(encoded_len) = enc.encode_to_slice(&pcm, &mut opus_buf) {
+                        let mut dgram = BytesMut::with_capacity(7 + encoded_len);
+                        dgram.put_u8(TAG_AUDIO_OPUS);
+                        dgram.put_u16_le(audio_seq);
+                        dgram.put_u32_le(audio_timestamp);
+                        dgram.put_slice(&opus_buf[..encoded_len]);
+                        let dgram = dgram.freeze();
+
                         audio_seq = audio_seq.wrapping_add(1);
-                        sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
+                        audio_timestamp = audio_timestamp.wrapping_add(FRAME_SAMPLES as u32);
+                        sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(dgram.len() as u32);
                         sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
-                        if let Err(err) = write_frame(&mut send, &packet).await {
-                            debug!(%err, "audio send error");
-                            break;
-                        }
+
+                        // QUIC Unreliable Datagram: zero Head-of-Line blocking!
+                        let _ = conn.send_datagram(dgram);
                     }
                 }
 
@@ -455,7 +442,16 @@ async fn pump_media(
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(decoded_pcm) = dec.decode(&packet)
                         {
-                            let _ = playback_tx.try_send(decoded_pcm);
+                            let _ = playback_prod.push_slice(decoded_pcm);
+                        }
+                    }
+                    JitterOutput::Fec(next_packet) => {
+                        consecutive_empty = 0;
+                        sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
+                        if let Some(dec) = audio_dec.as_mut()
+                            && let Ok(fec_pcm) = dec.decode_fec(&next_packet)
+                        {
+                            let _ = playback_prod.push_slice(fec_pcm);
                         }
                     }
                     JitterOutput::Loss => {
@@ -464,7 +460,7 @@ async fn pump_media(
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(plc_pcm) = dec.decode_loss()
                         {
-                            let _ = playback_tx.try_send(plc_pcm);
+                            let _ = playback_prod.push_slice(plc_pcm);
                         }
                     }
                     JitterOutput::Empty => {
@@ -477,10 +473,29 @@ async fn pump_media(
                                 if let Some(dec) = audio_dec.as_mut()
                                     && let Ok(plc_pcm) = dec.decode_loss()
                                 {
-                                    let _ = playback_tx.try_send(plc_pcm);
+                                    let _ = playback_prod.push_slice(plc_pcm);
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Inbound Unreliable Datagram from peer (Audio VoIP - Zero Head-of-Line blocking)
+            dgram = conn.read_datagram() => {
+                match dgram {
+                    Ok(bytes) => {
+                        if bytes.len() >= 7 && bytes[0] == TAG_AUDIO_OPUS {
+                            let seq = u16::from_le_bytes([bytes[1], bytes[2]]) as u32;
+                            let _ts = u32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
+                            let payload = bytes.slice(7..).to_vec();
+                            sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
+                            sec_audio_rx_packets = sec_audio_rx_packets.saturating_add(1);
+                            audio_jitter.push(seq, payload);
+                        }
+                    }
+                    Err(_) => {
+                        // Connection closed or datagram error
                     }
                 }
             }
@@ -514,7 +529,7 @@ async fn pump_media(
                 }
             }
 
-            // Inbound frame from peer
+            // Inbound frame from peer on reliable bi-stream (Video & control signaling)
             frame = read_frame(&mut recv) => {
                 match frame {
                     Ok(bytes) => {
@@ -527,6 +542,7 @@ async fn pump_media(
                                 let _ = events.send(NetEvent::ScreenShareChanged { peer, active }).await;
                             }
                             TAG_AUDIO_OPUS if bytes.len() >= 5 => {
+                                // Fallback stream-based audio support
                                 let seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
                                 let payload = bytes[5..].to_vec();
                                 sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
@@ -578,7 +594,7 @@ async fn pump_media(
                                         pcm.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
                                         i += 2;
                                     }
-                                    let _ = playback_tx.try_send(pcm);
+                                    let _ = playback_prod.push_slice(&pcm);
                                 }
                             }
                         }
@@ -609,9 +625,13 @@ fn spawn_audio(
     in_device: Option<String>,
     out_device: Option<String>,
     channels: u16,
-) -> (std::sync::mpsc::Receiver<Vec<i16>>, std::sync::mpsc::SyncSender<Vec<i16>>, AudioGuard) {
-    let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(16);
-    let (play_tx, play_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(16);
+) -> (
+    glyph_media::HeapCons<i16>,
+    glyph_media::HeapProd<i16>,
+    AudioGuard,
+) {
+    let ((cap_prod, cap_cons), (play_prod, play_cons)) =
+        glyph_media::create_call_audio_buffers(channels);
     let stop_thread = stop.clone();
 
     std::thread::Builder::new()
@@ -623,8 +643,8 @@ fn spawn_audio(
                 in_device,
                 out_device,
                 channels,
-                cap_tx,
-                play_rx,
+                cap_prod,
+                play_cons,
             ) {
                 warn!(%err, "audio devices unavailable, call is silent");
                 while !stop_thread.load(Ordering::Relaxed) {
@@ -634,5 +654,5 @@ fn spawn_audio(
         })
         .ok();
 
-    (cap_rx, play_tx, AudioGuard { stop })
+    (cap_cons, play_prod, AudioGuard { stop })
 }

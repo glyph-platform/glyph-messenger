@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 pub enum JitterOutput<T> {
     /// In-order frame ready to be decoded/rendered.
     Frame(T),
-    /// Gap detected / packet loss. In audio, this triggers Opus Packet Loss Concealment (PLC).
+    /// Gap detected, but next packet is in buffer containing In-band FEC for the lost frame.
+    Fec(T),
+    /// Gap detected / packet loss without FEC available. In audio, this triggers Opus PLC.
     Loss,
     /// Not enough packets buffered yet, or buffer exhausted.
     Empty,
@@ -16,9 +18,9 @@ pub enum JitterOutput<T> {
 ///
 /// Features:
 /// - Reorders out-of-order packets.
-/// - Buffers for an initial target playout delay (e.g., 40ms) to absorb QUIC network jitter.
-/// - Detects gaps and produces `JitterOutput::Loss` so codecs can run concealment.
-/// - Drops late / stale packets.
+/// - Buffers for an initial target playout delay (e.g., 40ms) to absorb network jitter.
+/// - Detects gaps and produces `JitterOutput::Fec` or `JitterOutput::Loss`.
+/// - Drops late / stale packets and prevents buffer bloat.
 pub struct JitterBuffer<T> {
     packets: BTreeMap<u32, T>,
     next_seq: Option<u32>,
@@ -30,7 +32,7 @@ pub struct JitterBuffer<T> {
     jitter_estimate_ms: f64,
 }
 
-impl<T> JitterBuffer<T> {
+impl<T: Clone> JitterBuffer<T> {
     pub fn new(target_delay: Duration, max_capacity: usize) -> Self {
         Self {
             packets: BTreeMap::new(),
@@ -85,7 +87,7 @@ impl<T> JitterBuffer<T> {
         }
     }
 
-    /// Pop the next in-sequence frame, or report Loss if a gap occurred.
+    /// Pop the next in-sequence frame, or report Fec / Loss if a gap occurred.
     pub fn pop(&mut self) -> JitterOutput<T> {
         let Some(first_time) = self.first_packet_time else {
             return JitterOutput::Empty;
@@ -104,12 +106,20 @@ impl<T> JitterBuffer<T> {
             self.next_seq = Some(curr_seq.wrapping_add(1));
             JitterOutput::Frame(item)
         } else if !self.packets.is_empty() {
-            // There are packets in the buffer, but curr_seq is missing.
+            // Packet curr_seq is missing. Check if packet (curr_seq + 1) is already buffered!
+            let next_seq_cand = curr_seq.wrapping_add(1);
+            if let Some(next_item) = self.packets.get(&next_seq_cand).cloned() {
+                // Packet curr_seq + 1 is present and holds In-band FEC for curr_seq.
+                // Advance next_seq to next_seq_cand so next pop returns the frame itself.
+                self.next_seq = Some(next_seq_cand);
+                return JitterOutput::Fec(next_item);
+            }
+
             // Check if the lowest key is ahead of curr_seq.
             if let Some(&lowest) = self.packets.keys().next() {
                 let diff = lowest.wrapping_sub(curr_seq);
                 if diff > 0 && diff < 500 {
-                    // Packet was lost. Advance next_seq and trigger Loss.
+                    // Both curr_seq and curr_seq + 1 missing; report pure loss for PLC.
                     self.next_seq = Some(curr_seq.wrapping_add(1));
                     return JitterOutput::Loss;
                 } else if diff >= (u32::MAX / 2) {
@@ -181,14 +191,27 @@ mod tests {
     }
 
     #[test]
-    fn test_jitter_buffer_packet_loss() {
+    fn test_jitter_buffer_fec_recovery() {
         let mut jb = JitterBuffer::new(Duration::from_millis(0), 10);
         jb.push(1, "frame 1");
-        // packet 2 is lost in the network!
+        // packet 2 was lost, but packet 3 arrived!
         jb.push(3, "frame 3");
 
         assert_eq!(jb.pop(), JitterOutput::Frame("frame 1"));
-        assert_eq!(jb.pop(), JitterOutput::Loss); // Detects gap at seq 2!
-        assert_eq!(jb.pop(), JitterOutput::Frame("frame 3"));
+        assert_eq!(jb.pop(), JitterOutput::Fec("frame 3")); // Triggers FEC using frame 3!
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 3")); // Then frame 3 itself!
+    }
+
+    #[test]
+    fn test_jitter_buffer_burst_packet_loss() {
+        let mut jb = JitterBuffer::new(Duration::from_millis(0), 10);
+        jb.push(1, "frame 1");
+        // burst loss: packet 2 AND packet 3 were both lost! Only packet 4 arrived.
+        jb.push(4, "frame 4");
+
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 1"));
+        assert_eq!(jb.pop(), JitterOutput::Loss); // Packet 2: neither 2 nor 3 are present -> pure Loss!
+        assert_eq!(jb.pop(), JitterOutput::Fec("frame 4")); // Packet 3: packet 4 is present -> FEC!
+        assert_eq!(jb.pop(), JitterOutput::Frame("frame 4")); // Packet 4: Frame!
     }
 }

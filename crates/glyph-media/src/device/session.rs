@@ -1,41 +1,52 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
+use maudio::audio::performance::PerformanceProfile;
 use maudio::audio::sample_rate::SampleRate;
 use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
-use parking_lot::Mutex;
-use ringbuf::HeapRb;
-use ringbuf::traits::{Consumer, Producer, Split};
+pub use ringbuf::{HeapCons, HeapProd, HeapRb};
+pub use ringbuf::traits::{Consumer, Producer, Split};
 use tracing::{debug, warn};
 
 use crate::device::context::{find_input_device, find_output_device};
 use crate::error::{MediaError, Result};
 
-const CALL_FRAME_SAMPLES: usize = 320; // 20ms at 16000 Hz
+pub const CALL_SAMPLE_RATE: u32 = 48_000;
+pub const CALL_FRAME_SAMPLES: usize = 960; // 20ms at 48000 Hz
+
+/// Creates pre-allocated SPSC lock-free ring buffers for microphone capture and speaker playback.
+pub fn create_call_audio_buffers(channels: u16) -> ((HeapProd<i16>, HeapCons<i16>), (HeapProd<i16>, HeapCons<i16>)) {
+    let channels = channels.clamp(1, 2) as usize;
+    // Bounded capacity: 8 frames (~160ms) to ensure low latency and prevent memory bloat
+    let capacity = CALL_FRAME_SAMPLES * channels * 8;
+    let cap_rb = HeapRb::<i16>::new(capacity);
+    let play_rb = HeapRb::<i16>::new(capacity);
+    (cap_rb.split(), play_rb.split())
+}
 
 /// Runs real-time microphone capture and speaker playback for an active voice call.
+/// Guarantees lock-free and zero-allocation execution inside hardware callbacks.
 pub fn run_audio_session(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     in_device: Option<String>,
     out_device: Option<String>,
     channels: u16,
-    cap_tx: SyncSender<Vec<i16>>,
-    play_rx: Receiver<Vec<i16>>,
+    mut cap_prod: HeapProd<i16>,
+    mut play_cons: HeapCons<i16>,
 ) -> Result<()> {
     let channels = channels.clamp(1, 2);
-    let frame_samples = CALL_FRAME_SAMPLES * (channels as usize);
 
-    // 1. Setup Input (Microphone) Stream
+    // 1. Setup Input (Microphone) Stream with low-latency profile
     let mut in_builder = DeviceBuilder::capture();
     let mut in_builder = in_builder.i16();
     in_builder
-        .sample_rate(SampleRate::Sr16000)
+        .sample_rate(SampleRate::Sr48000)
         .capture_channels(channels as u32)
-        .period_size_frames(CALL_FRAME_SAMPLES as u32);
+        .period_size_frames(CALL_FRAME_SAMPLES as u32)
+        .performance_profile(PerformanceProfile::LowLatency);
 
     if let Some(ref dev_name) = in_device
         && dev_name != "default"
@@ -50,19 +61,13 @@ pub fn run_audio_session(
 
     let stop_in = stop.clone();
     let muted_in = muted.clone();
-    let cap_tx_in = cap_tx.clone();
-    let mut in_acc: Vec<i16> = Vec::with_capacity(frame_samples * 2);
 
+    // Lock-free, zero-allocation capture callback
     let capture_device = in_builder.with_callback(move |_cb_dev, input: &[i16]| {
         if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
             return;
         }
-
-        in_acc.extend_from_slice(input);
-        while in_acc.len() >= frame_samples {
-            let frame: Vec<i16> = in_acc.drain(..frame_samples).collect();
-            let _ = cap_tx_in.try_send(frame);
-        }
+        let _ = cap_prod.push_slice(input);
     });
 
     let mut capture_dev = match capture_device {
@@ -71,7 +76,7 @@ pub fn run_audio_session(
                 warn!(%err, "failed to start audio input device");
                 None
             } else {
-                debug!("audio input stream started at 16000 Hz");
+                debug!("audio input stream started at 48000 Hz");
                 Some(dev)
             }
         }
@@ -81,13 +86,14 @@ pub fn run_audio_session(
         }
     };
 
-    // 2. Setup Output (Speaker) Stream
+    // 2. Setup Output (Speaker) Stream with low-latency profile
     let mut out_builder = DeviceBuilder::playback();
     let mut out_builder = out_builder.i16();
     out_builder
-        .sample_rate(SampleRate::Sr16000)
+        .sample_rate(SampleRate::Sr48000)
         .playback_channels(channels as u32)
-        .period_size_frames(CALL_FRAME_SAMPLES as u32);
+        .period_size_frames(CALL_FRAME_SAMPLES as u32)
+        .performance_profile(PerformanceProfile::LowLatency);
 
     if let Some(ref dev_name) = out_device
         && dev_name != "default"
@@ -100,23 +106,16 @@ pub fn run_audio_session(
         }
     }
 
-    // Playback lock-free ring buffer: 16000 * 0.5s * channels
-    let rb = HeapRb::<i16>::new(8000 * (channels as usize));
-    let (prod, cons) = rb.split();
-    let prod = Arc::new(Mutex::new(prod));
-    let cons = Arc::new(Mutex::new(cons));
-
     let stop_out = stop.clone();
-    let cons_out = cons.clone();
 
+    // Lock-free, zero-allocation playback callback
     let playback_device = out_builder.with_callback(move |_cb_dev, output: &mut [i16]| {
         if stop_out.load(Ordering::Relaxed) {
             output.fill(0);
             return;
         }
 
-        let mut c = cons_out.lock();
-        let read = c.pop_slice(output);
+        let read = play_cons.pop_slice(output);
         if read < output.len() {
             output[read..].fill(0);
         }
@@ -128,7 +127,7 @@ pub fn run_audio_session(
                 warn!(%err, "failed to start audio output device");
                 None
             } else {
-                debug!("audio output stream started at 16000 Hz");
+                debug!("audio output stream started at 48000 Hz");
                 Some(dev)
             }
         }
@@ -144,11 +143,12 @@ pub fn run_audio_session(
         ));
     }
 
-    // 3. Audio pump loop
+    // 3. Monitor stream health while active
     let mut check_counter = 0usize;
     while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(50));
         check_counter = check_counter.wrapping_add(1);
-        if check_counter % 25 == 0 {
+        if check_counter % 10 == 0 {
             // Check stream health every ~500ms
             if let Some(ref dev) = capture_dev {
                 if dev.data_callback_panicked() {
@@ -170,15 +170,6 @@ pub fn run_audio_session(
                     break;
                 }
             }
-        }
-
-        match play_rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(pcm_frame) => {
-                let mut p = prod.lock();
-                let _ = p.push_slice(&pcm_frame);
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
 

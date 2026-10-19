@@ -3,16 +3,16 @@ use audiopus::packet::Packet;
 use audiopus::{Application, Error as OpusError, MutSignals, SampleRate};
 pub use audiopus::Channels;
 
-pub const OPUS_SAMPLE_RATE: u32 = 16_000;
-pub const OPUS_FRAME_SAMPLES: usize = 320; // 20ms at 16kHz
+pub const OPUS_SAMPLE_RATE: u32 = 48_000;
+pub const OPUS_FRAME_SAMPLES: usize = 960; // 20ms at 48kHz
 
 /// High-performance Opus Audio Encoder for voice and audio calls.
-/// Compresses 16 kHz raw PCM16 samples down to configurable bitrates (16k..128k bps).
+/// Compresses 48 kHz raw PCM16 samples down to configurable bitrates (16k..128k bps).
 pub struct AudioEncoder {
     encoder: Encoder,
     channels: Channels,
     bitrate_bps: i32,
-    out_buf: [u8; 1024],
+    out_buf: [u8; 1275],
 }
 
 impl AudioEncoder {
@@ -22,15 +22,27 @@ impl AudioEncoder {
 
     pub fn with_config(channels: Channels, bitrate_bps: i32) -> Result<Self, OpusError> {
         let app = if channels == Channels::Stereo { Application::Audio } else { Application::Voip };
-        let mut encoder = Encoder::new(SampleRate::Hz16000, channels, app)?;
+        let mut encoder = Encoder::new(SampleRate::Hz48000, channels, app)?;
         encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(bitrate_bps))?;
-        Ok(Self { encoder, channels, bitrate_bps, out_buf: [0u8; 1024] })
+        encoder.set_vbr(true)?;
+        encoder.set_inband_fec(true)?;
+        encoder.set_packet_loss_perc(10)?;
+        let _ = encoder.enable_dtx();
+        Ok(Self { encoder, channels, bitrate_bps, out_buf: [0u8; 1275] })
     }
 
     pub fn set_bitrate(&mut self, bitrate_bps: i32) -> Result<(), OpusError> {
         self.encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(bitrate_bps))?;
         self.bitrate_bps = bitrate_bps;
         Ok(())
+    }
+
+    pub fn set_inband_fec(&mut self, enabled: bool) -> Result<(), OpusError> {
+        self.encoder.set_inband_fec(enabled)
+    }
+
+    pub fn set_packet_loss_perc(&mut self, perc: u8) -> Result<(), OpusError> {
+        self.encoder.set_packet_loss_perc(perc)
     }
 
     pub fn channels(&self) -> Channels {
@@ -41,14 +53,20 @@ impl AudioEncoder {
         self.bitrate_bps
     }
 
-    /// Encode a 20 ms frame of PCM16 samples (320 samples for mono, 640 for stereo).
+    /// Zero-alloc encoding into a caller-supplied slice.
+    #[inline]
+    pub fn encode_to_slice(&mut self, pcm: &[i16], out: &mut [u8]) -> Result<usize, OpusError> {
+        self.encoder.encode(pcm, out)
+    }
+
+    /// Encode a 20 ms frame of PCM16 samples (960 samples for mono, 1920 for stereo).
     pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, OpusError> {
         let len = self.encoder.encode(pcm, &mut self.out_buf)?;
         Ok(self.out_buf[..len].to_vec())
     }
 }
 
-/// Opus Audio Decoder with Packet Loss Concealment (PLC).
+/// Opus Audio Decoder with Packet Loss Concealment (PLC) and In-band Forward Error Correction (FEC).
 pub struct AudioDecoder {
     decoder: Decoder,
     channels: Channels,
@@ -61,7 +79,7 @@ impl AudioDecoder {
     }
 
     pub fn with_channels(channels: Channels) -> Result<Self, OpusError> {
-        let decoder = Decoder::new(SampleRate::Hz16000, channels)?;
+        let decoder = Decoder::new(SampleRate::Hz48000, channels)?;
         let count = match channels {
             Channels::Stereo => OPUS_FRAME_SAMPLES * 2,
             _ => OPUS_FRAME_SAMPLES,
@@ -73,8 +91,8 @@ impl AudioDecoder {
         self.channels
     }
 
-    /// Decode an Opus packet into 20 ms of PCM16 samples.
-    pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<i16>, OpusError> {
+    /// Decode an Opus packet into 20 ms of PCM16 samples without allocation.
+    pub fn decode(&mut self, packet: &[u8]) -> Result<&[i16], OpusError> {
         let pkt = Packet::try_from(packet)?;
         let out = MutSignals::try_from(&mut self.out_pcm[..])?;
         let count = self.decoder.decode(Some(pkt), out, false)?;
@@ -82,18 +100,31 @@ impl AudioDecoder {
             Channels::Stereo => 2,
             _ => 1,
         };
-        Ok(self.out_pcm[..count * ch_count].to_vec())
+        Ok(&self.out_pcm[..count * ch_count])
+    }
+
+    /// Decode In-band Forward Error Correction (FEC) redundant data from the NEXT packet
+    /// to recover a lost previous frame.
+    pub fn decode_fec(&mut self, next_packet: &[u8]) -> Result<&[i16], OpusError> {
+        let pkt = Packet::try_from(next_packet)?;
+        let out = MutSignals::try_from(&mut self.out_pcm[..])?;
+        let count = self.decoder.decode(Some(pkt), out, true)?;
+        let ch_count = match self.channels {
+            Channels::Stereo => 2,
+            _ => 1,
+        };
+        Ok(&self.out_pcm[..count * ch_count])
     }
 
     /// Generate Packet Loss Concealment (PLC) audio when a packet was dropped in the network.
-    pub fn decode_loss(&mut self) -> Result<Vec<i16>, OpusError> {
+    pub fn decode_loss(&mut self) -> Result<&[i16], OpusError> {
         let out = MutSignals::try_from(&mut self.out_pcm[..])?;
         let count = self.decoder.decode(None, out, false)?;
         let ch_count = match self.channels {
             Channels::Stereo => 2,
             _ => 1,
         };
-        Ok(self.out_pcm[..count * ch_count].to_vec())
+        Ok(&self.out_pcm[..count * ch_count])
     }
 }
 
@@ -177,5 +208,27 @@ mod tests {
             OPUS_FRAME_SAMPLES,
             "PLC must synthesize exactly one frame duration"
         );
+    }
+
+    #[test]
+    fn test_opus_encode_to_slice_and_fec_recovery() {
+        let mut encoder = AudioEncoder::new().expect("encoder init");
+        let mut decoder = AudioDecoder::new().expect("decoder init");
+
+        let pcm = vec![1200i16; OPUS_FRAME_SAMPLES];
+        let mut slice_buf = [0u8; 1275];
+        let len = encoder.encode_to_slice(&pcm, &mut slice_buf).expect("encode slice");
+        assert!(len > 0);
+
+        // Feed packet 1
+        let _ = decoder.decode(&slice_buf[..len]).expect("decode frame 1");
+
+        // Encode frame 2 (with in-band FEC enabled by default)
+        let pcm2 = vec![1500i16; OPUS_FRAME_SAMPLES];
+        let len2 = encoder.encode_to_slice(&pcm2, &mut slice_buf).expect("encode slice 2");
+
+        // Recover frame 1/concealment using packet 2's FEC
+        let fec_frame = decoder.decode_fec(&slice_buf[..len2]).expect("decode fec");
+        assert_eq!(fec_frame.len(), OPUS_FRAME_SAMPLES);
     }
 }
