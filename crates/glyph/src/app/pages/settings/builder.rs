@@ -14,7 +14,8 @@ use tokio::sync::mpsc;
 use crate::app::dialogs::backup::{do_restore, open_backup_dialog};
 use crate::app::dialogs::clear_data::open_clear_data_dialog;
 use crate::app::pages::settings::audio_fields::{
-    render_media_telemetry_field, render_mic_test_field, render_output_test_field,
+    render_camera_test_field, render_media_telemetry_field, render_mic_test_field,
+    render_output_test_field,
 };
 use crate::app::pages::settings::ffmpeg_panel::render_ffmpeg_full_settings_panel;
 use crate::app::pages::settings::updater_field::render_updater_field;
@@ -435,6 +436,26 @@ pub fn settings_ui(
                                     "mic",
                                     "test",
                                     "level",
+                                ]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
+                        .title("Проверка камеры")
+                        .description("Предварительный просмотр видеосигнала и проверка работы веб-камеры.")
+                        .item(
+                            SettingItem::render(|_, _, cx| render_camera_test_field(cx))
+                                .keywords([
+                                    "камера",
+                                    "видео",
+                                    "тест",
+                                    "веб-камера",
+                                    "предпросмотр",
+                                    "camera",
+                                    "video",
+                                    "test",
+                                    "webcam",
+                                    "preview",
                                 ]),
                         ),
                 )

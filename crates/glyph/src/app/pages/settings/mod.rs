@@ -17,7 +17,7 @@ pub const PAGE_DATA: usize = 4;
 pub const PAGE_UPDATES: usize = 5;
 
 #[allow(unused_imports)]
-pub use audio_fields::MicMeterView;
+pub use audio_fields::{CameraPreviewView, MicMeterView};
 #[allow(unused_imports)]
 pub use builder::settings_ui;
 

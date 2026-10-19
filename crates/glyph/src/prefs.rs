@@ -7,7 +7,8 @@ use glyph_protocol::{
     AudioChannelsMode, AudioQualityMode, FfmpegFilterPipeline, MediaConfig, VideoQualityMode,
 };
 use gpui_kit::component::{Side, Theme, ThemeMode, WindowExt};
-use gpui_kit::{App, AppContext, Global, SharedString, Window, px};
+use gpui_kit::{App, AppContext, Global, RenderImage, SharedString, Window, px};
+use image::{Frame, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 pub const MIN_FONT: f32 = 12.0;
@@ -353,21 +354,24 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-pub use crate::app::pages::settings::MicMeterView;
+pub use crate::app::pages::settings::{CameraPreviewView, MicMeterView};
 
 #[derive(Clone)]
 pub struct AudioTestState {
     pub is_testing_output: bool,
     pub is_output_playing: bool,
     pub is_testing_mic: bool,
+    pub is_testing_camera: bool,
     pub is_call_active: bool,
     pub mic_level: f32,
     pub mic_loopback: bool,
     pub stop_output: Option<Arc<AtomicBool>>,
     pub stop_mic: Option<Arc<AtomicBool>>,
+    pub stop_camera: Option<Arc<AtomicBool>>,
     pub loopback_flag: Option<Arc<AtomicBool>>,
     pub live_filters: Option<Arc<parking_lot::RwLock<glyph_protocol::FfmpegFilterPipeline>>>,
     pub mic_meter: Option<gpui_kit::Entity<MicMeterView>>,
+    pub camera_preview: Option<gpui_kit::Entity<CameraPreviewView>>,
 }
 
 impl Default for AudioTestState {
@@ -376,14 +380,17 @@ impl Default for AudioTestState {
             is_testing_output: false,
             is_output_playing: false,
             is_testing_mic: false,
+            is_testing_camera: false,
             is_call_active: false,
             mic_level: 0.0,
             mic_loopback: false,
             stop_output: None,
             stop_mic: None,
+            stop_camera: None,
             loopback_flag: None,
             live_filters: None,
             mic_meter: None,
+            camera_preview: None,
         }
     }
 }
@@ -657,8 +664,165 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+pub fn trigger_camera_test(window: &mut Window, cx: &mut App) {
+    if AudioTestState::global(cx).is_call_active {
+        window.push_notification("Проверка камеры недоступна во время активного звонка", cx);
+        return;
+    }
+
+    let (should_return, preview_to_reset) = {
+        let state = AudioTestState::global_mut(cx);
+        if state.is_testing_camera {
+            if let Some(stop) = state.stop_camera.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            state.is_testing_camera = false;
+            (true, state.camera_preview.clone())
+        } else {
+            (false, None)
+        }
+    };
+
+    if let Some(preview) = preview_to_reset {
+        preview.update(cx, |this, cx| {
+            this.is_active = false;
+            this.preview = None;
+            cx.notify();
+        });
+    }
+
+    if should_return {
+        cx.refresh_windows();
+        return;
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let preview_entity = {
+        let state = AudioTestState::global_mut(cx);
+        state.is_testing_camera = true;
+        state.stop_camera = Some(stop.clone());
+        state.camera_preview.clone()
+    };
+
+    let video_mode = Preferences::global(cx).video_quality;
+    let (target_w, target_h) = video_mode.dimensions();
+    let (width, height) = if target_w > 1280 {
+        (1280, 720)
+    } else {
+        (target_w, target_h)
+    };
+
+    if let Some(ref preview) = preview_entity {
+        preview.update(cx, |this, cx| {
+            this.is_active = true;
+            this.width = width;
+            this.height = height;
+            this.fps = 30;
+            cx.notify();
+        });
+    }
+
+    cx.refresh_windows();
+
+    let (frame_tx, frame_rx) = async_channel::bounded::<Vec<u8>>(2);
+    let stop_thread = stop.clone();
+
+    window
+        .spawn(cx, async move |cx| {
+            let mut cx_frame = cx.clone();
+            let _rx_task = cx.spawn(async move |_| {
+                let mut last_fps_time = std::time::Instant::now();
+                let mut frame_count_for_fps: u32 = 0;
+                let mut current_fps: u32 = 30;
+                let mut last_frame_time = std::time::Instant::now();
+                let mut first_frame = true;
+
+                while let Ok(rgba) = frame_rx.recv().await {
+                    let now = std::time::Instant::now();
+                    frame_count_for_fps += 1;
+                    let fps_elapsed = now.duration_since(last_fps_time);
+                    if fps_elapsed >= Duration::from_millis(1000) {
+                        current_fps =
+                            (frame_count_for_fps as f64 / fps_elapsed.as_secs_f64()).round() as u32;
+                        frame_count_for_fps = 0;
+                        last_fps_time = now;
+                    }
+
+                    if !first_frame
+                        && now.duration_since(last_frame_time) < Duration::from_millis(30)
+                    {
+                        continue;
+                    }
+                    first_frame = false;
+                    last_frame_time = now;
+
+                    let fps = current_fps;
+                    let _ = cx_frame.update(|_window, cx| {
+                        let preview_entity = AudioTestState::global(cx).camera_preview.clone();
+                        if AudioTestState::global(cx).is_testing_camera {
+                            if let Some(preview_entity) = preview_entity {
+                                if let Some(img) =
+                                    RgbaImage::from_raw(width as u32, height as u32, rgba)
+                                {
+                                    let frame = Frame::new(img);
+                                    let render_img = RenderImage::new(vec![frame]);
+                                    preview_entity.update(cx, |this, cx| {
+                                        this.preview = Some(Arc::new(render_img));
+                                        this.is_active = true;
+                                        this.width = width;
+                                        this.height = height;
+                                        this.fps = fps;
+                                        cx.notify();
+                                    });
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+            std::thread::Builder::new()
+                .name("glyph-test-camera".into())
+                .spawn(move || {
+                    let mut camera = glyph_net::media::CameraSource::new(width, height);
+                    let frame_duration = Duration::from_millis(33); // ~30 fps
+                    while !stop_thread.load(Ordering::Relaxed) {
+                        let start = std::time::Instant::now();
+                        let rgba = camera.next_frame();
+                        let _ = frame_tx.try_send(rgba);
+                        let elapsed = start.elapsed();
+                        if elapsed < frame_duration {
+                            std::thread::sleep(frame_duration - elapsed);
+                        }
+                    }
+                    let _ = done_tx.send(());
+                })
+                .ok();
+
+            let _ = done_rx.await;
+            let _ = cx.update(|_window, cx| {
+                let preview = {
+                    let state = AudioTestState::global_mut(cx);
+                    state.is_testing_camera = false;
+                    state.stop_camera = None;
+                    state.camera_preview.clone()
+                };
+                if let Some(preview) = preview {
+                    preview.update(cx, |this, cx| {
+                        this.is_active = false;
+                        this.preview = None;
+                        cx.notify();
+                    });
+                }
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+}
+
 pub fn stop_all_audio_tests(cx: &mut App) {
-    let meter = {
+    let (meter, preview) = {
         let state = AudioTestState::global_mut(cx);
         if let Some(stop) = state.stop_output.take() {
             stop.store(true, Ordering::Relaxed);
@@ -666,18 +830,29 @@ pub fn stop_all_audio_tests(cx: &mut App) {
         if let Some(stop) = state.stop_mic.take() {
             stop.store(true, Ordering::Relaxed);
         }
+        if let Some(stop) = state.stop_camera.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         state.is_testing_output = false;
         state.is_output_playing = false;
         state.is_testing_mic = false;
+        state.is_testing_camera = false;
         state.mic_level = 0.0;
         state.loopback_flag = None;
         state.live_filters = None;
-        state.mic_meter.take()
+        (state.mic_meter.take(), state.camera_preview.clone())
     };
     if let Some(meter) = meter {
         meter.update(cx, |this, cx| {
             this.level = 0.0;
             this.is_ready = false;
+            cx.notify();
+        });
+    }
+    if let Some(preview) = preview {
+        preview.update(cx, |this, cx| {
+            this.is_active = false;
+            this.preview = None;
             cx.notify();
         });
     }
@@ -743,5 +918,15 @@ mod tests {
         let json = r#"{"server_url": "glyph1:legacy"}"#;
         let parsed: Preferences = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.server_ticket, "glyph1:legacy");
+    }
+
+    #[test]
+    fn audio_test_state_camera_defaults() {
+        let state = AudioTestState::default();
+        assert!(!state.is_testing_camera);
+        assert!(!state.is_testing_mic);
+        assert!(!state.is_testing_output);
+        assert!(state.stop_camera.is_none());
+        assert!(state.camera_preview.is_none());
     }
 }

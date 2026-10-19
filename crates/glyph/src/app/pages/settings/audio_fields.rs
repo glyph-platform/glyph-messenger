@@ -1,14 +1,17 @@
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, ImageSource, IntoElement, ParentElement, Render, RenderImage, Styled,
+    Window, div, img, prelude::*, px,
 };
 
 use crate::prefs::{
-    AudioTestState, Preferences, set_mic_loopback, trigger_mic_test, trigger_output_test,
+    AudioTestState, Preferences, set_mic_loopback, trigger_camera_test, trigger_mic_test,
+    trigger_output_test,
 };
 
 /// Visual audio volume meter component for microphone level testing.
@@ -218,6 +221,198 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
                 ),
         )
         .child(meter)
+        .into_any_element()
+}
+
+/// Camera preview viewport component for testing webcam video feed.
+pub struct CameraPreviewView {
+    pub preview: Option<Arc<RenderImage>>,
+    pub is_active: bool,
+    pub width: usize,
+    pub height: usize,
+    pub fps: u32,
+}
+
+impl Render for CameraPreviewView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let is_active = self.is_active;
+        let preview = self.preview.clone();
+        let width = self.width;
+        let height = self.height;
+        let fps = self.fps;
+
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(260.))
+                    .rounded(theme.radius_lg)
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .relative()
+                    .child(if let Some(img_render) = preview.as_ref() {
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(img(ImageSource::Render(img_render.clone())).size_full())
+                    } else if is_active {
+                        v_flex()
+                            .size_full()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::Video)
+                                    .size(px(32.))
+                                    .text_color(theme.primary),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(theme.foreground)
+                                    .child("Инициализация камеры…"),
+                            )
+                    } else {
+                        v_flex()
+                            .size_full()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::VideoOff)
+                                    .size(px(36.))
+                                    .text_color(theme.muted_foreground.opacity(0.6)),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(theme.muted_foreground)
+                                    .child("Камера выключена"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground.opacity(0.7))
+                                    .child("Нажмите «Проверить камеру», чтобы начать предпросмотр"),
+                            )
+                    })
+                    .when(is_active && preview.is_some(), |this| {
+                        this.child(
+                            h_flex()
+                                .absolute()
+                                .top(px(10.))
+                                .left(px(10.))
+                                .gap_1_5()
+                                .items_center()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(theme.background.opacity(0.85))
+                                .border_1()
+                                .border_color(theme.border.opacity(0.7))
+                                .child(
+                                    div()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(theme.chart_bullish),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(theme.foreground)
+                                        .child("В эфире"),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .absolute()
+                                .top(px(10.))
+                                .right(px(10.))
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(theme.background.opacity(0.85))
+                                .border_1()
+                                .border_color(theme.border.opacity(0.7))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(theme.muted_foreground)
+                                        .child(format!("{width}x{height} · {fps} FPS")),
+                                ),
+                        )
+                    }),
+            )
+    }
+}
+
+pub(crate) fn render_camera_test_field(cx: &mut App) -> AnyElement {
+    let (is_testing, existing_preview) = {
+        let state = AudioTestState::global(cx);
+        (state.is_testing_camera, state.camera_preview.clone())
+    };
+
+    let preview_entity = if let Some(existing) = existing_preview {
+        existing
+    } else {
+        let p = cx.new(|_| CameraPreviewView {
+            preview: None,
+            is_active: false,
+            width: 640,
+            height: 480,
+            fps: 30,
+        });
+        AudioTestState::global_mut(cx).camera_preview = Some(p.clone());
+        p
+    };
+
+    let theme = cx.theme();
+    let video_mode = Preferences::global(cx).video_quality;
+
+    v_flex()
+        .gap_3()
+        .w_full()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .child(if is_testing {
+                    Button::new("btn-stop-camera-test")
+                        .danger()
+                        .icon(IconName::VideoOff)
+                        .label("Остановить")
+                        .on_click(|_, window, cx| {
+                            trigger_camera_test(window, cx);
+                        })
+                } else {
+                    Button::new("btn-start-camera-test")
+                        .primary()
+                        .icon(IconName::Video)
+                        .label("Проверить камеру")
+                        .on_click(|_, window, cx| {
+                            trigger_camera_test(window, cx);
+                        })
+                })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("Качество: {}", video_mode.label())),
+                ),
+        )
+        .child(preview_entity)
         .into_any_element()
 }
 
