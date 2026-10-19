@@ -1,9 +1,10 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use glyph_protocol::FfmpegFilterPipeline;
 use maudio::audio::sample_rate::SampleRate;
+use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
 use parking_lot::{Mutex, RwLock};
 use ringbuf::HeapRb;
@@ -26,8 +27,22 @@ pub fn check_mic_capture(
     let mut builder = builder.f32();
     builder.sample_rate(SampleRate::Sr48000).capture_channels(1);
 
-    if let Some(dev_id) = find_input_device(input_device_name) {
-        builder.capture_device_id(&dev_id);
+    let (dev_id_opt, actual_dev_name) = if let Some(target) = input_device_name
+        && target != "default"
+        && !target.is_empty()
+    {
+        if let Some(dev_id) = find_input_device(Some(target)) {
+            (Some(dev_id), target.to_string())
+        } else {
+            warn!(requested_device = %target, "Requested input device not found, falling back to system default");
+            (None, format!("{target} (не найдено, используется по умолчанию)"))
+        }
+    } else {
+        (None, "По умолчанию (системное)".to_string())
+    };
+
+    if let Some(ref dev_id) = dev_id_opt {
+        builder.capture_device_id(dev_id);
     }
 
     let frames_count = Arc::new(AtomicUsize::new(0));
@@ -63,6 +78,16 @@ pub fn check_mic_capture(
 
     let start = std::time::Instant::now();
     while start.elapsed() < duration {
+        if device.data_callback_panicked() {
+            let _ = device.device_stop();
+            return Err(NetError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
+        }
+        if !device.is_started() {
+            let _ = device.device_stop();
+            return Err(NetError::Other(
+                "Устройство захвата неожиданно остановилось (is_started = false)".into(),
+            ));
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
     stop.store(true, Ordering::Relaxed);
@@ -76,6 +101,12 @@ pub fn check_mic_capture(
     }
 
     let peak = *peak_amp.lock();
+    if peak <= 0.0000001 {
+        return Err(NetError::Other(
+            "Микрофон открыт и передаёт кадры, но сигнал строго равен 0.0 (цифровая тишина). Проверьте настройки микрофона или переподключите устройство.".into(),
+        ));
+    }
+
     let r_samples = rms_accum.lock();
     let avg_rms = if !r_samples.is_empty() {
         r_samples.iter().sum::<f32>() / r_samples.len() as f32
@@ -83,10 +114,8 @@ pub fn check_mic_capture(
         0.0
     };
 
-    let dev_name = input_device_name.unwrap_or("По умолчанию (системное)").to_string();
-
     Ok(MicCaptureDiagnostics {
-        device_name: dev_name,
+        device_name: actual_dev_name,
         sample_rate: 48000,
         channels: 1,
         sample_format: "F32/PCM (negotiated)".to_string(),
@@ -108,7 +137,7 @@ pub fn start_mic_test<F>(
     on_level: F,
 ) -> Result<()>
 where
-    F: Fn(f32) + Send + Sync + 'static,
+    F: Fn(f32, bool) + Send + Sync + 'static,
 {
     // Ring buffer for loopback: 48000 * 0.4s = 19200 samples capacity
     let rb = HeapRb::<f32>::new(19200);
@@ -129,8 +158,15 @@ where
     let mut in_builder = in_builder.f32();
     in_builder.sample_rate(SampleRate::Sr48000).capture_channels(1);
 
-    if let Some(dev_id) = find_input_device(input_device_name) {
-        in_builder.capture_device_id(&dev_id);
+    if let Some(target) = input_device_name
+        && target != "default"
+        && !target.is_empty()
+    {
+        if let Some(dev_id) = find_input_device(Some(target)) {
+            in_builder.capture_device_id(&dev_id);
+        } else {
+            warn!(requested_device = %target, "Requested input device not found, falling back to system default");
+        }
     }
 
     let stop_in = stop.clone();
@@ -139,24 +175,52 @@ where
     let on_level_in = on_level.clone();
     let filters_in = filters.clone();
 
+    let total_callbacks = Arc::new(AtomicUsize::new(0));
+    let total_callbacks_in = total_callbacks.clone();
+    let last_signal_ms = Arc::new(AtomicU64::new(0));
+    let last_signal_ms_in = last_signal_ms.clone();
+    let start_instant = std::time::Instant::now();
+
     let mut capture_device = in_builder
         .with_callback(move |_cb_dev, input: &[f32]| {
             if stop_in.load(Ordering::Relaxed) {
                 return;
             }
 
+            let mut raw_peak = 0.0f32;
+            for &s in input {
+                let abs = s.abs();
+                if abs > raw_peak {
+                    raw_peak = abs;
+                }
+            }
+
+            let elapsed_ms = start_instant.elapsed().as_millis() as u64;
+            if raw_peak > 0.000001 {
+                last_signal_ms_in.store(elapsed_ms, Ordering::Relaxed);
+            }
+
+            let total_cb = total_callbacks_in.fetch_add(1, Ordering::Relaxed) + 1;
+            let last_sig = last_signal_ms_in.load(Ordering::Relaxed);
+            // Flag as digital silence if at least 35 callbacks arrived (~350ms)
+            // and either no signal ever arrived or silence has lasted > 2000ms
+            let is_digital_silence = total_cb >= 35 && (last_sig == 0 || elapsed_ms.saturating_sub(last_sig) > 2000);
+
             let mut filtered = input.to_vec();
             hp_filter.process_in_place(&mut filtered);
 
             if let Some(ref mut proc) = filter_proc {
                 if let Some(ref live_pipeline) = filters_in {
-                    proc.update_pipeline(live_pipeline.read().clone());
+                    let guard = live_pipeline.read();
+                    if proc.pipeline() != &*guard {
+                        proc.update_pipeline(guard.clone());
+                    }
                 }
                 filtered = proc.process_f32(&filtered);
             }
 
             let level = calculate_rms_level(&filtered);
-            on_level_in(level);
+            on_level_in(level, is_digital_silence);
 
             if loopback_in.load(Ordering::Relaxed) {
                 let mut p = prod_in.lock();
@@ -170,8 +234,15 @@ where
     let mut out_builder = out_builder.f32();
     out_builder.sample_rate(SampleRate::Sr48000).playback_channels(1);
 
-    if let Some(dev_id) = find_output_device(output_device_name) {
-        out_builder.playback_device_id(&dev_id);
+    if let Some(target) = output_device_name
+        && target != "default"
+        && !target.is_empty()
+    {
+        if let Some(dev_id) = find_output_device(Some(target)) {
+            out_builder.playback_device_id(&dev_id);
+        } else {
+            warn!(requested_device = %target, "Requested loopback output device not found, falling back to system default");
+        }
     }
 
     let stop_out = stop.clone();
@@ -210,7 +281,48 @@ where
         }
     };
 
+    let start_time = std::time::Instant::now();
+    let mut checked_initial_frames = false;
+    let mut last_cb_count = 0;
+    let mut last_progress_time = std::time::Instant::now();
+
     while !stop.load(Ordering::Relaxed) {
+        if capture_device.data_callback_panicked() {
+            let _ = capture_device.device_stop();
+            return Err(NetError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
+        }
+
+        if !capture_device.is_started() {
+            let _ = capture_device.device_stop();
+            return Err(NetError::Other(
+                "Устройство захвата звука неожиданно остановилось (is_started = false). Проверьте подключение микрофона.".into(),
+            ));
+        }
+
+        let cur_cb_count = total_callbacks.load(Ordering::Relaxed);
+        if cur_cb_count != last_cb_count {
+            last_cb_count = cur_cb_count;
+            last_progress_time = std::time::Instant::now();
+        }
+
+        let elapsed = start_time.elapsed();
+        if !checked_initial_frames && elapsed >= Duration::from_millis(600) {
+            checked_initial_frames = true;
+            if cur_cb_count == 0 {
+                let _ = capture_device.device_stop();
+                return Err(NetError::Other(
+                    "Аудиопоток не поступает с микрофона (0 кадров за 600 мс). Проверьте переключатель Mute и разрешения Windows.".into(),
+                ));
+            }
+        }
+
+        if checked_initial_frames && last_progress_time.elapsed() >= Duration::from_millis(800) {
+            let _ = capture_device.device_stop();
+            return Err(NetError::Other(
+                "Поток аудиоданных с микрофона прервался (нет кадров > 800 мс)".into(),
+            ));
+        }
+
         std::thread::sleep(Duration::from_millis(30));
     }
 

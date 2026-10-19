@@ -15,6 +15,7 @@ use crate::prefs::{
 pub struct MicMeterView {
     pub level: f32,
     pub is_ready: bool,
+    pub is_digital_silence: bool,
 }
 
 impl Render for MicMeterView {
@@ -23,6 +24,7 @@ impl Render for MicMeterView {
         let theme = cx.theme();
         let is_testing = AudioTestState::global(cx).is_testing_mic;
         let is_ready = self.is_ready && is_testing;
+        let is_silence = self.is_digital_silence && is_ready;
 
         v_flex()
             .gap_1()
@@ -34,17 +36,21 @@ impl Render for MicMeterView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(if is_testing {
+                            .text_color(if is_silence {
+                                theme.warning
+                            } else if is_testing {
                                 theme.foreground
                             } else {
                                 theme.muted_foreground
                             })
                             .child(if !is_testing {
                                 "Уровень сигнала:"
-                            } else if is_ready {
-                                "Говорите в микрофон:"
-                            } else {
+                            } else if !is_ready {
                                 "Подключение микрофона…"
+                            } else if is_silence {
+                                "Микрофон отдаёт тишину (0.0):"
+                            } else {
+                                "Говорите в микрофон:"
                             }),
                     )
                     .child(
@@ -53,6 +59,8 @@ impl Render for MicMeterView {
                             .font_medium()
                             .text_color(if !is_testing || !is_ready {
                                 theme.muted_foreground
+                            } else if is_silence {
+                                theme.warning
                             } else if level > 0.85 {
                                 theme.danger
                             } else if level > 0.05 {
@@ -62,6 +70,8 @@ impl Render for MicMeterView {
                             })
                             .child(if is_testing && !is_ready {
                                 "⋯".to_string()
+                            } else if is_silence {
+                                "0% (тишина)".to_string()
                             } else {
                                 format!("{:.0}%", level * 100.0)
                             }),
@@ -154,7 +164,11 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
     let meter = if let Some(existing) = existing_meter {
         existing
     } else {
-        let m = cx.new(|_| MicMeterView { level, is_ready: false });
+        let m = cx.new(|_| MicMeterView {
+            level,
+            is_ready: false,
+            is_digital_silence: false,
+        });
         AudioTestState::global_mut(cx).mic_meter = Some(m.clone());
         m
     };

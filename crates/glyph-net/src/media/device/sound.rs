@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use maudio::audio::sample_rate::SampleRate;
+use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
+use tracing::warn;
 
 use crate::error::{NetError, Result};
 use crate::media::device::context::find_output_device;
@@ -30,8 +32,15 @@ pub fn play_decoded_samples(
     let mut builder = builder.f32();
     builder.sample_rate(sr).playback_channels(channels as u32);
 
-    if let Some(dev_id) = find_output_device(device_name) {
-        builder.playback_device_id(&dev_id);
+    if let Some(target) = device_name
+        && target != "default"
+        && !target.is_empty()
+    {
+        if let Some(dev_id) = find_output_device(Some(target)) {
+            builder.playback_device_id(&dev_id);
+        } else {
+            warn!(target_device = %target, "Requested output device not found, falling back to system default");
+        }
     }
 
     let samples_arc = Arc::new(samples.to_vec());
@@ -69,12 +78,48 @@ pub fn play_decoded_samples(
         on_started();
     }
 
+    let mut last_pos = 0;
+    let mut last_progress_time = std::time::Instant::now();
+
     while !stop.load(Ordering::Relaxed) {
-        if play_pos.load(Ordering::Relaxed) >= samples_arc.len() {
+        if device.data_callback_panicked() {
+            let _ = device.device_stop();
+            return Err(NetError::Other(
+                "Аудиоустройство вывода вызвало сбой (callback panic)".into(),
+            ));
+        }
+
+        if !device.is_started() {
+            let _ = device.device_stop();
+            return Err(NetError::Other(
+                "Устройство вывода неожиданно остановилось (is_started = false). Проверьте подключение наушников/колонок.".into(),
+            ));
+        }
+
+        let current_pos = play_pos.load(Ordering::Relaxed);
+        if current_pos >= samples_arc.len() {
             // Give hardware buffer a short moment to flush out the last frames
             std::thread::sleep(Duration::from_millis(50));
             break;
         }
+
+        if current_pos != last_pos {
+            last_pos = current_pos;
+            last_progress_time = std::time::Instant::now();
+        } else {
+            let timeout = if current_pos == 0 {
+                Duration::from_millis(600)
+            } else {
+                Duration::from_millis(350)
+            };
+            if last_progress_time.elapsed() >= timeout {
+                let _ = device.device_stop();
+                return Err(NetError::Other(
+                    "Устройство вывода перестало воспроизводить звук (stalled). Проверьте аудиоустройство в системе.".into(),
+                ));
+            }
+        }
+
         std::thread::sleep(Duration::from_millis(15));
     }
 

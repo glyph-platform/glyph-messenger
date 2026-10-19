@@ -68,6 +68,9 @@ impl AudioFilterProcessor {
     }
 
     pub fn update_pipeline(&mut self, pipeline: FfmpegFilterPipeline) {
+        if self.pipeline == pipeline {
+            return;
+        }
         self.pipeline = pipeline;
         self.output_fifo.clear();
         self.ffmpeg_graph =

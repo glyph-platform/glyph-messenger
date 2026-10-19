@@ -1,6 +1,7 @@
 use maudio::context::{Context, ContextBuilder, ContextOps, EnumerateControl};
 use maudio::device::device_id::DeviceId;
 use maudio::device::device_type::DeviceType;
+use tracing::warn;
 
 use crate::media::device::types::AudioDeviceInfo;
 
@@ -87,6 +88,9 @@ pub fn find_input_device(name: Option<&str>) -> Option<DeviceId> {
         }
         EnumerateControl::Continue
     });
+    if found_id.is_none() {
+        warn!(target_device = %target, "Audio capture device not found by name");
+    }
     found_id
 }
 
@@ -106,5 +110,8 @@ pub fn find_output_device(name: Option<&str>) -> Option<DeviceId> {
         }
         EnumerateControl::Continue
     });
+    if found_id.is_none() {
+        warn!(target_device = %target, "Audio playback device not found by name");
+    }
     found_id
 }

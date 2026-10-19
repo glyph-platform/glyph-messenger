@@ -558,6 +558,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
         meter.update(cx, |this, cx| {
             this.level = 0.0;
             this.is_ready = false;
+            this.is_digital_silence = false;
             cx.notify();
         });
     }
@@ -575,7 +576,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
     let in_name = if input_dev == "default" { None } else { Some(input_dev) };
     let out_name = if output_dev == "default" { None } else { Some(output_dev) };
 
-    let (level_tx, level_rx) = async_channel::bounded::<f32>(16);
+    let (level_tx, level_rx) = async_channel::bounded::<(f32, bool)>(16);
     let stop_thread = stop.clone();
 
     window
@@ -584,7 +585,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
             let _rx_task = cx.spawn(async move |_| {
                 let mut last_update = std::time::Instant::now();
                 let mut first_received = false;
-                while let Ok(level) = level_rx.recv().await {
+                while let Ok((level, is_silence)) = level_rx.recv().await {
                     let now = std::time::Instant::now();
                     if !first_received
                         || now.duration_since(last_update) >= Duration::from_millis(35)
@@ -599,6 +600,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                                     meter.update(cx, |this, cx| {
                                         this.level = level;
                                         this.is_ready = true;
+                                        this.is_digital_silence = is_silence;
                                         cx.notify();
                                     });
                                 }
@@ -619,8 +621,8 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                         loopback_flag,
                         stop_thread,
                         Some(live_filters_clone),
-                        move |lvl| {
-                            let _ = level_tx.try_send(lvl);
+                        move |lvl, is_silence| {
+                            let _ = level_tx.try_send((lvl, is_silence));
                         },
                     );
                     let _ = done_tx.send(res);
@@ -642,6 +644,7 @@ pub fn trigger_mic_test(window: &mut Window, cx: &mut App) {
                     meter.update(cx, |this, cx| {
                         this.level = 0.0;
                         this.is_ready = false;
+                        this.is_digital_silence = false;
                         cx.notify();
                     });
                 }

@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 use maudio::audio::sample_rate::SampleRate;
+use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
 use parking_lot::Mutex;
 use ringbuf::HeapRb;
@@ -37,9 +38,14 @@ pub fn run_audio_session(
         .period_size_frames(CALL_FRAME_SAMPLES as u32);
 
     if let Some(ref dev_name) = in_device
-        && let Some(dev_id) = find_input_device(Some(dev_name))
+        && dev_name != "default"
+        && !dev_name.is_empty()
     {
-        in_builder.capture_device_id(&dev_id);
+        if let Some(dev_id) = find_input_device(Some(dev_name)) {
+            in_builder.capture_device_id(&dev_id);
+        } else {
+            warn!(requested_device = %dev_name, "Audio input device not found, falling back to system default");
+        }
     }
 
     let stop_in = stop.clone();
@@ -84,9 +90,14 @@ pub fn run_audio_session(
         .period_size_frames(CALL_FRAME_SAMPLES as u32);
 
     if let Some(ref dev_name) = out_device
-        && let Some(dev_id) = find_output_device(Some(dev_name))
+        && dev_name != "default"
+        && !dev_name.is_empty()
     {
-        out_builder.playback_device_id(&dev_id);
+        if let Some(dev_id) = find_output_device(Some(dev_name)) {
+            out_builder.playback_device_id(&dev_id);
+        } else {
+            warn!(requested_device = %dev_name, "Audio output device not found, falling back to system default");
+        }
     }
 
     // Playback lock-free ring buffer: 16000 * 0.5s * channels
@@ -134,7 +145,33 @@ pub fn run_audio_session(
     }
 
     // 3. Audio pump loop
+    let mut check_counter = 0usize;
     while !stop.load(Ordering::Relaxed) {
+        check_counter = check_counter.wrapping_add(1);
+        if check_counter % 25 == 0 {
+            // Check stream health every ~500ms
+            if let Some(ref dev) = capture_dev {
+                if dev.data_callback_panicked() {
+                    warn!("Audio capture callback panicked during call session");
+                    break;
+                }
+                if !dev.is_started() {
+                    warn!("Audio capture device stopped unexpectedly (is_started = false)");
+                    break;
+                }
+            }
+            if let Some(ref dev) = playback_dev {
+                if dev.data_callback_panicked() {
+                    warn!("Audio playback callback panicked during call session");
+                    break;
+                }
+                if !dev.is_started() {
+                    warn!("Audio playback device stopped unexpectedly (is_started = false)");
+                    break;
+                }
+            }
+        }
+
         match play_rx.recv_timeout(Duration::from_millis(20)) {
             Ok(pcm_frame) => {
                 let mut p = prod.lock();
