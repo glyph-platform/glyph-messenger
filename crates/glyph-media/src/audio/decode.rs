@@ -1,19 +1,12 @@
 use crate::error::{MediaError, Result};
 use crate::video::ensure_ffmpeg_init;
 
-/// Decodes any audio file (MP3, OGG, FLAC, WAV, AAC, Opus, etc.) using FFmpeg
-/// and resamples it to the requested sample rate and channel count.
-/// Returns normalized `f32` PCM audio samples.
-pub fn decode_audio_file<P: AsRef<std::path::Path>>(
-    path: P,
+/// Decodes an open FFmpeg audio input context to normalized `f32` PCM audio samples.
+fn decode_audio_context(
+    mut ictx: ffmpeg_next::format::context::Input,
     target_sample_rate: u32,
     target_channels: u16,
 ) -> Result<Vec<f32>> {
-    ensure_ffmpeg_init();
-    let mut ictx = ffmpeg_next::format::input(&path).map_err(|e| {
-        MediaError::Other(format!("failed to open audio file {:?}: {e}", path.as_ref()))
-    })?;
-
     let input_stream = ictx
         .streams()
         .best(ffmpeg_next::media::Type::Audio)
@@ -118,24 +111,34 @@ pub fn decode_audio_file<P: AsRef<std::path::Path>>(
     Ok(samples)
 }
 
-/// Decodes in-memory audio bytes (MP3, OGG, WAV, etc.) using FFmpeg.
+/// Decodes any audio file (MP3, OGG, FLAC, WAV, AAC, Opus, etc.) using FFmpeg
+/// and resamples it to the requested sample rate and channel count.
+/// Returns normalized `f32` PCM audio samples.
+pub fn decode_audio_file<P: AsRef<std::path::Path>>(
+    path: P,
+    target_sample_rate: u32,
+    target_channels: u16,
+) -> Result<Vec<f32>> {
+    ensure_ffmpeg_init();
+    let ictx = ffmpeg_next::format::input(&path).map_err(|e| {
+        MediaError::Other(format!("failed to open audio file {:?}: {e}", path.as_ref()))
+    })?;
+    decode_audio_context(ictx, target_sample_rate, target_channels)
+}
+
+/// Decodes in-memory audio bytes (MP3, OGG, WAV, etc.) in RAM using FFmpeg StreamIo without disk I/O.
 pub fn decode_audio_bytes(
     bytes: &[u8],
     target_sample_rate: u32,
     target_channels: u16,
 ) -> Result<Vec<f32>> {
-    let temp_dir = std::env::temp_dir();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp_path = temp_dir.join(format!("glyph_audio_{}_{}.tmp", std::process::id(), nanos));
-    std::fs::write(&temp_path, bytes)
-        .map_err(|e| MediaError::Other(format!("failed to write temp audio file: {e}")))?;
-
-    let res = decode_audio_file(&temp_path, target_sample_rate, target_channels);
-    let _ = std::fs::remove_file(&temp_path);
-    res
+    ensure_ffmpeg_init();
+    let cursor = std::io::Cursor::new(bytes.to_vec());
+    let stream_io = ffmpeg_next::format::context::StreamIo::from_read_seek(cursor)
+        .map_err(|e| MediaError::Other(format!("failed to create in-memory StreamIo: {e}")))?;
+    let ictx = ffmpeg_next::format::input_from_stream(stream_io, None, None)
+        .map_err(|e| MediaError::Other(format!("failed to open in-memory audio stream: {e}")))?;
+    decode_audio_context(ictx, target_sample_rate, target_channels)
 }
 
 #[cfg(test)]
