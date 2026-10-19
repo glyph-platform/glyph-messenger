@@ -358,7 +358,6 @@ impl Render for SidebarFeature {
         };
 
         let user_card = self.render_user_card(cx);
-        let nav_bar = self.render_sidebar_nav_bar(cx);
 
         v_flex()
             .id("chats-sidebar")
@@ -376,22 +375,15 @@ impl Render for SidebarFeature {
                     .child(list_content),
             )
             .child(
-                v_flex()
+                div()
                     .w_full()
                     .flex_shrink_0()
+                    .px_2()
+                    .py_1p5()
                     .border_t_1()
-                    .border_color(cx.theme().border.opacity(0.5))
+                    .border_color(cx.theme().border)
                     .bg(cx.theme().tokens.sidebar)
-                    .child(div().w_full().px_2().py_1p5().child(nav_bar))
-                    .child(
-                        div()
-                            .w_full()
-                            .px_2()
-                            .py_1p5()
-                            .border_t_1()
-                            .border_color(cx.theme().border.opacity(0.3))
-                            .child(user_card),
-                    ),
+                    .child(user_card),
             )
             .into_any_element()
     }

@@ -71,12 +71,15 @@ impl SidebarFeature {
                 )
         };
 
+        let nav_bar = self.render_sidebar_nav_bar(cx);
+
         v_flex()
             .w_full()
-            .p_3()
-            .gap_2_5()
+            .px_3()
+            .py_2p5()
+            .gap_2()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.5))
+            .border_color(cx.theme().border)
             .child(
                 h_flex()
                     .w_full()
@@ -91,6 +94,7 @@ impl SidebarFeature {
                     )
                     .child(action_buttons),
             )
+            .child(nav_bar)
             .child(Input::new(&self.search).small().cleanable(true).prefix(
                 Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
             ))

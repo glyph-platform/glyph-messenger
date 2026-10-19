@@ -218,6 +218,7 @@ impl SidebarFeature {
                                             })
                                             .truncate()
                                             .flex_1()
+                                            .min_w_0()
                                             .child(clean_title),
                                     )
                                     .when(!time_str.is_empty(), |el| {
@@ -240,6 +241,7 @@ impl SidebarFeature {
                                             .text_xs()
                                             .truncate()
                                             .flex_1()
+                                            .min_w_0()
                                             .when(is_preview_typing, |s| {
                                                 s.text_color(cx.theme().primary).font_medium()
                                             })

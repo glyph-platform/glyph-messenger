@@ -176,6 +176,7 @@ impl SidebarFeature {
                                     .font_medium()
                                     .text_color(cx.theme().foreground)
                                     .truncate()
+                                    .min_w_0()
                                     .child(name),
                             )
                             .child(
@@ -183,6 +184,7 @@ impl SidebarFeature {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .truncate()
+                                    .min_w_0()
                                     .child(subtitle),
                             ),
                     )
