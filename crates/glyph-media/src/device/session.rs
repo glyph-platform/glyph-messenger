@@ -11,8 +11,8 @@ use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Producer, Split};
 use tracing::{debug, warn};
 
-use crate::error::{NetError, Result};
-use crate::media::device::context::{find_input_device, find_output_device};
+use crate::device::context::{find_input_device, find_output_device};
+use crate::error::{MediaError, Result};
 
 const CALL_FRAME_SAMPLES: usize = 320; // 20ms at 16000 Hz
 
@@ -139,7 +139,7 @@ pub fn run_audio_session(
     };
 
     if capture_dev.is_none() && playback_dev.is_none() {
-        return Err(NetError::Other(
+        return Err(MediaError::Other(
             "both audio input and output streams failed to initialize".into(),
         ));
     }

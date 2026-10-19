@@ -5,6 +5,7 @@ members = [
     "crates/glyph-crypto",
     "crates/glyph-store",
     "crates/glyph-net",
+    "crates/glyph-media",
     "crates/glyph-core",
     "crates/glyph",
     "crates/glyph-sync",
@@ -26,6 +27,7 @@ glyph-protocol = { path = "crates/glyph-protocol" }
 glyph-crypto = { path = "crates/glyph-crypto" }
 glyph-store = { path = "crates/glyph-store" }
 glyph-net = { path = "crates/glyph-net" }
+glyph-media = { path = "crates/glyph-media" }
 glyph-core = { path = "crates/glyph-core" }
 glyph-sync = { path = "crates/glyph-sync" }
 glyph-server = { path = "crates/glyph-server" }

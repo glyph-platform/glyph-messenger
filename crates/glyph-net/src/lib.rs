@@ -14,7 +14,7 @@ mod error;
 mod events;
 pub mod framing;
 mod gossip;
-pub mod media;
+pub use glyph_media as media;
 mod node;
 
 pub use addr::{

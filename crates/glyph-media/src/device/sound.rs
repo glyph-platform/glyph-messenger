@@ -8,9 +8,9 @@ use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
 use tracing::warn;
 
-use crate::error::{NetError, Result};
-use crate::media::device::context::find_output_device;
-use crate::media::device::types::generate_test_chime;
+use crate::device::context::find_output_device;
+use crate::device::types::generate_test_chime;
+use crate::error::{MediaError, Result};
 
 /// Play a slice of decoded F32 PCM samples on an output device.
 pub fn play_decoded_samples(
@@ -68,11 +68,11 @@ pub fn play_decoded_samples(
             }
             play_pos_cb.store(pos, Ordering::Relaxed);
         })
-        .map_err(|e| NetError::Other(format!("Failed to build playback device: {e}")))?;
+        .map_err(|e| MediaError::Other(format!("Failed to build playback device: {e}")))?;
 
     device
         .device_start()
-        .map_err(|e| NetError::Other(format!("Failed to start playback device: {e}")))?;
+        .map_err(|e| MediaError::Other(format!("Failed to start playback device: {e}")))?;
 
     if let Some(on_started) = on_started {
         on_started();
@@ -84,14 +84,14 @@ pub fn play_decoded_samples(
     while !stop.load(Ordering::Relaxed) {
         if device.data_callback_panicked() {
             let _ = device.device_stop();
-            return Err(NetError::Other(
+            return Err(MediaError::Other(
                 "Аудиоустройство вывода вызвало сбой (callback panic)".into(),
             ));
         }
 
         if !device.is_started() {
             let _ = device.device_stop();
-            return Err(NetError::Other(
+            return Err(MediaError::Other(
                 "Устройство вывода неожиданно остановилось (is_started = false). Проверьте подключение наушников/колонок.".into(),
             ));
         }
@@ -114,7 +114,7 @@ pub fn play_decoded_samples(
             };
             if last_progress_time.elapsed() >= timeout {
                 let _ = device.device_stop();
-                return Err(NetError::Other(
+                return Err(MediaError::Other(
                     "Устройство вывода перестало воспроизводить звук (stalled). Проверьте аудиоустройство в системе.".into(),
                 ));
             }
@@ -146,7 +146,7 @@ pub fn play_audio_file<P: AsRef<Path>>(
     stop: Arc<AtomicBool>,
     on_started: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<()> {
-    let samples = crate::media::audio::decode_audio_file(path, sample_rate, channels)?;
+    let samples = crate::audio::decode_audio_file(path, sample_rate, channels)?;
     play_decoded_samples(device_name, &samples, sample_rate, channels, stop, on_started)
 }
 
@@ -159,6 +159,6 @@ pub fn play_audio_bytes(
     stop: Arc<AtomicBool>,
     on_started: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<()> {
-    let samples = crate::media::audio::decode_audio_bytes(bytes, sample_rate, channels)?;
+    let samples = crate::audio::decode_audio_bytes(bytes, sample_rate, channels)?;
     play_decoded_samples(device_name, &samples, sample_rate, channels, stop, on_started)
 }

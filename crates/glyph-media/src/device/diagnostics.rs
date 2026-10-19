@@ -11,12 +11,10 @@ use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use tracing::warn;
 
-use crate::error::{NetError, Result};
-use crate::media::device::context::{find_input_device, find_output_device};
-use crate::media::device::types::{
-    MicCaptureDiagnostics, VoiceHighPassFilter, calculate_rms_level, format_audio_stream_error,
-};
-use crate::media::filters::AudioFilterProcessor;
+use crate::audio::{AudioFilterProcessor, VoiceHighPassFilter, calculate_rms_level};
+use crate::device::context::{find_input_device, find_output_device};
+use crate::device::types::{MicCaptureDiagnostics, format_audio_stream_error};
+use crate::error::{MediaError, Result};
 
 /// Low-latency period size: 10 ms at 48 kHz (480 frames).
 pub const LOW_LATENCY_PERIOD_FRAMES: u32 = 480;
@@ -77,21 +75,21 @@ pub fn check_mic_capture(
             let rms = calculate_rms_level(input);
             rms_cb.lock().push(rms);
         })
-        .map_err(|e| NetError::Other(format_audio_stream_error(&e.to_string())))?;
+        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
 
     device
         .device_start()
-        .map_err(|e| NetError::Other(format_audio_stream_error(&e.to_string())))?;
+        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
 
     let start = std::time::Instant::now();
     while start.elapsed() < duration {
         if device.data_callback_panicked() {
             let _ = device.device_stop();
-            return Err(NetError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
+            return Err(MediaError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
         }
         if !device.is_started() {
             let _ = device.device_stop();
-            return Err(NetError::Other(
+            return Err(MediaError::Other(
                 "Устройство захвата неожиданно остановилось (is_started = false)".into(),
             ));
         }
@@ -102,14 +100,14 @@ pub fn check_mic_capture(
 
     let total_frames = frames_count.load(Ordering::Relaxed);
     if total_frames == 0 {
-        return Err(NetError::Other(
+        return Err(MediaError::Other(
             "Микрофон открыт, но звуковой поток не поступает от драйвера (0 кадров). Проверьте переключатель Mute на микрофоне и доступ в Windows.".into(),
         ));
     }
 
     let peak = *peak_amp.lock();
     if peak <= 0.0000001 {
-        return Err(NetError::Other(
+        return Err(MediaError::Other(
             "Микрофон открыт и передаёт кадры, но сигнал строго равен 0.0 (цифровая тишина). Проверьте настройки микрофона или переподключите устройство.".into(),
         ));
     }
@@ -235,7 +233,7 @@ where
                 let _ = p.push_slice(&filtered);
             }
         })
-        .map_err(|e| NetError::Other(format_audio_stream_error(&e.to_string())))?;
+        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
 
     // 2. Build playback device for hearing yourself (native WASAPI shared mode period, ~10ms)
     let mut out_builder = DeviceBuilder::playback();
@@ -297,7 +295,7 @@ where
 
     capture_device
         .device_start()
-        .map_err(|e| NetError::Other(format_audio_stream_error(&e.to_string())))?;
+        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
 
     let mut play_dev = match playback_device {
         Ok(mut dev) => {
@@ -322,12 +320,12 @@ where
     while !stop.load(Ordering::Relaxed) {
         if capture_device.data_callback_panicked() {
             let _ = capture_device.device_stop();
-            return Err(NetError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
+            return Err(MediaError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
         }
 
         if !capture_device.is_started() {
             let _ = capture_device.device_stop();
-            return Err(NetError::Other(
+            return Err(MediaError::Other(
                 "Устройство захвата звука неожиданно остановилось (is_started = false). Проверьте подключение микрофона.".into(),
             ));
         }
@@ -343,7 +341,7 @@ where
             checked_initial_frames = true;
             if cur_cb_count == 0 {
                 let _ = capture_device.device_stop();
-                return Err(NetError::Other(
+                return Err(MediaError::Other(
                     "Аудиопоток не поступает с микрофона (0 кадров за 600 мс). Проверьте переключатель Mute и разрешения Windows.".into(),
                 ));
             }
@@ -351,7 +349,7 @@ where
 
         if checked_initial_frames && last_progress_time.elapsed() >= Duration::from_millis(800) {
             let _ = capture_device.device_stop();
-            return Err(NetError::Other(
+            return Err(MediaError::Other(
                 "Поток аудиоданных с микрофона прервался (нет кадров > 800 мс)".into(),
             ));
         }

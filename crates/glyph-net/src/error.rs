@@ -16,6 +16,8 @@ pub enum NetError {
     NotConnected,
     #[error("p2p: {0}")]
     P2p(#[from] iroh_p2p_core::P2pError),
+    #[error("media: {0}")]
+    Media(#[from] glyph_media::MediaError),
     #[error("{0}")]
     Other(String),
 }

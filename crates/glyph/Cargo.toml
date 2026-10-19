@@ -15,6 +15,7 @@ anyhow.workspace = true
 async-channel.workspace = true
 dirs.workspace = true
 glyph-core.workspace = true
+glyph-media.workspace = true
 glyph-net.workspace = true
 glyph-protocol.workspace = true
 glyph-sync.workspace = true

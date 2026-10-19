@@ -272,7 +272,7 @@ pub struct FfmpegAudioGraph {
 
 impl FfmpegAudioGraph {
     pub fn new(pipeline: &FfmpegFilterPipeline, sample_rate: u32, channels: u16) -> Option<Self> {
-        crate::media::ensure_ffmpeg_init();
+        crate::video::ensure_ffmpeg_init();
         if !pipeline.enabled || pipeline.filters.is_empty() {
             return None;
         }

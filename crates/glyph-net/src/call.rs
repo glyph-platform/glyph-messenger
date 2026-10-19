@@ -259,7 +259,7 @@ async fn pump_media(
     let media_cfg = media_config.read().clone();
     let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
     let opus_channels =
-        if is_stereo { audiopus::Channels::Stereo } else { audiopus::Channels::Mono };
+        if is_stereo { glyph_media::Channels::Stereo } else { glyph_media::Channels::Mono };
     let channels_u16: u16 = if is_stereo { 2 } else { 1 };
     let frame_samples = FRAME_SAMPLES * (channels_u16 as usize);
     let target_bitrate = media_cfg.audio_quality.bitrate_bps(channels_u16);

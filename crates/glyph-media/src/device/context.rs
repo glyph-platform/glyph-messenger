@@ -3,7 +3,7 @@ use maudio::device::device_id::DeviceId;
 use maudio::device::device_type::DeviceType;
 use tracing::warn;
 
-use crate::media::device::types::AudioDeviceInfo;
+use crate::device::types::AudioDeviceInfo;
 
 /// Create a new maudio context.
 pub fn get_audio_context() -> Option<Context> {

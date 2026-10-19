@@ -175,11 +175,18 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
         let loopback = Arc::new(AtomicBool::new(true));
+        let count = Arc::new(AtomicUsize::new(0));
+        let count_stopper = count.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(250));
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(10) {
+                if count_stopper.load(Ordering::Relaxed) >= 5 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
             stop_clone.store(true, Ordering::Relaxed);
         });
-        let count = Arc::new(AtomicUsize::new(0));
         let count_cb = count.clone();
         let pipeline = Arc::new(parking_lot::RwLock::new(glyph_protocol::FfmpegFilterPipeline::default()));
         let res = start_mic_test(None, None, loopback, stop, Some(pipeline), move |lvl, _silence| {
@@ -190,6 +197,7 @@ mod tests {
                 assert!(lvl < 0.8, "Audio level pegged to clipping ({}) in quiet room", lvl);
             }
         });
+        println!("start_mic_test returned: {:?}", res);
         assert!(res.is_ok(), "start_mic_test failed: {:?}", res);
         assert!(count.load(Ordering::Relaxed) > 0, "No callbacks received during mic test");
     }
