@@ -289,8 +289,12 @@ async fn pump_media(
     let mut video_rx = Some(video_rx_stream);
 
     let mut audio_ticker = interval(Duration::from_millis(20));
+    audio_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut stats_ticker = interval(Duration::from_millis(1000));
+    stats_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut audio_seq = 0u32;
+    let mut has_started_audio = false;
+    let mut consecutive_empty = 0usize;
 
     let mut sec_audio_tx_bytes: u32 = 0;
     let mut sec_audio_tx_packets: u32 = 0;
@@ -346,7 +350,7 @@ async fn pump_media(
                     audio_rx_channels: channels_u16 as u8,
                     audio_rx_packets_per_sec: sec_audio_rx_packets,
                     audio_rx_loss_percent: loss_pct,
-                    audio_jitter_ms: 40,
+                    audio_jitter_ms: audio_jitter.jitter_ms(),
                     video_tx_enabled: is_vid_active && sec_video_tx_frames > 0,
                     video_tx_width: if is_vid_active { video_w as u32 } else { 0 },
                     video_tx_height: if is_vid_active { video_h as u32 } else { 0 },
@@ -379,7 +383,9 @@ async fn pump_media(
                 {
                     let _ = enc.set_bitrate(live_bitrate);
                 }
-                filter_proc.update_pipeline(live_cfg.ffmpeg_filters);
+                if filter_proc.pipeline() != &live_cfg.ffmpeg_filters {
+                    filter_proc.update_pipeline(live_cfg.ffmpeg_filters);
+                }
             }
 
             // Screen share toggle signal from local UI
@@ -391,28 +397,46 @@ async fn pump_media(
 
             // Audio transmit tick (every 20ms)
             _ = audio_ticker.tick() => {
-                let mut raw_pcm = match capture_rx.try_recv() {
-                    Ok(frame) => frame,
-                    Err(_) => vec![0i16; frame_samples],
-                };
-                // If capture buffer accumulated a backlog (e.g. from scheduling jitter),
-                // catch up to the latest real-time frame so latency does not build up.
-                let mut skipped = 0;
-                while let Ok(fresher) = capture_rx.try_recv() {
-                    raw_pcm = fresher;
-                    skipped += 1;
-                    if skipped >= 4 {
-                        break;
+                let mut frames_to_send = Vec::new();
+                if let Ok(first) = capture_rx.try_recv() {
+                    frames_to_send.push(first);
+                    // If capture accumulated a burst (e.g. from Bluetooth scheduling jitter),
+                    // drain up to 2 additional frames so speech is never dropped!
+                    while frames_to_send.len() < 3 {
+                        if let Ok(next) = capture_rx.try_recv() {
+                            frames_to_send.push(next);
+                        } else {
+                            break;
+                        }
                     }
+                } else {
+                    frames_to_send.push(vec![0i16; frame_samples]);
                 }
-                let pcm = filter_proc.process(&raw_pcm);
 
-                if let Some(enc) = audio_enc.as_mut() {
-                    if let Ok(opus_bytes) = enc.encode(&pcm) {
-                        let mut packet = Vec::with_capacity(1 + 4 + opus_bytes.len());
-                        packet.push(TAG_AUDIO_OPUS);
+                for raw_pcm in frames_to_send {
+                    let pcm = filter_proc.process(&raw_pcm);
+
+                    if let Some(enc) = audio_enc.as_mut() {
+                        if let Ok(opus_bytes) = enc.encode(&pcm) {
+                            let mut packet = Vec::with_capacity(1 + 4 + opus_bytes.len());
+                            packet.push(TAG_AUDIO_OPUS);
+                            packet.extend_from_slice(&audio_seq.to_le_bytes());
+                            packet.extend_from_slice(&opus_bytes);
+                            audio_seq = audio_seq.wrapping_add(1);
+                            sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
+                            sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
+                            if let Err(err) = write_frame(&mut send, &packet).await {
+                                debug!(%err, "audio send error");
+                                break;
+                            }
+                        }
+                    } else {
+                        // Fallback to raw PCM
+                        let mut packet = Vec::with_capacity(4 + pcm.len() * 2);
                         packet.extend_from_slice(&audio_seq.to_le_bytes());
-                        packet.extend_from_slice(&opus_bytes);
+                        for s in pcm {
+                            packet.extend_from_slice(&s.to_le_bytes());
+                        }
                         audio_seq = audio_seq.wrapping_add(1);
                         sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
                         sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
@@ -421,25 +445,13 @@ async fn pump_media(
                             break;
                         }
                     }
-                } else {
-                    // Fallback to raw PCM
-                    let mut packet = Vec::with_capacity(4 + pcm.len() * 2);
-                    packet.extend_from_slice(&audio_seq.to_le_bytes());
-                    for s in pcm {
-                        packet.extend_from_slice(&s.to_le_bytes());
-                    }
-                    audio_seq = audio_seq.wrapping_add(1);
-                    sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(packet.len() as u32);
-                    sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
-                    if let Err(err) = write_frame(&mut send, &packet).await {
-                        debug!(%err, "audio send error");
-                        break;
-                    }
                 }
 
                 // Audio playout from JitterBuffer
                 match audio_jitter.pop() {
                     JitterOutput::Frame(packet) => {
+                        has_started_audio = true;
+                        consecutive_empty = 0;
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(decoded_pcm) = dec.decode(&packet)
                         {
@@ -447,6 +459,7 @@ async fn pump_media(
                         }
                     }
                     JitterOutput::Loss => {
+                        consecutive_empty = 0;
                         sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
                         if let Some(dec) = audio_dec.as_mut()
                             && let Ok(plc_pcm) = dec.decode_loss()
@@ -454,7 +467,21 @@ async fn pump_media(
                             let _ = playback_tx.try_send(plc_pcm);
                         }
                     }
-                    JitterOutput::Empty => {}
+                    JitterOutput::Empty => {
+                        if has_started_audio {
+                            consecutive_empty += 1;
+                            // For up to 3 consecutive missed frames (60ms), conceal loss with Opus PLC
+                            // so the playback buffer doesn't starve to silence
+                            if consecutive_empty <= 3 {
+                                sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
+                                if let Some(dec) = audio_dec.as_mut()
+                                    && let Ok(plc_pcm) = dec.decode_loss()
+                                {
+                                    let _ = playback_tx.try_send(plc_pcm);
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -466,17 +493,23 @@ async fn pump_media(
                     std::future::pending().await
                 }
             } => {
-                if let Some(pkt) = video_pkt {
-                    let mut packet = Vec::with_capacity(1 + 4 + 1 + pkt.data.len());
-                    packet.push(TAG_VIDEO_FRAME);
-                    packet.extend_from_slice(&pkt.seq.to_le_bytes());
-                    packet.push(if pkt.is_keyframe { 1 } else { 0 });
-                    packet.extend_from_slice(&pkt.data);
-                    sec_video_tx_bytes = sec_video_tx_bytes.saturating_add(packet.len() as u32);
-                    sec_video_tx_frames = sec_video_tx_frames.saturating_add(1);
-                    if let Err(err) = write_frame(&mut send, &packet).await {
-                        debug!(%err, "video send error");
-                        break;
+                match video_pkt {
+                    Some(pkt) => {
+                        let mut packet = Vec::with_capacity(1 + 4 + 1 + pkt.data.len());
+                        packet.push(TAG_VIDEO_FRAME);
+                        packet.extend_from_slice(&pkt.seq.to_le_bytes());
+                        packet.push(if pkt.is_keyframe { 1 } else { 0 });
+                        packet.extend_from_slice(&pkt.data);
+                        sec_video_tx_bytes = sec_video_tx_bytes.saturating_add(packet.len() as u32);
+                        sec_video_tx_frames = sec_video_tx_frames.saturating_add(1);
+                        if let Err(err) = write_frame(&mut send, &packet).await {
+                            debug!(%err, "video send error");
+                            break;
+                        }
+                    }
+                    None => {
+                        // Channel closed (encoder stopped/failed). Disarm branch to avoid 100% CPU spin.
+                        video_rx = None;
                     }
                 }
             }
@@ -577,8 +610,8 @@ fn spawn_audio(
     out_device: Option<String>,
     channels: u16,
 ) -> (std::sync::mpsc::Receiver<Vec<i16>>, std::sync::mpsc::SyncSender<Vec<i16>>, AudioGuard) {
-    let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
-    let (play_tx, play_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
+    let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(16);
+    let (play_tx, play_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(16);
     let stop_thread = stop.clone();
 
     std::thread::Builder::new()

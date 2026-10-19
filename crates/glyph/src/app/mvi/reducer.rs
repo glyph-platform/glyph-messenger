@@ -35,6 +35,9 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             }
         }
         Intent::SwitchPage(page) => {
+            if state.current_page == AppPage::Settings && page != AppPage::Settings {
+                effects.push(Effect::StopAudioTests);
+            }
             state.previous_page = Some(state.current_page);
             state.current_page = page;
         }

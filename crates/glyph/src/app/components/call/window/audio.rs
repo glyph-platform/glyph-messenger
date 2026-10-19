@@ -91,16 +91,35 @@ impl CallView {
         };
 
         let soundwave = if is_active && !muted {
+            let t = model.elapsed_seconds as f32;
+            let h1 = 6.0 + (t * 2.1).sin().abs() * 12.0;
+            let h2 = 8.0 + (t * 2.7 + 1.0).sin().abs() * 14.0;
+            let h3 = 10.0 + (t * 1.9 + 2.0).sin().abs() * 12.0;
+            let h4 = 8.0 + (t * 2.5 + 3.0).sin().abs() * 14.0;
+            let h5 = 6.0 + (t * 2.2 + 4.0).sin().abs() * 12.0;
+            let h6 = 5.0 + (t * 1.8 + 5.0).sin().abs() * 10.0;
+
             h_flex()
                 .gap_1()
                 .items_center()
                 .h(px(24.))
-                .child(div().w(px(3.)).h(px(8.)).rounded_full().bg(cx.theme().primary))
-                .child(div().w(px(3.)).h(px(18.)).rounded_full().bg(cx.theme().primary))
-                .child(div().w(px(3.)).h(px(12.)).rounded_full().bg(cx.theme().primary))
-                .child(div().w(px(3.)).h(px(22.)).rounded_full().bg(cx.theme().primary))
-                .child(div().w(px(3.)).h(px(16.)).rounded_full().bg(cx.theme().primary))
-                .child(div().w(px(3.)).h(px(6.)).rounded_full().bg(cx.theme().primary))
+                .child(div().w(px(3.)).h(px(h1)).rounded_full().bg(cx.theme().primary))
+                .child(div().w(px(3.)).h(px(h2)).rounded_full().bg(cx.theme().primary))
+                .child(div().w(px(3.)).h(px(h3)).rounded_full().bg(cx.theme().primary))
+                .child(div().w(px(3.)).h(px(h4)).rounded_full().bg(cx.theme().primary))
+                .child(div().w(px(3.)).h(px(h5)).rounded_full().bg(cx.theme().primary))
+                .child(div().w(px(3.)).h(px(h6)).rounded_full().bg(cx.theme().primary))
+        } else if is_active && muted {
+            h_flex()
+                .gap_1()
+                .items_center()
+                .h(px(24.))
+                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
+                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
+                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
+                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
+                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
+                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
         } else {
             h_flex().h(px(24.))
         };
@@ -239,12 +258,18 @@ impl CallView {
             } else {
                 let default_kbps =
                     (prefs.audio_quality.bitrate_bps(channels_mode.channels()) / 1000) as u32;
-                (default_kbps, 0.0, 40)
+                (default_kbps, 0.0, 0)
             };
 
             let channels_label = match channels_mode {
                 glyph_protocol::AudioChannelsMode::Stereo => "Стерео (2 кан.)",
                 _ => "Моно (1 кан.)",
+            };
+
+            let mic_label = if prefs.audio_input_device == "default" {
+                "по умолчанию".to_string()
+            } else {
+                prefs.audio_input_device.clone()
             };
 
             v_flex()
@@ -305,14 +330,26 @@ impl CallView {
                         ),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(if prefs.ffmpeg_filters.enabled {
-                            cx.theme().primary
-                        } else {
-                            cx.theme().muted_foreground
-                        })
-                        .child(format!("FFmpeg: {filter_desc}")),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if prefs.ffmpeg_filters.enabled {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().muted_foreground
+                                })
+                                .child(format!("FFmpeg: {filter_desc}")),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("Микрофон: {mic_label}")),
+                        ),
                 )
         } else {
             v_flex()

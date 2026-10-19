@@ -25,6 +25,9 @@ pub struct JitterBuffer<T> {
     target_delay: Duration,
     first_packet_time: Option<Instant>,
     max_capacity: usize,
+    last_arrival: Option<Instant>,
+    last_nominal_seq: Option<u32>,
+    jitter_estimate_ms: f64,
 }
 
 impl<T> JitterBuffer<T> {
@@ -35,14 +38,30 @@ impl<T> JitterBuffer<T> {
             target_delay,
             first_packet_time: None,
             max_capacity,
+            last_arrival: None,
+            last_nominal_seq: None,
+            jitter_estimate_ms: 0.0,
         }
     }
 
     /// Push a packet into the jitter buffer with its sequence number.
     pub fn push(&mut self, seq: u32, item: T) {
+        let now = Instant::now();
         if self.first_packet_time.is_none() {
-            self.first_packet_time = Some(Instant::now());
+            self.first_packet_time = Some(now);
         }
+
+        if let (Some(last_arr), Some(last_seq)) = (self.last_arrival, self.last_nominal_seq) {
+            let seq_diff = seq.wrapping_sub(last_seq);
+            if seq_diff > 0 && seq_diff < 500 {
+                let nominal_ms = (seq_diff as f64) * 20.0;
+                let actual_ms = now.duration_since(last_arr).as_secs_f64() * 1000.0;
+                let d = (actual_ms - nominal_ms).abs();
+                self.jitter_estimate_ms += (d - self.jitter_estimate_ms) / 16.0;
+            }
+        }
+        self.last_arrival = Some(now);
+        self.last_nominal_seq = Some(seq);
 
         if let Some(next) = self.next_seq {
             // Check if packet is stale/late: seq is before next_seq
@@ -113,6 +132,14 @@ impl<T> JitterBuffer<T> {
         self.packets.clear();
         self.next_seq = None;
         self.first_packet_time = None;
+        self.last_arrival = None;
+        self.last_nominal_seq = None;
+        self.jitter_estimate_ms = 0.0;
+    }
+
+    /// Returns estimated network arrival jitter in milliseconds (RFC 3550).
+    pub fn jitter_ms(&self) -> u32 {
+        self.jitter_estimate_ms.round().clamp(0.0, 500.0) as u32
     }
 
     pub fn len(&self) -> usize {
