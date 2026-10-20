@@ -22,9 +22,7 @@ pub fn create_float_wave_format(sample_rate: u32, channels: u16) -> WAVEFORMATEX
             wBitsPerSample: bits_per_sample,
             cbSize: 22,
         },
-        Samples: WAVEFORMATEXTENSIBLE_0 {
-            wValidBitsPerSample: bits_per_sample,
-        },
+        Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: bits_per_sample },
         dwChannelMask: channel_mask,
         SubFormat: KSDATAFORMAT_SUBTYPE_IEEE_FLOAT,
     }

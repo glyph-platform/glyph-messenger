@@ -3,22 +3,22 @@ use crate::device::types::AudioDeviceInfo;
 
 /// List all available audio input devices (microphones) with user-friendly names.
 pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
-    default_backend()
-        .list_input_devices()
-        .unwrap_or_else(|_| vec![AudioDeviceInfo {
+    default_backend().list_input_devices().unwrap_or_else(|_| {
+        vec![AudioDeviceInfo {
             id: "default".to_string(),
             name: "По умолчанию (системное)".to_string(),
-        }])
+        }]
+    })
 }
 
 /// List all available audio output devices (speakers / headphones) with user-friendly names.
 pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
-    default_backend()
-        .list_output_devices()
-        .unwrap_or_else(|_| vec![AudioDeviceInfo {
+    default_backend().list_output_devices().unwrap_or_else(|_| {
+        vec![AudioDeviceInfo {
             id: "default".to_string(),
             name: "По умолчанию (системное)".to_string(),
-        }])
+        }]
+    })
 }
 
 /// Find an input device by id.

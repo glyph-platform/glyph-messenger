@@ -74,7 +74,8 @@ impl WasapiCaptureStream {
                     }
                 };
 
-                let (is_muted, volume) = crate::device::backends::wasapi::devices::get_device_volume_info(&device);
+                let (is_muted, volume) =
+                    crate::device::backends::wasapi::devices::get_device_volume_info(&device);
                 debug!(muted = is_muted, volume = volume, "WASAPI capture device volume info");
 
                 let client: IAudioClient = match unsafe { device.Activate(CLSCTX_ALL, None) } {
@@ -96,15 +97,16 @@ impl WasapiCaptureStream {
                     let mix_tag = pwfx.wFormatTag;
                     debug!(
                         mix_channels,
-                        mix_rate,
-                        mix_bits,
-                        mix_tag,
-                        "WASAPI engine native mix format"
+                        mix_rate, mix_bits, mix_tag, "WASAPI engine native mix format"
                     );
                     if mix_channels > 0 {
                         dev_channels = mix_channels;
                     }
-                    unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(mix_format as *const _ as *const std::ffi::c_void)); }
+                    unsafe {
+                        windows::Win32::System::Com::CoTaskMemFree(Some(
+                            mix_format as *const _ as *const std::ffi::c_void,
+                        ));
+                    }
                 }
 
                 let wave_format = create_float_wave_format(config.sample_rate, dev_channels);
@@ -142,7 +144,9 @@ impl WasapiCaptureStream {
                 };
 
                 if let Err(err) = unsafe { client.SetEventHandle(event) } {
-                    unsafe { let _ = CloseHandle(event); }
+                    unsafe {
+                        let _ = CloseHandle(event);
+                    }
                     let _ = init_tx.send(Err(MediaError::Other(format!(
                         "WASAPI IAudioClient::SetEventHandle failed: {err}"
                     ))));
@@ -152,7 +156,9 @@ impl WasapiCaptureStream {
                 let capture: IAudioCaptureClient = match unsafe { client.GetService() } {
                     Ok(c) => c,
                     Err(err) => {
-                        unsafe { let _ = CloseHandle(event); }
+                        unsafe {
+                            let _ = CloseHandle(event);
+                        }
                         let _ = init_tx.send(Err(MediaError::Other(format!(
                             "Failed to get IAudioCaptureClient service: {err}"
                         ))));
@@ -161,7 +167,9 @@ impl WasapiCaptureStream {
                 };
 
                 if let Err(err) = unsafe { client.Start() } {
-                    unsafe { let _ = CloseHandle(event); }
+                    unsafe {
+                        let _ = CloseHandle(event);
+                    }
                     let _ = init_tx.send(Err(MediaError::Other(format!(
                         "Failed to start WASAPI capture stream: {err}"
                     ))));
@@ -170,7 +178,11 @@ impl WasapiCaptureStream {
 
                 active_thread.store(true, Ordering::Relaxed);
                 let _ = init_tx.send(Ok(()));
-                debug!(sample_rate = config.sample_rate, channels = config.channels, "WASAPI capture stream started");
+                debug!(
+                    sample_rate = config.sample_rate,
+                    channels = config.channels,
+                    "WASAPI capture stream started"
+                );
 
                 // Real-time event-driven capture loop
                 while !stop_thread.load(Ordering::Relaxed) {
@@ -192,7 +204,8 @@ impl WasapiCaptureStream {
                                     break;
                                 }
 
-                                let is_silent_flag = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
+                                let is_silent_flag =
+                                    (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
                                 let out_samples = (num_frames * (config.channels as u32)) as usize;
                                 if is_silent_flag || p_data.is_null() {
                                     let silence = vec![0.0f32; out_samples];
@@ -235,15 +248,13 @@ impl WasapiCaptureStream {
                 active_thread.store(false, Ordering::Relaxed);
                 debug!("WASAPI capture stream ended");
             })
-            .map_err(|e| MediaError::Other(format!("Failed to spawn WASAPI capture thread: {e}")))?;
+            .map_err(|e| {
+                MediaError::Other(format!("Failed to spawn WASAPI capture thread: {e}"))
+            })?;
 
         // Wait for thread initialization result
         match init_rx.blocking_recv() {
-            Ok(Ok(())) => Ok(Self {
-                stop,
-                active,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => Ok(Self { stop, active, thread: Some(thread) }),
             Ok(Err(err)) => Err(err),
             Err(_) => Err(MediaError::Other("WASAPI capture thread crashed during startup".into())),
         }

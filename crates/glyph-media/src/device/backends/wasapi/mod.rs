@@ -1,7 +1,7 @@
+pub mod capture;
 pub mod com;
 pub mod devices;
 pub mod format;
-pub mod capture;
 pub mod playback;
 
 use crate::device::traits::{AudioBackend, AudioStream, StreamConfig};

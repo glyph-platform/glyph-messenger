@@ -146,7 +146,8 @@ impl CallProtocol {
             .connect(addr, CALL_ALPN)
             .await
             .map_err(|e| NetError::Connect(e.to_string()))?;
-        let (mut send, recv) = conn.open_bi().await.map_err(|e| NetError::Connect(e.to_string()))?;
+        let (mut send, recv) =
+            conn.open_bi().await.map_err(|e| NetError::Connect(e.to_string()))?;
         // Immediately transmit a stream hello frame so the callee's `accept_bi()` unblocks
         // without waiting for the first video frame (which fixes audio-only calls and camera delay).
         write_frame(&mut send, &[TAG_MEDIA_HELLO]).await?;

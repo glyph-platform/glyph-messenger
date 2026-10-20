@@ -91,7 +91,11 @@ impl WasapiPlaybackStream {
                     if mix_channels > 0 {
                         dev_channels = mix_channels;
                     }
-                    unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(mix_format as *const _ as *const std::ffi::c_void)); }
+                    unsafe {
+                        windows::Win32::System::Com::CoTaskMemFree(Some(
+                            mix_format as *const _ as *const std::ffi::c_void,
+                        ));
+                    }
                 }
 
                 let wave_format = create_float_wave_format(config.sample_rate, dev_channels);
@@ -129,7 +133,9 @@ impl WasapiPlaybackStream {
                 };
 
                 if let Err(err) = unsafe { client.SetEventHandle(event) } {
-                    unsafe { let _ = CloseHandle(event); }
+                    unsafe {
+                        let _ = CloseHandle(event);
+                    }
                     let _ = init_tx.send(Err(MediaError::Other(format!(
                         "WASAPI IAudioClient::SetEventHandle failed: {err}"
                     ))));
@@ -139,7 +145,9 @@ impl WasapiPlaybackStream {
                 let buffer_frame_count = match unsafe { client.GetBufferSize() } {
                     Ok(frames) => frames,
                     Err(err) => {
-                        unsafe { let _ = CloseHandle(event); }
+                        unsafe {
+                            let _ = CloseHandle(event);
+                        }
                         let _ = init_tx.send(Err(MediaError::Other(format!(
                             "Failed to get WASAPI buffer size: {err}"
                         ))));
@@ -150,7 +158,9 @@ impl WasapiPlaybackStream {
                 let render: IAudioRenderClient = match unsafe { client.GetService() } {
                     Ok(r) => r,
                     Err(err) => {
-                        unsafe { let _ = CloseHandle(event); }
+                        unsafe {
+                            let _ = CloseHandle(event);
+                        }
                         let _ = init_tx.send(Err(MediaError::Other(format!(
                             "Failed to get IAudioRenderClient service: {err}"
                         ))));
@@ -161,15 +171,19 @@ impl WasapiPlaybackStream {
                 // Pre-fill playback buffer with initial silence to avoid immediate underflow
                 unsafe {
                     if let Ok(p_data) = render.GetBuffer(buffer_frame_count) {
-                        let total_samples = (buffer_frame_count * (config.channels as u32)) as usize;
-                        let slice = std::slice::from_raw_parts_mut(p_data as *mut f32, total_samples);
+                        let total_samples =
+                            (buffer_frame_count * (config.channels as u32)) as usize;
+                        let slice =
+                            std::slice::from_raw_parts_mut(p_data as *mut f32, total_samples);
                         slice.fill(0.0);
                         let _ = render.ReleaseBuffer(buffer_frame_count, 0);
                     }
                 }
 
                 if let Err(err) = unsafe { client.Start() } {
-                    unsafe { let _ = CloseHandle(event); }
+                    unsafe {
+                        let _ = CloseHandle(event);
+                    }
                     let _ = init_tx.send(Err(MediaError::Other(format!(
                         "Failed to start WASAPI playback stream: {err}"
                     ))));
@@ -178,7 +192,11 @@ impl WasapiPlaybackStream {
 
                 active_thread.store(true, Ordering::Relaxed);
                 let _ = init_tx.send(Ok(()));
-                debug!(sample_rate = config.sample_rate, channels = config.channels, "WASAPI playback stream started");
+                debug!(
+                    sample_rate = config.sample_rate,
+                    channels = config.channels,
+                    "WASAPI playback stream started"
+                );
 
                 // Real-time event-driven playback loop
                 while !stop_thread.load(Ordering::Relaxed) {
@@ -239,16 +257,16 @@ impl WasapiPlaybackStream {
                 active_thread.store(false, Ordering::Relaxed);
                 debug!("WASAPI playback stream ended");
             })
-            .map_err(|e| MediaError::Other(format!("Failed to spawn WASAPI playback thread: {e}")))?;
+            .map_err(|e| {
+                MediaError::Other(format!("Failed to spawn WASAPI playback thread: {e}"))
+            })?;
 
         match init_rx.blocking_recv() {
-            Ok(Ok(())) => Ok(Self {
-                stop,
-                active,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => Ok(Self { stop, active, thread: Some(thread) }),
             Ok(Err(err)) => Err(err),
-            Err(_) => Err(MediaError::Other("WASAPI playback thread crashed during startup".into())),
+            Err(_) => {
+                Err(MediaError::Other("WASAPI playback thread crashed during startup".into()))
+            }
         }
     }
 }

@@ -8,8 +8,8 @@ pub use wasapi::WasapiBackend as DefaultAudioBackend;
 #[cfg(not(target_os = "windows"))]
 pub use maudio::MaudioBackend as DefaultAudioBackend;
 
-use std::sync::Arc;
 use crate::device::traits::AudioBackend;
+use std::sync::Arc;
 
 /// Returns an instance of the current platform's default audio backend.
 pub fn default_backend() -> Arc<dyn AudioBackend> {

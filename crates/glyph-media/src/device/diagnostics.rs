@@ -219,38 +219,40 @@ where
         period_frames: Some(LOW_LATENCY_PERIOD_FRAMES),
     };
 
-    let playback_stream = backend.create_playback_stream(
-        play_config,
-        Box::new(move |output: &mut [f32]| {
-            if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
-                output.fill(0.0);
-                return;
-            }
-
-            let mut c = cons_out.lock();
-            let available = c.occupied_len();
-
-            // Prevent loopback lag buildup: if buffer accumulated > ~20ms, drop older frames
-            if available > MAX_LOOPBACK_LATENCY_SAMPLES {
-                let excess = available - MAX_LOOPBACK_LATENCY_SAMPLES;
-                let mut discard = [0.0f32; 128];
-                let mut dropped = 0;
-                while dropped < excess {
-                    let to_drop = (excess - dropped).min(discard.len());
-                    let n = c.pop_slice(&mut discard[..to_drop]);
-                    if n == 0 {
-                        break;
-                    }
-                    dropped += n;
+    let playback_stream = backend
+        .create_playback_stream(
+            play_config,
+            Box::new(move |output: &mut [f32]| {
+                if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
+                    output.fill(0.0);
+                    return;
                 }
-            }
 
-            let read = c.pop_slice(output);
-            if read < output.len() {
-                output[read..].fill(0.0);
-            }
-        }),
-    ).ok();
+                let mut c = cons_out.lock();
+                let available = c.occupied_len();
+
+                // Prevent loopback lag buildup: if buffer accumulated > ~20ms, drop older frames
+                if available > MAX_LOOPBACK_LATENCY_SAMPLES {
+                    let excess = available - MAX_LOOPBACK_LATENCY_SAMPLES;
+                    let mut discard = [0.0f32; 128];
+                    let mut dropped = 0;
+                    while dropped < excess {
+                        let to_drop = (excess - dropped).min(discard.len());
+                        let n = c.pop_slice(&mut discard[..to_drop]);
+                        if n == 0 {
+                            break;
+                        }
+                        dropped += n;
+                    }
+                }
+
+                let read = c.pop_slice(output);
+                if read < output.len() {
+                    output[read..].fill(0.0);
+                }
+            }),
+        )
+        .ok();
 
     while !stop.load(Ordering::Relaxed) {
         if !capture_stream.is_active() {

@@ -7,9 +7,7 @@ pub mod traits;
 pub mod types;
 
 pub use backends::default_backend;
-pub use context::{
-    find_input_device, find_output_device, list_input_devices, list_output_devices,
-};
+pub use context::{find_input_device, find_output_device, list_input_devices, list_output_devices};
 pub use diagnostics::{check_mic_capture, start_mic_test};
 pub use session::{
     AudioRingBuffer, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, CallAudioBuffers, Consumer, HeapCons,

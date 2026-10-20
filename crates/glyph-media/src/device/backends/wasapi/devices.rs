@@ -51,8 +51,9 @@ pub fn list_wasapi_devices(data_flow: EDataFlow) -> Result<Vec<AudioDeviceInfo>>
     let _com = ComGuard::new()?;
     unsafe {
         let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|e| MediaError::Other(format!("Failed to create MMDeviceEnumerator: {e}")))?;
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| {
+                MediaError::Other(format!("Failed to create MMDeviceEnumerator: {e}"))
+            })?;
 
         // Find default device using eCommunications first (headset priority), then fallback to eConsole
         let default_dev = enumerator
@@ -83,10 +84,7 @@ pub fn list_wasapi_devices(data_flow: EDataFlow) -> Result<Vec<AudioDeviceInfo>>
             _ => "По умолчанию (системное)".to_string(),
         };
 
-        let mut result = vec![AudioDeviceInfo {
-            id: "default".to_string(),
-            name: default_label,
-        }];
+        let mut result = vec![AudioDeviceInfo { id: "default".to_string(), name: default_label }];
         result.extend(devices);
         Ok(result)
     }
@@ -97,12 +95,11 @@ pub fn list_wasapi_devices(data_flow: EDataFlow) -> Result<Vec<AudioDeviceInfo>>
 pub fn find_wasapi_device(data_flow: EDataFlow, device_name: Option<&str>) -> Result<IMMDevice> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|e| MediaError::Other(format!("Failed to create MMDeviceEnumerator: {e}")))?;
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| {
+                MediaError::Other(format!("Failed to create MMDeviceEnumerator: {e}"))
+            })?;
 
-        let target = device_name
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty() && *s != "default");
+        let target = device_name.map(|s| s.trim()).filter(|s| !s.is_empty() && *s != "default");
 
         if let Some(target_name) = target {
             if let Ok(collection) = enumerator.EnumAudioEndpoints(data_flow, DEVICE_STATE_ACTIVE) {
@@ -124,6 +121,8 @@ pub fn find_wasapi_device(data_flow: EDataFlow, device_name: Option<&str>) -> Re
         enumerator
             .GetDefaultAudioEndpoint(data_flow, eCommunications)
             .or_else(|_| enumerator.GetDefaultAudioEndpoint(data_flow, eConsole))
-            .map_err(|e| MediaError::Other(format!("No active default WASAPI audio device found: {e}")))
+            .map_err(|e| {
+                MediaError::Other(format!("No active default WASAPI audio device found: {e}"))
+            })
     }
 }

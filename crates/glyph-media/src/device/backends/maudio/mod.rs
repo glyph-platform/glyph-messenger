@@ -101,7 +101,8 @@ impl AudioBackend for MaudioBackend {
                 Some(def) => format!("По умолчанию ({def})"),
                 None => "По умолчанию (системное)".to_string(),
             };
-            let mut result = vec![AudioDeviceInfo { id: "default".to_string(), name: default_label }];
+            let mut result =
+                vec![AudioDeviceInfo { id: "default".to_string(), name: default_label }];
             result.extend(devices);
             Ok(result)
         }
@@ -134,7 +135,8 @@ impl AudioBackend for MaudioBackend {
                 Some(def) => format!("По умолчанию ({def})"),
                 None => "По умолчанию (системное)".to_string(),
             };
-            let mut result = vec![AudioDeviceInfo { id: "default".to_string(), name: default_label }];
+            let mut result =
+                vec![AudioDeviceInfo { id: "default".to_string(), name: default_label }];
             result.extend(devices);
             Ok(result)
         }
@@ -154,11 +156,10 @@ impl AudioBackend for MaudioBackend {
             let mut callback = callback;
             let mut builder = DeviceBuilder::capture();
             let mut builder = builder.f32();
-            builder
-                .sample_rate(SampleRate::Sr48000)
-                .capture_channels(config.channels as u32);
+            builder.sample_rate(SampleRate::Sr48000).capture_channels(config.channels as u32);
 
-            if let Some(dev_id) = find_device_id(DeviceType::Capture, config.device_name.as_deref()) {
+            if let Some(dev_id) = find_device_id(DeviceType::Capture, config.device_name.as_deref())
+            {
                 builder.capture_device_id(&dev_id);
             }
 
@@ -194,11 +195,11 @@ impl AudioBackend for MaudioBackend {
             let mut callback = callback;
             let mut builder = DeviceBuilder::playback();
             let mut builder = builder.f32();
-            builder
-                .sample_rate(SampleRate::Sr48000)
-                .playback_channels(config.channels as u32);
+            builder.sample_rate(SampleRate::Sr48000).playback_channels(config.channels as u32);
 
-            if let Some(dev_id) = find_device_id(DeviceType::Playback, config.device_name.as_deref()) {
+            if let Some(dev_id) =
+                find_device_id(DeviceType::Playback, config.device_name.as_deref())
+            {
                 builder.playback_device_id(&dev_id);
             }
 

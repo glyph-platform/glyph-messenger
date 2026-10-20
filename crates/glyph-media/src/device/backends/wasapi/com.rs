@@ -1,5 +1,5 @@
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 use crate::error::{MediaError, Result};
 
@@ -15,10 +15,7 @@ impl ComGuard {
             if hr.is_ok() || hr == RPC_E_CHANGED_MODE {
                 Ok(Self)
             } else {
-                Err(MediaError::Other(format!(
-                    "WASAPI CoInitializeEx failed: 0x{:08X}",
-                    hr.0
-                )))
+                Err(MediaError::Other(format!("WASAPI CoInitializeEx failed: 0x{:08X}", hr.0)))
             }
         }
     }

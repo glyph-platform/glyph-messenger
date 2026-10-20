@@ -17,12 +17,7 @@ pub struct StreamConfig {
 
 impl Default for StreamConfig {
     fn default() -> Self {
-        Self {
-            device_name: None,
-            sample_rate: 48_000,
-            channels: 1,
-            period_frames: None,
-        }
+        Self { device_name: None, sample_rate: 48_000, channels: 1, period_frames: None }
     }
 }
 
