@@ -31,7 +31,7 @@ impl MaudioBackend {
 
 #[cfg(not(target_os = "windows"))]
 struct MaudioStream {
-    device: maudio::device::Device,
+    device: maudio::device::Device<f32>,
     active: Arc<AtomicBool>,
 }
 
