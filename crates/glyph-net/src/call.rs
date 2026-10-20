@@ -32,6 +32,7 @@ use crate::media::{
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const FRAME_SAMPLES: usize = 960; // 20 ms at 48 kHz
+const TAG_MEDIA_HELLO: u8 = 0x00;
 const TAG_AUDIO_OPUS: u8 = 0x01;
 const TAG_VIDEO_FRAME: u8 = 0x02;
 const TAG_VIDEO_PLI: u8 = 0x03;
@@ -145,7 +146,10 @@ impl CallProtocol {
             .connect(addr, CALL_ALPN)
             .await
             .map_err(|e| NetError::Connect(e.to_string()))?;
-        let (send, recv) = conn.open_bi().await.map_err(|e| NetError::Connect(e.to_string()))?;
+        let (mut send, recv) = conn.open_bi().await.map_err(|e| NetError::Connect(e.to_string()))?;
+        // Immediately transmit a stream hello frame so the callee's `accept_bi()` unblocks
+        // without waiting for the first video frame (which fixes audio-only calls and camera delay).
+        write_frame(&mut send, &[TAG_MEDIA_HELLO]).await?;
         self.spawn_media(peer, conn, send, recv).await
     }
 
@@ -198,6 +202,7 @@ impl CallProtocol {
 
         let conn_pump = conn.clone();
         tokio::spawn(async move {
+            info!(%peer, "call media pump started");
             let _ = events.send(NetEvent::CallConnected { peer }).await;
             if let Err(err) = pump_media(
                 peer,
@@ -217,7 +222,9 @@ impl CallProtocol {
             )
             .await
             {
-                debug!(%peer, %err, "call media ended");
+                warn!(%peer, %err, "call media ended with error");
+            } else {
+                info!(%peer, "call media ended cleanly");
             }
             stop.store(true, Ordering::Relaxed);
             let mut slot = session.session.lock().await;
@@ -235,7 +242,9 @@ impl ProtocolHandler for CallProtocol {
     async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
         let peer = glyph_id(connection.remote_id());
         info!(%peer, "accepted call media");
-        let (send, recv) = connection.accept_bi().await?;
+        let (mut send, recv) = connection.accept_bi().await?;
+        // Callee sends hello back to complete the bi-directional stream handshake
+        let _ = write_frame(&mut send, &[TAG_MEDIA_HELLO]).await;
         self.spawn_media(peer, connection, send, recv)
             .await
             .map_err(|e| AcceptError::from(std::io::Error::other(e.to_string())))?;
@@ -430,7 +439,14 @@ async fn pump_media(
                         sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
 
                         // QUIC Unreliable Datagram: zero Head-of-Line blocking!
-                        let _ = conn.send_datagram(dgram);
+                        if conn.send_datagram(dgram).is_err() {
+                            // Fallback to reliable bi-stream if datagrams are unsupported or buffer is full
+                            let mut stream_pkt = Vec::with_capacity(5 + encoded_len);
+                            stream_pkt.push(TAG_AUDIO_OPUS);
+                            stream_pkt.extend_from_slice(&(audio_seq as u32).to_le_bytes());
+                            stream_pkt.extend_from_slice(&opus_buf[..encoded_len]);
+                            let _ = write_frame(&mut send, &stream_pkt).await;
+                        }
                     }
                 }
 
@@ -537,6 +553,9 @@ async fn pump_media(
                             continue;
                         }
                         match bytes[0] {
+                            TAG_MEDIA_HELLO => {
+                                debug!(%peer, "received media hello handshake");
+                            }
                             TAG_SCREEN_SHARE_STATE if bytes.len() >= 2 => {
                                 let active = bytes[1] == 1;
                                 let _ = events.send(NetEvent::ScreenShareChanged { peer, active }).await;
@@ -600,7 +619,10 @@ async fn pump_media(
                             }
                         }
                     }
-                    Err(_) => break,
+                    Err(err) => {
+                        debug!(%peer, %err, "call media recv stream ended");
+                        break;
+                    }
                 }
             }
         }
