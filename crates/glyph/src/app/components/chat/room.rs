@@ -477,4 +477,3 @@ impl ChatRoomFeature {
             .into_any_element()
     }
 }
-

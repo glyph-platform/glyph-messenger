@@ -47,7 +47,9 @@ impl GlyphApp {
             .gap_1_5()
             .items_center()
             .child(Icon::new(IconName::Shield).small().text_color(cx.theme().primary))
-            .child(div().text_xs().font_semibold().text_color(cx.theme().foreground).child("Glyph"));
+            .child(
+                div().text_xs().font_semibold().text_color(cx.theme().foreground).child("Glyph"),
+            );
 
         // Left area:
         // In macOS style: Window controls (traffic lights) on far left, then brand, then nav controls
@@ -68,9 +70,7 @@ impl GlyphApp {
                 .child(brand_element)
                 .child(nav_controls);
         } else {
-            left_area = left_area
-                .child(brand_element)
-                .child(nav_controls);
+            left_area = left_area.child(brand_element).child(nav_controls);
         }
 
         // Center area: window drag region + centered active title

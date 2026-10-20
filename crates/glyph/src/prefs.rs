@@ -723,11 +723,7 @@ pub fn trigger_camera_test(window: &mut Window, cx: &mut App) {
 
     let video_mode = Preferences::global(cx).video_quality;
     let (target_w, target_h) = video_mode.dimensions();
-    let (width, height) = if target_w > 1280 {
-        (1280, 720)
-    } else {
-        (target_w, target_h)
-    };
+    let (width, height) = if target_w > 1280 { (1280, 720) } else { (target_w, target_h) };
 
     if let Some(ref preview) = preview_entity {
         preview.update(cx, |this, cx| {

@@ -159,8 +159,8 @@ mod tests {
 
     #[test]
     fn test_play_test_sound_live() {
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
         std::thread::spawn(move || {
@@ -173,8 +173,8 @@ mod tests {
 
     #[test]
     fn test_start_mic_test_live() {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
         let loopback = Arc::new(AtomicBool::new(true));
@@ -191,18 +191,19 @@ mod tests {
             stop_clone.store(true, Ordering::Relaxed);
         });
         let count_cb = count.clone();
-        let pipeline = Arc::new(parking_lot::RwLock::new(glyph_protocol::FfmpegFilterPipeline::default()));
-        let res = start_mic_test(None, None, loopback, stop, Some(pipeline), move |lvl, _silence| {
-            let c = count_cb.fetch_add(1, Ordering::Relaxed) + 1;
-            assert!(lvl >= 0.0 && lvl <= 1.0, "Invalid audio level: {}", lvl);
-            if c > 5 {
-                // After warmup DC settling, quiet room level must not be pegged to 1.0
-                assert!(lvl < 0.8, "Audio level pegged to clipping ({}) in quiet room", lvl);
-            }
-        });
+        let pipeline =
+            Arc::new(parking_lot::RwLock::new(glyph_protocol::FfmpegFilterPipeline::default()));
+        let res =
+            start_mic_test(None, None, loopback, stop, Some(pipeline), move |lvl, _silence| {
+                let c = count_cb.fetch_add(1, Ordering::Relaxed) + 1;
+                assert!(lvl >= 0.0 && lvl <= 1.0, "Invalid audio level: {}", lvl);
+                if c > 5 {
+                    // After warmup DC settling, quiet room level must not be pegged to 1.0
+                    assert!(lvl < 0.8, "Audio level pegged to clipping ({}) in quiet room", lvl);
+                }
+            });
         println!("start_mic_test returned: {:?}", res);
         assert!(res.is_ok(), "start_mic_test failed: {:?}", res);
         assert!(count.load(Ordering::Relaxed) > 0, "No callbacks received during mic test");
     }
 }
-

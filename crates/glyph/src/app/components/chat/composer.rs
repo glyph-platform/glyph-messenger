@@ -39,11 +39,8 @@ impl ChatRoomFeature {
                     .hover(|s| s.border_color(cx.theme().border))
                     // Draft attachment tray
                     .when_some(self.state.pending_attachment.clone(), |this, path| {
-                        let file_name = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("Файл")
-                            .to_string();
+                        let file_name =
+                            path.file_name().and_then(|n| n.to_str()).unwrap_or("Файл").to_string();
                         let is_img = is_image_attachment(Some(&file_name), None);
                         let size_str = std::fs::metadata(&path)
                             .map(|m| format_size(m.len()))

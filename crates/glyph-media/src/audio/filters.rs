@@ -346,10 +346,8 @@ impl FfmpegAudioGraph {
         }
 
         let aformat = ffmpeg_next::filter::find("aformat")?;
-        let aformat_args = format!(
-            "sample_fmts=s16:sample_rates={}:channel_layouts={}",
-            sample_rate, layout_str
-        );
+        let aformat_args =
+            format!("sample_fmts=s16:sample_rates={}:channel_layouts={}", sample_rate, layout_str);
         let mut fmt_ctx = match graph.add(&aformat, "out_aformat", &aformat_args) {
             Ok(ctx) => ctx,
             Err(e) => {
@@ -526,10 +524,8 @@ mod tests {
     fn test_audio_filter_processor_f32_and_rates() {
         let pipeline = FfmpegFilterPipeline::default();
         for filter_item in &pipeline.filters {
-            let single_pipe = FfmpegFilterPipeline {
-                enabled: true,
-                filters: vec![filter_item.clone()],
-            };
+            let single_pipe =
+                FfmpegFilterPipeline { enabled: true, filters: vec![filter_item.clone()] };
             let mut single_proc = AudioFilterProcessor::with_channels(single_pipe, 48_000.0, 1);
             for _ in 0..6 {
                 let float_input = vec![0.05f32; 480];

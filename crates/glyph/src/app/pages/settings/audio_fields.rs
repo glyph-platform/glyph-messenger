@@ -167,11 +167,7 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
     let meter = if let Some(existing) = existing_meter {
         existing
     } else {
-        let m = cx.new(|_| MicMeterView {
-            level,
-            is_ready: false,
-            is_digital_silence: false,
-        });
+        let m = cx.new(|_| MicMeterView { level, is_ready: false, is_digital_silence: false });
         AudioTestState::global_mut(cx).mic_meter = Some(m.clone());
         m
     };
@@ -242,118 +238,106 @@ impl Render for CameraPreviewView {
         let height = self.height;
         let fps = self.fps;
 
-        v_flex()
-            .w_full()
-            .gap_2()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(260.))
-                    .rounded(theme.radius_lg)
-                    .bg(theme.popover)
-                    .border_1()
-                    .border_color(theme.border)
-                    .overflow_hidden()
-                    .relative()
-                    .child(if let Some(img_render) = preview.as_ref() {
-                        div()
-                            .size_full()
-                            .flex()
+        v_flex().w_full().gap_2().child(
+            div()
+                .w_full()
+                .h(px(260.))
+                .rounded(theme.radius_lg)
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .overflow_hidden()
+                .relative()
+                .child(if let Some(img_render) = preview.as_ref() {
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(img(ImageSource::Render(img_render.clone())).size_full())
+                } else if is_active {
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(Icon::new(IconName::Video).size(px(32.)).text_color(theme.primary))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .text_color(theme.foreground)
+                                .child("Инициализация камеры…"),
+                        )
+                } else {
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(
+                            Icon::new(IconName::VideoOff)
+                                .size(px(36.))
+                                .text_color(theme.muted_foreground.opacity(0.6)),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .text_color(theme.muted_foreground)
+                                .child("Камера выключена"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground.opacity(0.7))
+                                .child("Нажмите «Проверить камеру», чтобы начать предпросмотр"),
+                        )
+                })
+                .when(is_active && preview.is_some(), |this| {
+                    this.child(
+                        h_flex()
+                            .absolute()
+                            .top(px(10.))
+                            .left(px(10.))
+                            .gap_1_5()
                             .items_center()
-                            .justify_center()
-                            .child(img(ImageSource::Render(img_render.clone())).size_full())
-                    } else if is_active {
-                        v_flex()
-                            .size_full()
-                            .items_center()
-                            .justify_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(IconName::Video)
-                                    .size(px(32.))
-                                    .text_color(theme.primary),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(theme.foreground)
-                                    .child("Инициализация камеры…"),
-                            )
-                    } else {
-                        v_flex()
-                            .size_full()
-                            .items_center()
-                            .justify_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(IconName::VideoOff)
-                                    .size(px(36.))
-                                    .text_color(theme.muted_foreground.opacity(0.6)),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(theme.muted_foreground)
-                                    .child("Камера выключена"),
-                            )
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(theme.background.opacity(0.85))
+                            .border_1()
+                            .border_color(theme.border.opacity(0.7))
+                            .child(div().size(px(6.)).rounded_full().bg(theme.chart_bullish))
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(theme.muted_foreground.opacity(0.7))
-                                    .child("Нажмите «Проверить камеру», чтобы начать предпросмотр"),
-                            )
-                    })
-                    .when(is_active && preview.is_some(), |this| {
-                        this.child(
-                            h_flex()
-                                .absolute()
-                                .top(px(10.))
-                                .left(px(10.))
-                                .gap_1_5()
-                                .items_center()
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .bg(theme.background.opacity(0.85))
-                                .border_1()
-                                .border_color(theme.border.opacity(0.7))
-                                .child(
-                                    div()
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(theme.chart_bullish),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_medium()
-                                        .text_color(theme.foreground)
-                                        .child("В эфире"),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .absolute()
-                                .top(px(10.))
-                                .right(px(10.))
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .bg(theme.background.opacity(0.85))
-                                .border_1()
-                                .border_color(theme.border.opacity(0.7))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_medium()
-                                        .text_color(theme.muted_foreground)
-                                        .child(format!("{width}x{height} · {fps} FPS")),
-                                ),
-                        )
-                    }),
-            )
+                                    .font_medium()
+                                    .text_color(theme.foreground)
+                                    .child("В эфире"),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .absolute()
+                            .top(px(10.))
+                            .right(px(10.))
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(theme.background.opacity(0.85))
+                            .border_1()
+                            .border_color(theme.border.opacity(0.7))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{width}x{height} · {fps} FPS")),
+                            ),
+                    )
+                }),
+        )
     }
 }
 

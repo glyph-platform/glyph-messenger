@@ -625,11 +625,7 @@ fn spawn_audio(
     in_device: Option<String>,
     out_device: Option<String>,
     channels: u16,
-) -> (
-    glyph_media::HeapCons<i16>,
-    glyph_media::HeapProd<i16>,
-    AudioGuard,
-) {
+) -> (glyph_media::HeapCons<i16>, glyph_media::HeapProd<i16>, AudioGuard) {
     let ((cap_prod, cap_cons), (play_prod, play_cons)) =
         glyph_media::create_call_audio_buffers(channels);
     let stop_thread = stop.clone();

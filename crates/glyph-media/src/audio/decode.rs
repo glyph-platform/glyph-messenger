@@ -153,11 +153,11 @@ mod tests {
         wav.extend_from_slice(&(36u32 + 1600).to_le_bytes());
         wav.extend_from_slice(b"WAVEfmt ");
         wav.extend_from_slice(&16u32.to_le_bytes()); // subchunk size
-        wav.extend_from_slice(&1u16.to_le_bytes());  // PCM
-        wav.extend_from_slice(&1u16.to_le_bytes());  // 1 channel
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // 1 channel
         wav.extend_from_slice(&16000u32.to_le_bytes()); // 16kHz
         wav.extend_from_slice(&32000u32.to_le_bytes()); // byte rate
-        wav.extend_from_slice(&2u16.to_le_bytes());  // block align
+        wav.extend_from_slice(&2u16.to_le_bytes()); // block align
         wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&1600u32.to_le_bytes()); // 800 samples = 50ms

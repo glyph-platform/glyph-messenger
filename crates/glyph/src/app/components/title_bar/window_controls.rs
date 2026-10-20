@@ -14,10 +14,7 @@ use crate::prefs::Preferences;
 impl GlyphApp {
     /// Renders the app navigation controls (Back, Forward, Toggle Sidebar)
     /// cleanly separated on the leading (left) side of the title bar.
-    pub fn render_nav_controls(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_nav_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let prefs = Preferences::global(cx);
         let sidebar_collapsed = self.sidebar_collapsed;
         let is_sidebar_right = prefs.sidebar_side.is_right();
@@ -35,9 +32,7 @@ impl GlyphApp {
             .when(can_back, |s| {
                 s.cursor_pointer()
                     .text_color(cx.theme().foreground)
-                    .hover(|h| {
-                        h.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground)
-                    })
+                    .hover(|h| h.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate_back(window, cx);
                     }))
@@ -57,9 +52,7 @@ impl GlyphApp {
             .when(can_forward, |s| {
                 s.cursor_pointer()
                     .text_color(cx.theme().foreground)
-                    .hover(|h| {
-                        h.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground)
-                    })
+                    .hover(|h| h.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate_forward(window, cx);
                     }))
@@ -75,17 +68,10 @@ impl GlyphApp {
             .flex()
             .items_center()
             .justify_center()
-            .when(sidebar_collapsed, |s| {
-                s.bg(cx.theme().secondary).text_color(cx.theme().primary)
-            })
-            .when(!sidebar_collapsed, |s| {
-                s.text_color(cx.theme().muted_foreground)
-            })
+            .when(sidebar_collapsed, |s| s.bg(cx.theme().secondary).text_color(cx.theme().primary))
+            .when(!sidebar_collapsed, |s| s.text_color(cx.theme().muted_foreground))
             .cursor_pointer()
-            .hover(|s| {
-                s.bg(cx.theme().secondary_hover)
-                    .text_color(cx.theme().foreground)
-            })
+            .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
             .tooltip(move |window, cx| {
                 Tooltip::new(if sidebar_collapsed {
                     "Показать боковую панель (Ctrl+B)"

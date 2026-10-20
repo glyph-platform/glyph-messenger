@@ -111,7 +111,9 @@ fn main() {
 
     let mut pargs = pico_args::Arguments::from_env();
     if pargs.contains(["-h", "--help"]) {
-        eprintln!("Glyph — a peer-to-peer messenger\n\nOptions:\n  --clear-data, --clean-data   Clear local database and cache\n  --clear-cache, --clean-cache Clear temporary media and updates\n  --exit                       Exit after maintenance commands\n  -h, --help                   Print help information");
+        eprintln!(
+            "Glyph — a peer-to-peer messenger\n\nOptions:\n  --clear-data, --clean-data   Clear local database and cache\n  --clear-cache, --clean-cache Clear temporary media and updates\n  --exit                       Exit after maintenance commands\n  -h, --help                   Print help information"
+        );
         return;
     }
 

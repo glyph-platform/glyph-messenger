@@ -114,12 +114,48 @@ impl CallView {
                 .gap_1()
                 .items_center()
                 .h(px(24.))
-                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
-                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
-                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
-                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
-                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
-                .child(div().w(px(3.)).h(px(4.)).rounded_full().bg(cx.theme().muted_foreground.opacity(0.5)))
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cx.theme().muted_foreground.opacity(0.5)),
+                )
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cx.theme().muted_foreground.opacity(0.5)),
+                )
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cx.theme().muted_foreground.opacity(0.5)),
+                )
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cx.theme().muted_foreground.opacity(0.5)),
+                )
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cx.theme().muted_foreground.opacity(0.5)),
+                )
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(cx.theme().muted_foreground.opacity(0.5)),
+                )
         } else {
             h_flex().h(px(24.))
         };

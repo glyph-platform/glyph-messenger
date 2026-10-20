@@ -102,13 +102,7 @@ impl ChatRoomFeature {
                         .build(window, cx)
                 })
                 .child(Icon::new(IconName::Lock).xsmall().text_color(cx.theme().primary))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_medium()
-                        .text_color(cx.theme().primary)
-                        .child("P2P"),
-                )
+                .child(div().text_xs().font_medium().text_color(cx.theme().primary).child("P2P"))
         } else {
             h_flex()
                 .id("security-badge-mls")
@@ -188,25 +182,22 @@ impl ChatRoomFeature {
                             cx.emit(ChatRoomOutput::OpenGroupInfo(this.state.chat.id));
                         }
                     }))
-                    .child(
-                        div()
-                            .relative()
-                            .flex_shrink_0()
-                            .child(avatar_el)
-                            .when(is_direct, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .right_0()
-                                        .size(px(10.))
-                                        .rounded_full()
-                                        .border_2()
-                                        .border_color(cx.theme().background)
-                                        .bg(peer_dot_color),
-                                )
-                            }),
-                    )
+                    .child(div().relative().flex_shrink_0().child(avatar_el).when(
+                        is_direct,
+                        |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .right_0()
+                                    .size(px(10.))
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(cx.theme().background)
+                                    .bg(peer_dot_color),
+                            )
+                        },
+                    ))
                     .child(
                         v_flex()
                             .flex_1()
@@ -272,40 +263,41 @@ impl ChatRoomFeature {
                                 move |menu, _, _| {
                                     let mut m = menu;
                                     let v_info = view.clone();
-                                    m = m.item(
-                                        PopupMenuItem::new(if is_direct {
-                                            "Профиль собеседника"
-                                        } else {
-                                            "Информация о группе"
-                                        })
-                                        .icon(IconName::Info)
-                                        .on_click(move |_, _, cx| {
-                                            v_info.update(cx, |this, cx| {
-                                                if this.state.chat.kind == ChatKind::Direct {
-                                                    let peer =
-                                                        this.state.chat.peer.or_else(|| {
-                                                            this.state
-                                                                .chat
-                                                                .members
-                                                                .iter()
-                                                                .copied()
-                                                                .find(|m| {
-                                                                    Some(*m) != this.state.my_id
-                                                                })
-                                                        });
-                                                    if let Some(p) = peer {
-                                                        cx.emit(
-                                                            ChatRoomOutput::OpenPeerProfile(p),
-                                                        );
+                                    m =
+                                        m.item(
+                                            PopupMenuItem::new(if is_direct {
+                                                "Профиль собеседника"
+                                            } else {
+                                                "Информация о группе"
+                                            })
+                                            .icon(IconName::Info)
+                                            .on_click(move |_, _, cx| {
+                                                v_info.update(cx, |this, cx| {
+                                                    if this.state.chat.kind == ChatKind::Direct {
+                                                        let peer =
+                                                            this.state.chat.peer.or_else(|| {
+                                                                this.state
+                                                                    .chat
+                                                                    .members
+                                                                    .iter()
+                                                                    .copied()
+                                                                    .find(|m| {
+                                                                        Some(*m) != this.state.my_id
+                                                                    })
+                                                            });
+                                                        if let Some(p) = peer {
+                                                            cx.emit(
+                                                                ChatRoomOutput::OpenPeerProfile(p),
+                                                            );
+                                                        }
+                                                    } else {
+                                                        cx.emit(ChatRoomOutput::OpenGroupInfo(
+                                                            this.state.chat.id,
+                                                        ));
                                                     }
-                                                } else {
-                                                    cx.emit(ChatRoomOutput::OpenGroupInfo(
-                                                        this.state.chat.id,
-                                                    ));
-                                                }
-                                            });
-                                        }),
-                                    );
+                                                });
+                                            }),
+                                        );
 
                                     let cid_str = chat_id.to_string();
                                     m = m.item(
@@ -329,13 +321,15 @@ impl ChatRoomFeature {
                                             "Покинуть группу…"
                                         })
                                         .icon(IconName::Trash)
-                                        .on_click(move |_, _, cx| {
-                                            v_del.update(cx, |this, cx| {
-                                                cx.emit(ChatRoomOutput::DeleteChat(
-                                                    this.state.chat.id,
-                                                ));
-                                            });
-                                        }),
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                v_del.update(cx, |this, cx| {
+                                                    cx.emit(ChatRoomOutput::DeleteChat(
+                                                        this.state.chat.id,
+                                                    ));
+                                                });
+                                            },
+                                        ),
                                     )
                                 }
                             }),

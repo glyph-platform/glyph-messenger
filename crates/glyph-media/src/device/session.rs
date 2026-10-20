@@ -6,8 +6,8 @@ use maudio::audio::performance::PerformanceProfile;
 use maudio::audio::sample_rate::SampleRate;
 use maudio::device::DeviceOps;
 use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
-pub use ringbuf::{HeapCons, HeapProd, HeapRb};
 pub use ringbuf::traits::{Consumer, Producer, Split};
+pub use ringbuf::{HeapCons, HeapProd, HeapRb};
 use tracing::{debug, warn};
 
 use crate::device::context::{find_input_device, find_output_device};
@@ -17,7 +17,9 @@ pub const CALL_SAMPLE_RATE: u32 = 48_000;
 pub const CALL_FRAME_SAMPLES: usize = 960; // 20ms at 48000 Hz
 
 /// Creates pre-allocated SPSC lock-free ring buffers for microphone capture and speaker playback.
-pub fn create_call_audio_buffers(channels: u16) -> ((HeapProd<i16>, HeapCons<i16>), (HeapProd<i16>, HeapCons<i16>)) {
+pub fn create_call_audio_buffers(
+    channels: u16,
+) -> ((HeapProd<i16>, HeapCons<i16>), (HeapProd<i16>, HeapCons<i16>)) {
     let channels = channels.clamp(1, 2) as usize;
     // Bounded capacity: 8 frames (~160ms) to ensure low latency and prevent memory bloat
     let capacity = CALL_FRAME_SAMPLES * channels * 8;

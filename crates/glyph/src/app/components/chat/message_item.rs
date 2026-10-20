@@ -137,7 +137,8 @@ pub fn render_message_row(
                         _ => {
                             let text = span.as_str();
                             if !text.is_empty() {
-                                parts_flex = parts_flex.child(div().text_sm().child(text.to_string()));
+                                parts_flex =
+                                    parts_flex.child(div().text_sm().child(text.to_string()));
                             }
                         }
                     }

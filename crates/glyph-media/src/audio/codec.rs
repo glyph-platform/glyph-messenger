@@ -1,7 +1,7 @@
+pub use audiopus::Channels;
 use audiopus::coder::{Decoder, Encoder};
 use audiopus::packet::Packet;
 use audiopus::{Application, Error as OpusError, MutSignals, SampleRate};
-pub use audiopus::Channels;
 
 pub const OPUS_SAMPLE_RATE: u32 = 48_000;
 pub const OPUS_FRAME_SAMPLES: usize = 960; // 20ms at 48kHz
@@ -146,17 +146,10 @@ mod tests {
 
         let encoded = encoder.encode(&pcm).expect("encode");
         assert!(!encoded.is_empty(), "Opus payload should not be empty");
-        assert!(
-            encoded.len() < pcm.len() * 2,
-            "Opus should compress PCM16 data"
-        );
+        assert!(encoded.len() < pcm.len() * 2, "Opus should compress PCM16 data");
 
         let decoded = decoder.decode(&encoded).expect("decode");
-        assert_eq!(
-            decoded.len(),
-            OPUS_FRAME_SAMPLES,
-            "Decoded sample count must match frame size"
-        );
+        assert_eq!(decoded.len(), OPUS_FRAME_SAMPLES, "Decoded sample count must match frame size");
 
         // Correlate decoded with original (Opus is lossy, so not identical)
         let energy: i64 = decoded.iter().map(|&s| (s as i64) * (s as i64)).sum();
@@ -165,7 +158,8 @@ mod tests {
 
     #[test]
     fn test_opus_stereo_roundtrip_and_bitrate() {
-        let mut encoder = AudioEncoder::with_config(Channels::Stereo, 64_000).expect("encoder init");
+        let mut encoder =
+            AudioEncoder::with_config(Channels::Stereo, 64_000).expect("encoder init");
         assert_eq!(encoder.channels(), Channels::Stereo);
         assert_eq!(encoder.bitrate_bps(), 64_000);
 
