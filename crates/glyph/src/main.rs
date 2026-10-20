@@ -109,8 +109,17 @@ fn main() {
         )
         .init();
 
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--clear-data" || a == "--clean-data") {
+    let mut pargs = pico_args::Arguments::from_env();
+    if pargs.contains(["-h", "--help"]) {
+        eprintln!("Glyph — a peer-to-peer messenger\n\nOptions:\n  --clear-data, --clean-data   Clear local database and cache\n  --clear-cache, --clean-cache Clear temporary media and updates\n  --exit                       Exit after maintenance commands\n  -h, --help                   Print help information");
+        return;
+    }
+
+    let should_clear_data = pargs.contains("--clear-data") || pargs.contains("--clean-data");
+    let should_clear_cache = pargs.contains("--clear-cache") || pargs.contains("--clean-cache");
+    let should_exit = pargs.contains("--exit");
+
+    if should_clear_data {
         let dir = glyph_core::data_dir();
         eprintln!("Clearing Glyph data directory: {}", dir.display());
         let report = glyph_core::clear_all_data(&dir);
@@ -119,10 +128,10 @@ fn main() {
             glyph_core::format_bytes(report.freed_bytes),
             report.deleted_files
         );
-        if args.iter().any(|a| a == "--exit") {
+        if should_exit {
             return;
         }
-    } else if args.iter().any(|a| a == "--clear-cache" || a == "--clean-cache") {
+    } else if should_clear_cache {
         let dir = glyph_core::data_dir();
         eprintln!("Clearing Glyph cache in: {}", dir.display());
         let report = glyph_core::clear_cache(&dir);
@@ -131,7 +140,7 @@ fn main() {
             glyph_core::format_bytes(report.freed_bytes),
             report.deleted_files
         );
-        if args.iter().any(|a| a == "--exit") {
+        if should_exit {
             return;
         }
     }

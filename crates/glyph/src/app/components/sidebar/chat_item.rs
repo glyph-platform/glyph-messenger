@@ -120,7 +120,13 @@ impl SidebarFeature {
 
                 m = m.item(PopupMenuItem::separator());
 
-                m.item(PopupMenuItem::new("Удалить чат").icon(IconName::Trash).on_click(
+                let delete_label = if is_direct {
+                    "Удалить чат"
+                } else {
+                    "Покинуть группу"
+                };
+
+                m.item(PopupMenuItem::new(delete_label).icon(IconName::Trash).on_click(
                     move |_, _window, cx| {
                         del_app.update(cx, |_this, cx| {
                             cx.emit(SidebarOutput::DeleteChat(id));

@@ -1,7 +1,6 @@
 pub mod add_contact;
 pub mod backup;
 pub mod clear_data;
-pub mod confirm_delete;
 pub mod ffmpeg_filters;
 pub mod group_info;
 pub mod host;
@@ -13,7 +12,6 @@ pub mod user_profile;
 pub use add_contact::AddContactModal;
 pub use backup::BackupModal;
 pub use clear_data::ClearDataModal;
-pub use confirm_delete::ConfirmDeleteModal;
 pub use group_info::GroupInfoModal;
 pub use host::{DialogHost, DialogOutput};
 pub use new_group::NewGroupModal;

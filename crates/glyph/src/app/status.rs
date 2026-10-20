@@ -4,17 +4,27 @@ use gpui_kit::{
     AnyElement, App, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
     div, px,
 };
+use strum::VariantArray;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
 pub enum UserStatus {
-    Busy,
     #[default]
     Online,
+    Busy,
     Offline,
 }
 
 impl UserStatus {
-    pub const ALL: [UserStatus; 3] = [UserStatus::Online, UserStatus::Busy, UserStatus::Offline];
+    pub const ALL: [UserStatus; 3] = [Self::VARIANTS[0], Self::VARIANTS[1], Self::VARIANTS[2]];
 
     pub fn as_str(&self) -> &'static str {
         match self {

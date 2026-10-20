@@ -33,40 +33,21 @@ impl StoreError {
     }
 }
 
-impl From<redb::Error> for StoreError {
-    fn from(e: redb::Error) -> Self {
-        Self::Redb(Box::new(e))
-    }
+macro_rules! impl_from_redb {
+    ($err:ty, $variant:ident) => {
+        impl From<$err> for StoreError {
+            fn from(e: $err) -> Self {
+                Self::$variant(Box::new(e))
+            }
+        }
+    };
 }
 
-impl From<redb::TransactionError> for StoreError {
-    fn from(e: redb::TransactionError) -> Self {
-        Self::RedbTxn(Box::new(e))
-    }
-}
-
-impl From<redb::TableError> for StoreError {
-    fn from(e: redb::TableError) -> Self {
-        Self::RedbTable(Box::new(e))
-    }
-}
-
-impl From<redb::StorageError> for StoreError {
-    fn from(e: redb::StorageError) -> Self {
-        Self::RedbStorage(Box::new(e))
-    }
-}
-
-impl From<redb::CommitError> for StoreError {
-    fn from(e: redb::CommitError) -> Self {
-        Self::RedbCommit(Box::new(e))
-    }
-}
-
-impl From<redb::DatabaseError> for StoreError {
-    fn from(e: redb::DatabaseError) -> Self {
-        Self::RedbDb(Box::new(e))
-    }
-}
+impl_from_redb!(redb::Error, Redb);
+impl_from_redb!(redb::TransactionError, RedbTxn);
+impl_from_redb!(redb::TableError, RedbTable);
+impl_from_redb!(redb::StorageError, RedbStorage);
+impl_from_redb!(redb::CommitError, RedbCommit);
+impl_from_redb!(redb::DatabaseError, RedbDb);
 
 pub type Result<T> = std::result::Result<T, StoreError>;

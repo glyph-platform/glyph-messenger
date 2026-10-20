@@ -16,7 +16,20 @@ pub const MAX_FONT: f32 = 22.0;
 pub const MIN_RADIUS: f32 = 0.0;
 pub const MAX_RADIUS: f32 = 16.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum AppearanceMode {
     #[default]
@@ -27,23 +40,28 @@ pub enum AppearanceMode {
 
 impl AppearanceMode {
     pub fn as_key(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
+        self.into()
     }
 
     pub fn from_key(key: &str) -> Self {
-        match key {
-            "light" => Self::Light,
-            "dark" => Self::Dark,
-            _ => Self::System,
-        }
+        key.parse().unwrap_or_default()
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum LayoutStyle {
     #[default]
@@ -53,17 +71,11 @@ pub enum LayoutStyle {
 
 impl LayoutStyle {
     pub fn as_key(self) -> &'static str {
-        match self {
-            Self::Seamless => "seamless",
-            Self::Card => "card",
-        }
+        self.into()
     }
 
     pub fn from_key(key: &str) -> Self {
-        match key {
-            "card" => Self::Card,
-            _ => Self::Seamless,
-        }
+        key.parse().unwrap_or_default()
     }
 
     pub fn is_card(self) -> bool {
@@ -76,7 +88,20 @@ impl LayoutStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum WindowControlsStyle {
     #[default]
@@ -87,19 +112,11 @@ pub enum WindowControlsStyle {
 
 impl WindowControlsStyle {
     pub fn as_key(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Windows => "windows",
-            Self::Macos => "macos",
-        }
+        self.into()
     }
 
     pub fn from_key(key: &str) -> Self {
-        match key {
-            "windows" => Self::Windows,
-            "macos" => Self::Macos,
-            _ => Self::System,
-        }
+        key.parse().unwrap_or_default()
     }
 
     pub fn is_macos(self) -> bool {

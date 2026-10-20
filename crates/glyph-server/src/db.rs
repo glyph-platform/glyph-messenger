@@ -60,11 +60,13 @@ impl ServerDb {
             let mut table = tx.open_table(KEY_PACKAGES)?;
             let mut packages: Vec<Vec<u8>> =
                 match table.get(upload.endpoint_id.as_bytes().as_slice())? {
-                    Some(bytes) => serde_json::from_slice(bytes.value()).unwrap_or_default(),
+                    Some(bytes) => bincode::deserialize(bytes.value())
+                        .or_else(|_| serde_json::from_slice(bytes.value()))
+                        .unwrap_or_default(),
                     None => Vec::new(),
                 };
             packages.extend(upload.key_packages.clone());
-            let serialized = serde_json::to_vec(&packages)?;
+            let serialized = bincode::serialize(&packages)?;
             table.insert(upload.endpoint_id.as_bytes().as_slice(), serialized.as_slice())?;
         }
         tx.commit()?;
@@ -76,12 +78,14 @@ impl ServerDb {
         let pkg = {
             let mut table = tx.open_table(KEY_PACKAGES)?;
             let mut packages: Vec<Vec<u8>> = match table.get(peer.as_bytes().as_slice())? {
-                Some(bytes) => serde_json::from_slice(bytes.value()).unwrap_or_default(),
+                Some(bytes) => bincode::deserialize(bytes.value())
+                    .or_else(|_| serde_json::from_slice(bytes.value()))
+                    .unwrap_or_default(),
                 None => Vec::new(),
             };
             let popped = packages.pop();
             if popped.is_some() {
-                let serialized = serde_json::to_vec(&packages)?;
+                let serialized = bincode::serialize(&packages)?;
                 table.insert(peer.as_bytes().as_slice(), serialized.as_slice())?;
             }
             popped

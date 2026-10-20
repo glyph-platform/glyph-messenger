@@ -34,12 +34,6 @@ pub fn format_size(n: u64) -> String {
     }
 }
 
-pub fn split_url_punctuation(word: &str) -> (&str, &str) {
-    let trimmed = word.trim_end_matches(&[',', '.', '!', '?', ';', ':', ')', ']', '}'][..]);
-    let suffix = &word[trimmed.len()..];
-    (trimmed, suffix)
-}
-
 pub fn render_message_row(
     msg: &MessageRecord,
     show_header: bool,
@@ -111,36 +105,41 @@ pub fn render_message_row(
         // Render multi-line or long message text
         if !msg.body.is_empty() {
             let body = &msg.body;
-            let has_url = body.contains("http://") || body.contains("https://");
+            let finder = linkify::LinkFinder::new();
+            let spans: Vec<_> = finder.spans(body).collect();
+            let has_url = spans.iter().any(|s| s.kind() == Some(&linkify::LinkKind::Url));
+
             if has_url {
                 let mut parts_flex = h_flex().flex_wrap().gap_x_1();
-                for word in body.split_whitespace() {
-                    if word.starts_with("http://") || word.starts_with("https://") {
-                        let (url_part, punct_part) = split_url_punctuation(word);
-                        let clean_url = url_part.to_string();
-                        if first_url.is_none() {
-                            first_url = Some(clean_url.clone());
-                        }
+                for span in spans {
+                    match span.kind() {
+                        Some(linkify::LinkKind::Url) => {
+                            let clean_url = span.as_str().to_string();
+                            if first_url.is_none() {
+                                first_url = Some(clean_url.clone());
+                            }
 
-                        let link_el = div()
-                            .id(SharedString::from(format!("url-link-{}", clean_url)))
-                            .text_sm()
-                            .text_color(cx.theme().primary)
-                            .underline()
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.8))
-                            .on_click(move |_, _, _| {
-                                let _ = open::that(&clean_url);
-                            })
-                            .child(url_part.to_string());
+                            let url_to_open = clean_url.clone();
+                            let link_el = div()
+                                .id(SharedString::from(format!("url-link-{}", clean_url)))
+                                .text_sm()
+                                .text_color(cx.theme().primary)
+                                .underline()
+                                .cursor_pointer()
+                                .hover(|s| s.opacity(0.8))
+                                .on_click(move |_, _, _| {
+                                    let _ = open::that(&url_to_open);
+                                })
+                                .child(clean_url);
 
-                        parts_flex = parts_flex.child(link_el);
-                        if !punct_part.is_empty() {
-                            parts_flex =
-                                parts_flex.child(div().text_sm().child(punct_part.to_string()));
+                            parts_flex = parts_flex.child(link_el);
                         }
-                    } else {
-                        parts_flex = parts_flex.child(div().text_sm().child(word.to_string()));
+                        _ => {
+                            let text = span.as_str();
+                            if !text.is_empty() {
+                                parts_flex = parts_flex.child(div().text_sm().child(text.to_string()));
+                            }
+                        }
                     }
                 }
                 bubble = bubble.child(parts_flex);

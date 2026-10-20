@@ -122,7 +122,20 @@ pub enum CallMedia {
     AudioVideo,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum AudioChannelsMode {
     #[default]
@@ -148,23 +161,28 @@ impl AudioChannelsMode {
     }
 
     pub fn as_key(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Mono => "mono",
-            Self::Stereo => "stereo",
-        }
+        self.into()
     }
 
     pub fn from_key(key: &str) -> Self {
-        match key {
-            "mono" => Self::Mono,
-            "stereo" => Self::Stereo,
-            _ => Self::Auto,
-        }
+        key.parse().unwrap_or_default()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum AudioQualityMode {
     #[default]
@@ -206,29 +224,28 @@ impl AudioQualityMode {
     }
 
     pub fn as_key(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Low => "low",
-            Self::Standard => "standard",
-            Self::High => "high",
-            Self::Studio => "studio",
-            Self::Ultra => "ultra",
-        }
+        self.into()
     }
 
     pub fn from_key(key: &str) -> Self {
-        match key {
-            "low" => Self::Low,
-            "standard" => Self::Standard,
-            "high" => Self::High,
-            "studio" => Self::Studio,
-            "ultra" => Self::Ultra,
-            _ => Self::Auto,
-        }
+        key.parse().unwrap_or_default()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum VideoQualityMode {
     #[default]
@@ -266,21 +283,11 @@ impl VideoQualityMode {
     }
 
     pub fn as_key(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Sd480p => "sd480p",
-            Self::Hd720p => "hd720p",
-            Self::Fhd1080p => "fhd1080p",
-        }
+        self.into()
     }
 
     pub fn from_key(key: &str) -> Self {
-        match key {
-            "sd480p" => Self::Sd480p,
-            "hd720p" => Self::Hd720p,
-            "fhd1080p" => Self::Fhd1080p,
-            _ => Self::Auto,
-        }
+        key.parse().unwrap_or_default()
     }
 }
 

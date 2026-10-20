@@ -40,17 +40,11 @@ pub struct ClearReport {
 pub fn dir_size_and_count(path: &Path) -> (u64, usize) {
     let mut total_size = 0;
     let mut total_count = 0;
-    if let Ok(entries) = std::fs::read_dir(path) {
-        for entry in entries.flatten() {
-            if let Ok(metadata) = entry.metadata() {
-                if metadata.is_dir() {
-                    let (sub_size, sub_count) = dir_size_and_count(&entry.path());
-                    total_size += sub_size;
-                    total_count += sub_count;
-                } else {
-                    total_size += metadata.len();
-                    total_count += 1;
-                }
+    for entry in walkdir::WalkDir::new(path).min_depth(1).into_iter().flatten() {
+        if let Ok(metadata) = entry.metadata() {
+            if metadata.is_file() {
+                total_size += metadata.len();
+                total_count += 1;
             }
         }
     }
@@ -60,19 +54,15 @@ pub fn dir_size_and_count(path: &Path) -> (u64, usize) {
 /// Inspects the contents of the Glyph data directory and categorizes its size.
 pub fn inspect_data_dir(dir: &Path) -> DataDirStats {
     let mut stats = DataDirStats::default();
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return stats,
-    };
 
-    for entry in entries.flatten() {
+    for entry in walkdir::WalkDir::new(dir).min_depth(1).max_depth(1).into_iter().flatten() {
         let file_name = entry.file_name();
         let name_str = file_name.to_string_lossy();
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
 
         if meta.is_dir() {
-            let (dir_bytes, file_count) = dir_size_and_count(&path);
+            let (dir_bytes, file_count) = dir_size_and_count(path);
             match name_str.as_ref() {
                 "media" => {
                     stats.media_bytes = dir_bytes;
@@ -143,31 +133,29 @@ fn clean_directory_contents(dir: &Path, report: &mut ClearReport) {
     if !dir.exists() {
         return;
     }
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_dir() {
-                    let (size, count) = dir_size_and_count(&path);
-                    match std::fs::remove_dir_all(&path) {
-                        Ok(()) => {
-                            report.freed_bytes += size;
-                            report.deleted_files += count;
-                        }
-                        Err(err) => {
-                            report.errors.push(format!("{}: {err}", path.display()));
-                        }
+    for entry in walkdir::WalkDir::new(dir).min_depth(1).max_depth(1).into_iter().flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                let (size, count) = dir_size_and_count(path);
+                match std::fs::remove_dir_all(path) {
+                    Ok(()) => {
+                        report.freed_bytes += size;
+                        report.deleted_files += count;
                     }
-                } else {
-                    let len = meta.len();
-                    match std::fs::remove_file(&path) {
-                        Ok(()) => {
-                            report.freed_bytes += len;
-                            report.deleted_files += 1;
-                        }
-                        Err(err) => {
-                            report.errors.push(format!("{}: {err}", path.display()));
-                        }
+                    Err(err) => {
+                        report.errors.push(format!("{}: {err}", path.display()));
+                    }
+                }
+            } else {
+                let len = meta.len();
+                match std::fs::remove_file(path) {
+                    Ok(()) => {
+                        report.freed_bytes += len;
+                        report.deleted_files += 1;
+                    }
+                    Err(err) => {
+                        report.errors.push(format!("{}: {err}", path.display()));
                     }
                 }
             }

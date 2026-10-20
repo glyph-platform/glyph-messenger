@@ -642,14 +642,14 @@ impl GlyphApp {
                     DialogHost::user_profile(child, cx)
                 }
                 DialogRoute::PeerProfile(peer) => {
-                    let contact = contacts.iter().find(|c| c.endpoint_id == *peer).cloned();
+                    let contact = contacts.iter().find(|c| &c.endpoint_id == peer).cloned();
                     let is_online = online_set.contains(peer);
                     let child = cx.new(|cx| PeerProfileModal::new(*peer, contact, is_online, cx));
                     DialogHost::peer_profile(child, cx)
                 }
                 DialogRoute::GroupInfo(chat_id) => {
                     let chat =
-                        chats.iter().find(|c| c.id == *chat_id).cloned().unwrap_or_else(|| {
+                        chats.iter().find(|c| &c.id == chat_id).cloned().unwrap_or_else(|| {
                             glyph_core::ChatRecord {
                                 id: *chat_id,
                                 title: "Группа".into(),
@@ -675,11 +675,6 @@ impl GlyphApp {
                 DialogRoute::ClearData => {
                     let child = cx.new(|cx| ClearDataModal::new(commands, cx));
                     DialogHost::clear_data(child, cx)
-                }
-                DialogRoute::ConfirmDeleteChat { chat_id, title, is_group } => {
-                    let child = cx
-                        .new(|cx| ConfirmDeleteModal::new(*chat_id, title.clone(), *is_group, cx));
-                    DialogHost::confirm_delete(child, cx)
                 }
             },
             |this, _child, output, cx| {
@@ -723,10 +718,6 @@ impl GlyphApp {
             }
             DialogOutput::DeleteContact(peer) => {
                 let _ = self.store.commands.try_send(glyph_core::AppCommand::DeleteContact(*peer));
-                self.store.overlay.dismiss_top(cx);
-            }
-            DialogOutput::DeleteChat(chat_id) => {
-                self.dispatch_no_win(Intent::DeleteChat(*chat_id), cx);
                 self.store.overlay.dismiss_top(cx);
             }
             DialogOutput::StartDirectChat { peer } => {
@@ -1474,11 +1465,44 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_dialog_route(
-            crate::app::routes::DialogRoute::ConfirmDeleteChat { chat_id, title, is_group },
-            window,
-            cx,
-        );
+        use gpui_kit::component::button::ButtonVariant;
+        use gpui_kit::component::dialog::DialogButtonProps;
+
+        let (prompt_title, prompt_desc, ok_text) = if is_group {
+            (
+                format!("Покинуть группу «{title}»?"),
+                "Вы больше не будете получать сообщения из этой группы. История сообщений будет удалена с вашего устройства.",
+                "Покинуть",
+            )
+        } else {
+            (
+                format!("Удалить диалог с {title}?"),
+                "История сообщений и все вложения этого чата будут безвозвратно удалены с вашего устройства.",
+                "Удалить",
+            )
+        };
+
+        let entity = cx.entity().clone();
+        window.open_alert_dialog(cx, move |alert, _window, _cx| {
+            let entity = entity.clone();
+            alert
+                .title(prompt_title.clone())
+                .description(prompt_desc)
+                .button_props(
+                    DialogButtonProps::default()
+                        .show_cancel(true)
+                        .ok_text(ok_text)
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text("Отмена"),
+                )
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    entity.update(cx, |app, cx| {
+                        app.dispatch(Intent::DeleteChat(chat_id), window, cx);
+                    });
+                    true
+                })
+        });
     }
 
     #[allow(dead_code)]

@@ -18,3 +18,4 @@ glyph-sync.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+walkdir.workspace = true

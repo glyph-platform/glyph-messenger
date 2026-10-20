@@ -130,7 +130,7 @@ impl fmt::Debug for ChatId {
 
 impl fmt::Display for ChatId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&hex_encode(&self.0))
+        f.write_str(&hex::encode(self.0))
     }
 }
 
@@ -138,7 +138,7 @@ impl FromStr for ChatId {
     type Err = ProtocolError;
 
     fn from_str(s: &str) -> Result<Self> {
-        let bytes = hex_decode(s).ok_or(ProtocolError::InvalidField("chat id"))?;
+        let bytes = hex::decode(s.trim()).map_err(|_| ProtocolError::InvalidField("chat id"))?;
         Self::from_slice(&bytes)
     }
 }
@@ -151,7 +151,7 @@ impl fmt::Debug for MessageId {
 
 impl fmt::Display for MessageId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&hex_encode(&self.0))
+        f.write_str(&hex::encode(self.0))
     }
 }
 
@@ -159,7 +159,7 @@ impl FromStr for MessageId {
     type Err = ProtocolError;
 
     fn from_str(s: &str) -> Result<Self> {
-        let bytes = hex_decode(s).ok_or(ProtocolError::InvalidField("message id"))?;
+        let bytes = hex::decode(s.trim()).map_err(|_| ProtocolError::InvalidField("message id"))?;
         Self::from_slice(&bytes)
     }
 }
@@ -178,7 +178,7 @@ impl fmt::Debug for BlobHash {
 
 impl fmt::Display for BlobHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&hex_encode(&self.0))
+        f.write_str(&hex::encode(self.0))
     }
 }
 
@@ -186,48 +186,21 @@ impl FromStr for BlobHash {
     type Err = ProtocolError;
 
     fn from_str(s: &str) -> Result<Self> {
-        let bytes = hex_decode(s).ok_or(ProtocolError::InvalidField("blob hash"))?;
+        let bytes = hex::decode(s.trim()).map_err(|_| ProtocolError::InvalidField("blob hash"))?;
         Self::from_slice(&bytes)
     }
 }
 
 pub fn random_array<const N: usize>() -> [u8; N] {
-    let mut buf = [0u8; N];
-    getrandom(&mut buf);
-    buf
-}
-
-fn getrandom(buf: &mut [u8]) {
-    // uuid v7 / blake3 already pull in getrandom transitively; keep this
-    // crate free of extra RNG deps by using uuid's rng via a fresh v4.
-    // For nonces we prefer OS entropy: fill from successive UUIDs.
-    let mut offset = 0;
-    while offset < buf.len() {
-        let bytes = *uuid::Uuid::new_v4().as_bytes();
-        let n = (buf.len() - offset).min(16);
-        buf[offset..offset + n].copy_from_slice(&bytes[..n]);
-        offset += n;
-    }
+    rand::random()
 }
 
 fn parse_fixed<const N: usize>(bytes: &[u8], field: &'static str) -> Result<[u8; N]> {
     bytes.try_into().map_err(|_| ProtocolError::InvalidField(field))
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn hex_prefix(bytes: &[u8], n: usize) -> String {
-    hex_encode(&bytes[..n.min(bytes.len())])
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    let s = s.trim();
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+    hex::encode(&bytes[..n.min(bytes.len())])
 }
 
 #[cfg(test)]
