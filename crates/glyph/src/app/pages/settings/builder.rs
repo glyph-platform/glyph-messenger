@@ -744,6 +744,60 @@ pub fn settings_ui(
                 )
                 .group(
                     SettingGroup::new()
+                        .title("P2P Relay-серверы (NAT Traversal)")
+                        .item(
+                            SettingItem::new(
+                                "Пользовательские Relay-серверы",
+                                SettingField::input(
+                                    |cx| Preferences::global(cx).custom_relays.clone().into(),
+                                    |value, cx| {
+                                        Preferences::update(cx, |prefs| {
+                                            prefs.custom_relays = value.to_string();
+                                        });
+                                    },
+                                )
+                                .default_value(SharedString::from("")),
+                            )
+                            .description("Список резервных relay-серверов через запятую. Glyph автоматически мониторит пинг и при недоступности переключается на следующий доступный relay.")
+                            .keywords([
+                                "relay",
+                                "релей",
+                                "nat",
+                                "iroh",
+                                "fallback",
+                                "резерв",
+                                "сервер",
+                            ]),
+                        )
+                        .item(
+                            SettingItem::new(
+                                "Отказоустойчивость (Failover)",
+                                SettingField::render(|_, _, cx| {
+                                    let theme = cx.theme();
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .size_2()
+                                                .rounded_full()
+                                                .bg(theme.success),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground)
+                                                .child("Автоматический надзор и переключение активны. Доступно 6+ региональных и кастомных fallback-релеев."),
+                                        )
+                                        .into_any_element()
+                                }),
+                            )
+                            .description("При потере пакетов, сбросе соединения или пинг-таймауте происходит мгновенная смена home relay.")
+                            .keywords(["failover", "отказоустойчивость", "статус"]),
+                        ),
+                )
+                .group(
+                    SettingGroup::new()
                         .title("Архитектура доставки")
                         .item(
                             SettingItem::new(

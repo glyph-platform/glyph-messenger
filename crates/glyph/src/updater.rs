@@ -921,6 +921,7 @@ pub fn restart_application() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn test_parse_version_tag() {

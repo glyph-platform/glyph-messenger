@@ -147,6 +147,8 @@ pub struct Preferences {
     pub audio_quality: AudioQualityMode,
     pub video_quality: VideoQualityMode,
     pub ffmpeg_filters: FfmpegFilterPipeline,
+    #[serde(default)]
+    pub custom_relays: String,
     #[serde(alias = "server_url", default)]
     pub server_ticket: String,
     #[serde(skip)]
@@ -172,6 +174,7 @@ impl Default for Preferences {
             audio_quality: AudioQualityMode::Auto,
             video_quality: VideoQualityMode::Auto,
             ffmpeg_filters: FfmpegFilterPipeline::default(),
+            custom_relays: String::new(),
             server_ticket: String::new(),
             startup_server_ticket: String::new(),
         }
@@ -900,6 +903,7 @@ mod tests {
             audio_quality: AudioQualityMode::High,
             video_quality: VideoQualityMode::Sd480p,
             ffmpeg_filters: FfmpegFilterPipeline::default(),
+            custom_relays: "https://relay.test".into(),
             server_ticket: "glyph1:test".into(),
             startup_server_ticket: String::new(),
         };

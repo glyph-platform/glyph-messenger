@@ -53,6 +53,7 @@ struct CallInner {
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
     peer_book: PeerBook,
     active_media: Arc<parking_lot::RwLock<HashMap<EndpointId, CallMedia>>>,
+    fallback_relays: Vec<iroh::RelayUrl>,
 }
 
 struct LiveCall {
@@ -75,6 +76,7 @@ impl CallProtocol {
         events: async_channel::Sender<NetEvent>,
         video_tx: async_channel::Sender<crate::events::VideoFrame>,
         peer_book: PeerBook,
+        fallback_relays: Vec<iroh::RelayUrl>,
     ) -> Self {
         Self {
             inner: Arc::new(CallInner {
@@ -87,6 +89,7 @@ impl CallProtocol {
                 media_config: Arc::new(parking_lot::RwLock::new(MediaConfig::default())),
                 peer_book,
                 active_media: Arc::new(parking_lot::RwLock::new(HashMap::new())),
+                fallback_relays,
             }),
         }
     }
@@ -140,12 +143,35 @@ impl CallProtocol {
     pub async fn dial(&self, peer: EndpointId) -> Result<()> {
         let addr = self.inner.peer_book.get_or_create(peer)?;
         info!(%peer, ?addr, "dialing call media");
-        let conn = self
-            .inner
-            .endpoint
-            .connect(addr, CALL_ALPN)
-            .await
-            .map_err(|e| NetError::Connect(e.to_string()))?;
+        let conn = match self.inner.endpoint.connect(addr.clone(), CALL_ALPN).await {
+            Ok(c) => c,
+            Err(initial_err) => {
+                warn!(
+                    %peer,
+                    error = %initial_err,
+                    "Direct call connect failed; trying candidate fallback relays..."
+                );
+                let mut fallback_conn = None;
+                for relay_url in &self.inner.fallback_relays {
+                    if addr.relay_urls().any(|u| u == relay_url) {
+                        continue;
+                    }
+                    let alt_addr = addr.clone().with_relay_url(relay_url.clone());
+                    if let Ok(Ok(c)) = tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.inner.endpoint.connect(alt_addr, CALL_ALPN),
+                    )
+                    .await
+                    {
+                        info!(%peer, relay = %relay_url, "Call media connected via fallback relay!");
+                        self.inner.peer_book.add_relay(peer, relay_url.clone());
+                        fallback_conn = Some(c);
+                        break;
+                    }
+                }
+                fallback_conn.ok_or_else(|| NetError::Connect(initial_err.to_string()))?
+            }
+        };
         let (mut send, recv) =
             conn.open_bi().await.map_err(|e| NetError::Connect(e.to_string()))?;
         // Immediately transmit a stream hello frame so the callee's `accept_bi()` unblocks

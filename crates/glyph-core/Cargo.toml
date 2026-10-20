@@ -16,6 +16,7 @@ glyph-protocol.workspace = true
 glyph-store.workspace = true
 glyph-sync.workspace = true
 thiserror.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 walkdir.workspace = true

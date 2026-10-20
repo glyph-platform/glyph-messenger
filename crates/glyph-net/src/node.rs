@@ -30,6 +30,18 @@ pub struct NodeConfig {
     pub identity: Identity,
     pub display_name: String,
     pub data_dir: std::path::PathBuf,
+    pub relay_urls: Vec<String>,
+}
+
+impl NodeConfig {
+    pub fn new(identity: Identity, display_name: String, data_dir: std::path::PathBuf) -> Self {
+        Self {
+            identity,
+            display_name,
+            data_dir,
+            relay_urls: Vec::new(),
+        }
+    }
 }
 
 impl Node {
@@ -38,8 +50,13 @@ impl Node {
         let (video_tx, video_rx) = async_channel::bounded(2);
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
 
+        let candidates = crate::relay::build_relay_candidates(&config.relay_urls);
+        let relay_map = crate::relay::create_relay_map(&candidates);
+
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(config.identity.secret().clone())
+            .relay_mode(iroh::RelayMode::Custom(relay_map.clone()))
+            .clear_address_lookup()
             .alpns(vec![
                 ALPN.to_vec(),
                 CALL_ALPN.to_vec(),
@@ -50,9 +67,18 @@ impl Node {
             .bind()
             .await?;
 
-        let _ = endpoint.online().await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(4), endpoint.online()).await;
         let endpoint_id = config.identity.endpoint_id();
         info!(%endpoint_id, "endpoint bound");
+
+        let _relay_supervisor = crate::relay::spawn_relay_supervisor(
+            endpoint.clone(),
+            relay_map,
+            candidates.clone(),
+            config.identity.clone(),
+            config.display_name.clone(),
+            event_tx.clone(),
+        );
 
         let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
         let blobs = BlobStore::open(&config.data_dir.join("blobs")).await?;
@@ -68,10 +94,16 @@ impl Node {
             event_tx.clone(),
             replay_filter.clone(),
             peer_book.clone(),
+            candidates.clone(),
         );
         let rooms = GossipRooms::new(gossip.clone(), event_tx.clone(), replay_filter);
-        let calls =
-            CallProtocol::new(endpoint.clone(), event_tx.clone(), video_tx, peer_book.clone());
+        let calls = CallProtocol::new(
+            endpoint.clone(),
+            event_tx.clone(),
+            video_tx,
+            peer_book.clone(),
+            candidates.clone(),
+        );
 
         let router = Router::builder(endpoint.clone())
             .accept(ALPN, dm.clone())
@@ -425,6 +457,7 @@ mod tests {
             identity: id1.clone(),
             display_name: "Alice".into(),
             data_dir: dir1.clone(),
+            relay_urls: Vec::new(),
         })
         .await
         .unwrap();
@@ -433,6 +466,7 @@ mod tests {
             identity: id2.clone(),
             display_name: "Bob".into(),
             data_dir: dir2.clone(),
+            relay_urls: Vec::new(),
         })
         .await
         .unwrap();

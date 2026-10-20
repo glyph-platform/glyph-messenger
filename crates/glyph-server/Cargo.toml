@@ -11,6 +11,7 @@ name = "glyph-server"
 path = "src/main.rs"
 
 [dependencies]
+glyph-net.workspace = true
 iroh-p2p-core.workspace = true
 glyph-protocol.workspace = true
 glyph-crypto.workspace = true

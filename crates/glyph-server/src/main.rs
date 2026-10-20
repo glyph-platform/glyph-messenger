@@ -33,13 +33,28 @@ async fn main() -> Result<()> {
     let blobs = FsStore::load(&blobs_dir).await?;
     let blobs_proto = BlobsProtocol::new(&blobs, None);
 
+    let candidates = glyph_net::relay::build_relay_candidates(&[]);
+    let relay_map = glyph_net::relay::create_relay_map(&candidates);
+
     let endpoint = Endpoint::builder(presets::N0)
         .secret_key(identity.secret().clone())
+        .relay_mode(iroh::RelayMode::Custom(relay_map.clone()))
+        .clear_address_lookup()
         .alpns(vec![SYNC_ALPN.to_vec(), iroh_blobs::ALPN.to_vec()])
         .bind()
         .await?;
 
-    let _ = endpoint.online().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(4), endpoint.online()).await;
+
+    let (event_tx, _event_rx) = async_channel::bounded(64);
+    let _relay_supervisor = glyph_net::relay::spawn_relay_supervisor(
+        endpoint.clone(),
+        relay_map,
+        candidates.clone(),
+        identity.clone(),
+        "Glyph Server".into(),
+        event_tx,
+    );
 
     let server_proto = ServerProtocol::new(identity.clone(), db, Some(blobs.clone()));
     let router = Router::builder(endpoint.clone())

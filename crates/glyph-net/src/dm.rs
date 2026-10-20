@@ -37,6 +37,7 @@ struct DirectInner {
     sessions: Mutex<HashMap<EndpointId, mpsc::Sender<Vec<u8>>>>,
     replay_filter: Arc<ReplayFilter>,
     peer_book: PeerBook,
+    fallback_relays: Vec<iroh::RelayUrl>,
 }
 
 impl DirectProtocol {
@@ -47,6 +48,7 @@ impl DirectProtocol {
         events: async_channel::Sender<NetEvent>,
         replay_filter: Arc<ReplayFilter>,
         peer_book: PeerBook,
+        fallback_relays: Vec<iroh::RelayUrl>,
     ) -> Self {
         Self {
             inner: Arc::new(DirectInner {
@@ -57,6 +59,7 @@ impl DirectProtocol {
                 sessions: Mutex::new(HashMap::new()),
                 replay_filter,
                 peer_book,
+                fallback_relays,
             }),
         }
     }
@@ -86,12 +89,38 @@ impl DirectProtocol {
     async fn dial_addr(&self, addr: iroh::EndpointAddr, first: Option<Vec<u8>>) -> Result<()> {
         let peer = glyph_id(addr.id);
         info!(peer = %peer, "dialing");
-        let conn = self
-            .inner
-            .endpoint
-            .connect(addr, ALPN)
-            .await
-            .map_err(|e| NetError::Connect(e.to_string()))?;
+        let conn = match self.inner.endpoint.connect(addr.clone(), ALPN).await {
+            Ok(c) => c,
+            Err(initial_err) => {
+                warn!(
+                    peer = %peer,
+                    error = %initial_err,
+                    "Direct connect to peer failed; attempting fallback candidate relays..."
+                );
+                let mut fallback_conn = None;
+                for relay_url in &self.inner.fallback_relays {
+                    if addr.relay_urls().any(|u| u == relay_url) {
+                        continue;
+                    }
+                    let alt_addr = addr.clone().with_relay_url(relay_url.clone());
+                    match tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        self.inner.endpoint.connect(alt_addr, ALPN),
+                    )
+                    .await
+                    {
+                        Ok(Ok(c)) => {
+                            info!(peer = %peer, relay = %relay_url, "Connected to peer via fallback relay!");
+                            self.inner.peer_book.add_relay(peer, relay_url.clone());
+                            fallback_conn = Some(c);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                fallback_conn.ok_or_else(|| NetError::Connect(initial_err.to_string()))?
+            }
+        };
         let (send, recv) = conn.open_bi().await.map_err(|e| NetError::Connect(e.to_string()))?;
         self.spawn_session(peer, conn, send, recv, true, first).await
     }

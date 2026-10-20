@@ -16,6 +16,7 @@ pub mod framing;
 mod gossip;
 pub use glyph_media as media;
 mod node;
+pub mod relay;
 
 pub use addr::{
     addrs_equal_enough, describe_addr, endpoint_addr_from_ticket, glyph_id, iroh_id,

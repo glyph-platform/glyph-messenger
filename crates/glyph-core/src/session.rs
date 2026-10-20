@@ -45,10 +45,28 @@ impl Session {
         }
         let profile = store.profile()?;
 
+        let custom_relays = {
+            let mut list = Vec::new();
+            if let Ok(raw) = std::fs::read_to_string(data_dir.join("settings.json")) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(r_str) = val.get("custom_relays").and_then(|v| v.as_str()) {
+                        for part in r_str.split(|c| c == ',' || c == ';' || c == '\n' || c == ' ') {
+                            let trimmed = part.trim();
+                            if !trimmed.is_empty() {
+                                list.push(trimmed.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            list
+        };
+
         let node = Node::start(NodeConfig {
             identity: identity.clone(),
             display_name: profile.display_name.clone(),
             data_dir: data_dir.clone(),
+            relay_urls: custom_relays,
         })
         .await?;
 
