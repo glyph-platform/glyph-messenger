@@ -223,7 +223,7 @@ jobs:
           "CAPNP=$capnpExe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install pkg-config
-        run: choco install pkgconfiglite -y
+        run: choco install pkgconfiglite -y --allow-empty-checksums
 
       - name: Install FFmpeg shared binaries
         shell: pwsh
