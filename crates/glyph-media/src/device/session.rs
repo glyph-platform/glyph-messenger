@@ -2,15 +2,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use maudio::audio::performance::PerformanceProfile;
-use maudio::audio::sample_rate::SampleRate;
-use maudio::device::DeviceOps;
-use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
 pub use ringbuf::traits::{Consumer, Producer, Split};
 pub use ringbuf::{HeapCons, HeapProd, HeapRb};
 use tracing::{debug, warn};
 
-use crate::device::context::{find_input_device, find_output_device};
+use crate::device::backends::default_backend;
+use crate::device::traits::StreamConfig;
 use crate::error::{MediaError, Result};
 
 pub const CALL_SAMPLE_RATE: u32 = 48_000;
@@ -41,47 +38,31 @@ pub fn run_audio_session(
     mut play_cons: HeapCons<f32>,
 ) -> Result<()> {
     let channels = channels.clamp(1, 2);
+    let backend = default_backend();
 
-    // 1. Setup Input (Microphone) Stream with low-latency profile
-    let mut in_builder = DeviceBuilder::capture();
-    let mut in_builder = in_builder.f32();
-    in_builder
-        .sample_rate(SampleRate::Sr48000)
-        .capture_channels(channels as u32)
-        .period_size_frames(CALL_FRAME_SAMPLES as u32)
-        .performance_profile(PerformanceProfile::LowLatency);
-
-    if let Some(ref dev_name) = in_device
-        && dev_name != "default"
-        && !dev_name.is_empty()
-    {
-        if let Some(dev_id) = find_input_device(Some(dev_name)) {
-            in_builder.capture_device_id(&dev_id);
-        } else {
-            warn!(requested_device = %dev_name, "Audio input device not found, falling back to system default");
-        }
-    }
+    debug!(backend = backend.name(), "initializing audio session");
 
     let stop_in = stop.clone();
     let muted_in = muted.clone();
+    let cap_config = StreamConfig {
+        device_name: in_device,
+        sample_rate: CALL_SAMPLE_RATE,
+        channels,
+        period_frames: Some(CALL_FRAME_SAMPLES as u32),
+    };
 
-    // Lock-free, zero-allocation capture callback
-    let capture_device = in_builder.with_callback(move |_cb_dev, input: &[f32]| {
-        if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
-            return;
-        }
-        let _ = cap_prod.push_slice(input);
-    });
-
-    let mut capture_dev = match capture_device {
-        Ok(mut dev) => {
-            if let Err(err) = dev.device_start() {
-                warn!(%err, "failed to start audio input device");
-                None
-            } else {
-                debug!("audio input stream started at 48000 Hz");
-                Some(dev)
+    let capture_stream = match backend.create_capture_stream(
+        cap_config,
+        Box::new(move |input: &[f32]| {
+            if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
+                return;
             }
+            let _ = cap_prod.push_slice(input);
+        }),
+    ) {
+        Ok(s) => {
+            debug!("audio input stream started at 48000 Hz");
+            Some(s)
         }
         Err(err) => {
             warn!(%err, "failed to initialize audio input stream");
@@ -89,50 +70,30 @@ pub fn run_audio_session(
         }
     };
 
-    // 2. Setup Output (Speaker) Stream with low-latency profile
-    let mut out_builder = DeviceBuilder::playback();
-    let mut out_builder = out_builder.f32();
-    out_builder
-        .sample_rate(SampleRate::Sr48000)
-        .playback_channels(channels as u32)
-        .period_size_frames(CALL_FRAME_SAMPLES as u32)
-        .performance_profile(PerformanceProfile::LowLatency);
-
-    if let Some(ref dev_name) = out_device
-        && dev_name != "default"
-        && !dev_name.is_empty()
-    {
-        if let Some(dev_id) = find_output_device(Some(dev_name)) {
-            out_builder.playback_device_id(&dev_id);
-        } else {
-            warn!(requested_device = %dev_name, "Audio output device not found, falling back to system default");
-        }
-    }
-
     let stop_out = stop.clone();
+    let play_config = StreamConfig {
+        device_name: out_device,
+        sample_rate: CALL_SAMPLE_RATE,
+        channels,
+        period_frames: Some(CALL_FRAME_SAMPLES as u32),
+    };
 
-    // Lock-free, zero-allocation playback callback
-    let playback_device = out_builder.with_callback(move |_cb_dev, output: &mut [f32]| {
-        if stop_out.load(Ordering::Relaxed) {
-            output.fill(0.0);
-            return;
-        }
-
-        let read = play_cons.pop_slice(output);
-        if read < output.len() {
-            output[read..].fill(0.0);
-        }
-    });
-
-    let mut playback_dev = match playback_device {
-        Ok(mut dev) => {
-            if let Err(err) = dev.device_start() {
-                warn!(%err, "failed to start audio output device");
-                None
-            } else {
-                debug!("audio output stream started at 48000 Hz");
-                Some(dev)
+    let playback_stream = match backend.create_playback_stream(
+        play_config,
+        Box::new(move |output: &mut [f32]| {
+            if stop_out.load(Ordering::Relaxed) {
+                output.fill(0.0);
+                return;
             }
+            let read = play_cons.pop_slice(output);
+            if read < output.len() {
+                output[read..].fill(0.0);
+            }
+        }),
+    ) {
+        Ok(s) => {
+            debug!("audio output stream started at 48000 Hz");
+            Some(s)
         }
         Err(err) => {
             warn!(%err, "failed to initialize audio output stream");
@@ -140,47 +101,38 @@ pub fn run_audio_session(
         }
     };
 
-    if capture_dev.is_none() && playback_dev.is_none() {
+    if capture_stream.is_none() && playback_stream.is_none() {
         return Err(MediaError::Other(
             "both audio input and output streams failed to initialize".into(),
         ));
     }
 
-    // 3. Monitor stream health while active
+    // Monitor stream health while call is active
     let mut check_counter = 0usize;
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(50));
         check_counter = check_counter.wrapping_add(1);
-        if check_counter.is_multiple_of(10) {
-            // Check stream health every ~500ms
-            if let Some(ref dev) = capture_dev {
-                if dev.data_callback_panicked() {
-                    warn!("Audio capture callback panicked during call session");
-                    break;
-                }
-                if !dev.is_started() {
-                    warn!("Audio capture device stopped unexpectedly (is_started = false)");
+        if check_counter % 20 == 0 {
+            if let Some(ref cap) = capture_stream {
+                if !cap.is_active() {
+                    warn!("Audio capture stream stopped unexpectedly");
                     break;
                 }
             }
-            if let Some(ref dev) = playback_dev {
-                if dev.data_callback_panicked() {
-                    warn!("Audio playback callback panicked during call session");
-                    break;
-                }
-                if !dev.is_started() {
-                    warn!("Audio playback device stopped unexpectedly (is_started = false)");
+            if let Some(ref play) = playback_stream {
+                if !play.is_active() {
+                    warn!("Audio playback stream stopped unexpectedly");
                     break;
                 }
             }
         }
     }
 
-    if let Some(ref mut dev) = capture_dev {
-        let _ = dev.device_stop();
+    if let Some(mut cap) = capture_stream {
+        let _ = cap.stop();
     }
-    if let Some(ref mut dev) = playback_dev {
-        let _ = dev.device_stop();
+    if let Some(mut play) = playback_stream {
+        let _ = play.stop();
     }
 
     Ok(())

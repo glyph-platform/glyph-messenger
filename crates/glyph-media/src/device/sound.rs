@@ -3,12 +3,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use maudio::audio::sample_rate::SampleRate;
-use maudio::device::DeviceOps;
-use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
-use tracing::warn;
-
-use crate::device::context::find_output_device;
+use crate::device::backends::default_backend;
+use crate::device::traits::StreamConfig;
 use crate::device::types::generate_test_chime;
 use crate::error::{MediaError, Result};
 
@@ -26,22 +22,14 @@ pub fn play_decoded_samples(
     }
 
     let channels = channels.max(1);
-    let sr = SampleRate::try_from(sample_rate as i32).unwrap_or(SampleRate::Sr48000);
+    let backend = default_backend();
 
-    let mut builder = DeviceBuilder::playback();
-    let mut builder = builder.f32();
-    builder.sample_rate(sr).playback_channels(channels as u32);
-
-    if let Some(target) = device_name
-        && target != "default"
-        && !target.is_empty()
-    {
-        if let Some(dev_id) = find_output_device(Some(target)) {
-            builder.playback_device_id(&dev_id);
-        } else {
-            warn!(target_device = %target, "Requested output device not found, falling back to system default");
-        }
-    }
+    let config = StreamConfig {
+        device_name: device_name.map(|s| s.to_string()),
+        sample_rate,
+        channels,
+        period_frames: None,
+    };
 
     let samples_arc = Arc::new(samples.to_vec());
     let play_pos = Arc::new(AtomicUsize::new(0));
@@ -50,8 +38,9 @@ pub fn play_decoded_samples(
     let play_pos_cb = play_pos.clone();
     let stop_cb = stop.clone();
 
-    let mut device = builder
-        .with_callback(move |_cb_dev, output: &mut [f32]| {
+    let mut playback_stream = backend.create_playback_stream(
+        config,
+        Box::new(move |output: &mut [f32]| {
             if stop_cb.load(Ordering::Relaxed) {
                 output.fill(0.0);
                 return;
@@ -67,12 +56,8 @@ pub fn play_decoded_samples(
                 }
             }
             play_pos_cb.store(pos, Ordering::Relaxed);
-        })
-        .map_err(|e| MediaError::Other(format!("Failed to build playback device: {e}")))?;
-
-    device
-        .device_start()
-        .map_err(|e| MediaError::Other(format!("Failed to start playback device: {e}")))?;
+        }),
+    )?;
 
     if let Some(on_started) = on_started {
         on_started();
@@ -82,23 +67,15 @@ pub fn play_decoded_samples(
     let mut last_progress_time = std::time::Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
-        if device.data_callback_panicked() {
-            let _ = device.device_stop();
+        if !playback_stream.is_active() {
+            let _ = playback_stream.stop();
             return Err(MediaError::Other(
-                "Аудиоустройство вывода вызвало сбой (callback panic)".into(),
-            ));
-        }
-
-        if !device.is_started() {
-            let _ = device.device_stop();
-            return Err(MediaError::Other(
-                "Устройство вывода неожиданно остановилось (is_started = false). Проверьте подключение наушников/колонок.".into(),
+                "Устройство вывода неожиданно остановилось (is_active = false). Проверьте подключение наушников/колонок.".into(),
             ));
         }
 
         let current_pos = play_pos.load(Ordering::Relaxed);
         if current_pos >= samples_arc.len() {
-            // Give hardware buffer a short moment to flush out the last frames
             std::thread::sleep(Duration::from_millis(50));
             break;
         }
@@ -113,7 +90,7 @@ pub fn play_decoded_samples(
                 Duration::from_millis(350)
             };
             if last_progress_time.elapsed() >= timeout {
-                let _ = device.device_stop();
+                let _ = playback_stream.stop();
                 return Err(MediaError::Other(
                     "Устройство вывода перестало воспроизводить звук (stalled). Проверьте аудиоустройство в системе.".into(),
                 ));
@@ -123,7 +100,7 @@ pub fn play_decoded_samples(
         std::thread::sleep(Duration::from_millis(15));
     }
 
-    let _ = device.device_stop();
+    let _ = playback_stream.stop();
     Ok(())
 }
 
@@ -150,7 +127,7 @@ pub fn play_audio_file<P: AsRef<Path>>(
     play_decoded_samples(device_name, &samples, sample_rate, channels, stop, on_started)
 }
 
-/// Decode and play audio from bytes in memory.
+/// Play in-memory encoded audio bytes.
 pub fn play_audio_bytes(
     bytes: &[u8],
     sample_rate: u32,

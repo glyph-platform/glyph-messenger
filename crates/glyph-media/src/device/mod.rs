@@ -1,12 +1,14 @@
+pub mod backends;
 pub mod context;
 pub mod diagnostics;
 pub mod session;
 pub mod sound;
+pub mod traits;
 pub mod types;
 
+pub use backends::default_backend;
 pub use context::{
-    find_input_device, find_output_device, get_audio_context, list_input_devices,
-    list_output_devices,
+    find_input_device, find_output_device, list_input_devices, list_output_devices,
 };
 pub use diagnostics::{check_mic_capture, start_mic_test};
 pub use session::{
@@ -14,6 +16,7 @@ pub use session::{
     HeapProd, Producer, create_call_audio_buffers, run_audio_session,
 };
 pub use sound::{play_audio_bytes, play_audio_file, play_decoded_samples, play_test_sound};
+pub use traits::{AudioBackend, AudioStream, StreamConfig};
 pub use types::{
     AudioDeviceInfo, MicCaptureDiagnostics, VoiceHighPassFilter, calculate_rms_level,
     format_audio_stream_error, generate_test_chime,
@@ -80,6 +83,18 @@ mod tests {
         assert!(format_audio_stream_error(err5).contains("не поддерживается"));
     }
 
+    #[test]
+    fn test_backend_device_enumeration() {
+        let backend = default_backend();
+        let inputs = backend.list_input_devices().expect("list_input_devices");
+        println!("Input devices: {:?}", inputs);
+        let outputs = backend.list_output_devices().expect("list_output_devices");
+        println!("Output devices: {:?}", outputs);
+        assert!(!inputs.is_empty());
+        assert!(!outputs.is_empty());
+    }
+
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_maudio_device_enumeration() {
         use maudio::context::{ContextBuilder, ContextOps, EnumerateControl};

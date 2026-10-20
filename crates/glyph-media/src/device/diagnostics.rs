@@ -3,17 +3,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use glyph_protocol::FfmpegFilterPipeline;
-use maudio::audio::sample_rate::SampleRate;
-use maudio::device::DeviceOps;
-use maudio::device::device_builder::{DeviceBuilder, DeviceBuilderOps};
 use parking_lot::{Mutex, RwLock};
 use ringbuf::HeapRb;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
-use tracing::warn;
 
 use crate::audio::{AudioFilterProcessor, VoiceHighPassFilter, calculate_rms_level};
-use crate::device::context::{find_input_device, find_output_device};
-use crate::device::types::{MicCaptureDiagnostics, format_audio_stream_error};
+use crate::device::backends::default_backend;
+use crate::device::traits::StreamConfig;
+use crate::device::types::MicCaptureDiagnostics;
 use crate::error::{MediaError, Result};
 
 /// Low-latency period size: 10 ms at 48 kHz (480 frames).
@@ -28,27 +25,7 @@ pub fn check_mic_capture(
     input_device_name: Option<&str>,
     duration: Duration,
 ) -> Result<MicCaptureDiagnostics> {
-    let mut builder = DeviceBuilder::capture();
-    let mut builder = builder.f32();
-    builder.sample_rate(SampleRate::Sr48000).capture_channels(1);
-
-    let (dev_id_opt, actual_dev_name) = if let Some(target) = input_device_name
-        && target != "default"
-        && !target.is_empty()
-    {
-        if let Some(dev_id) = find_input_device(Some(target)) {
-            (Some(dev_id), target.to_string())
-        } else {
-            warn!(requested_device = %target, "Requested input device not found, falling back to system default");
-            (None, format!("{target} (не найдено, используется по умолчанию)"))
-        }
-    } else {
-        (None, "По умолчанию (системное)".to_string())
-    };
-
-    if let Some(ref dev_id) = dev_id_opt {
-        builder.capture_device_id(dev_id);
-    }
+    let backend = default_backend();
 
     let frames_count = Arc::new(AtomicUsize::new(0));
     let peak_amp = Arc::new(Mutex::new(0.0f32));
@@ -60,8 +37,16 @@ pub fn check_mic_capture(
     let rms_cb = rms_accum.clone();
     let stop_cb = stop.clone();
 
-    let mut device = builder
-        .with_callback(move |_cb_dev, input: &[f32]| {
+    let config = StreamConfig {
+        device_name: input_device_name.map(|s| s.to_string()),
+        sample_rate: 48_000,
+        channels: 1,
+        period_frames: Some(LOW_LATENCY_PERIOD_FRAMES),
+    };
+
+    let mut capture_stream = backend.create_capture_stream(
+        config,
+        Box::new(move |input: &[f32]| {
             if stop_cb.load(Ordering::Relaxed) {
                 return;
             }
@@ -74,29 +59,22 @@ pub fn check_mic_capture(
             *peak = (*peak).max(p);
             let rms = calculate_rms_level(input);
             rms_cb.lock().push(rms);
-        })
-        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
-
-    device
-        .device_start()
-        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
+        }),
+    )?;
 
     let start = std::time::Instant::now();
     while start.elapsed() < duration {
-        if device.data_callback_panicked() {
-            let _ = device.device_stop();
-            return Err(MediaError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
-        }
-        if !device.is_started() {
-            let _ = device.device_stop();
+        if !capture_stream.is_active() {
+            let _ = capture_stream.stop();
             return Err(MediaError::Other(
-                "Устройство захвата неожиданно остановилось (is_started = false)".into(),
+                "Устройство захвата неожиданно остановилось во время проверки".into(),
             ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+
     stop.store(true, Ordering::Relaxed);
-    let _ = device.device_stop();
+    let _ = capture_stream.stop();
 
     let total_frames = frames_count.load(Ordering::Relaxed);
     if total_frames == 0 {
@@ -106,7 +84,7 @@ pub fn check_mic_capture(
     }
 
     let peak = *peak_amp.lock();
-    if peak <= 0.0000001 {
+    if peak == 0.0 {
         return Err(MediaError::Other(
             "Микрофон открыт и передаёт кадры, но сигнал строго равен 0.0 (цифровая тишина). Проверьте настройки микрофона или переподключите устройство.".into(),
         ));
@@ -119,8 +97,10 @@ pub fn check_mic_capture(
         0.0
     };
 
+    let dev_label = input_device_name.unwrap_or("По умолчанию (системное)").to_string();
+
     Ok(MicCaptureDiagnostics {
-        device_name: actual_dev_name,
+        device_name: dev_label,
         sample_rate: 48000,
         channels: 1,
         sample_format: "F32/PCM (negotiated)".to_string(),
@@ -144,6 +124,8 @@ pub fn start_mic_test<F>(
 where
     F: Fn(f32, bool) + Send + Sync + 'static,
 {
+    let backend = default_backend();
+
     // Ring buffer for loopback: low-latency bounded queue (3840 samples = 80ms capacity)
     let rb = HeapRb::<f32>::new(LOOPBACK_BUFFER_CAPACITY);
     let (prod, cons) = rb.split();
@@ -158,22 +140,6 @@ where
     let mut hp_filter = VoiceHighPassFilter::new(48000.0, 80.0);
     let on_level = Arc::new(on_level);
 
-    // 1. Build capture device (native WASAPI shared mode period, ~10ms)
-    let mut in_builder = DeviceBuilder::capture();
-    let mut in_builder = in_builder.f32();
-    in_builder.sample_rate(SampleRate::Sr48000).capture_channels(1);
-
-    if let Some(target) = input_device_name
-        && target != "default"
-        && !target.is_empty()
-    {
-        if let Some(dev_id) = find_input_device(Some(target)) {
-            in_builder.capture_device_id(&dev_id);
-        } else {
-            warn!(requested_device = %target, "Requested input device not found, falling back to system default");
-        }
-    }
-
     let stop_in = stop.clone();
     let loopback_in = loopback.clone();
     let prod_in = prod.clone();
@@ -186,8 +152,16 @@ where
     let last_signal_ms_in = last_signal_ms.clone();
     let start_instant = std::time::Instant::now();
 
-    let mut capture_device = in_builder
-        .with_callback(move |_cb_dev, input: &[f32]| {
+    let cap_config = StreamConfig {
+        device_name: input_device_name.map(|s| s.to_string()),
+        sample_rate: 48_000,
+        channels: 1,
+        period_frames: Some(LOW_LATENCY_PERIOD_FRAMES),
+    };
+
+    let mut capture_stream = backend.create_capture_stream(
+        cap_config,
+        Box::new(move |input: &[f32]| {
             if stop_in.load(Ordering::Relaxed) {
                 return;
             }
@@ -207,10 +181,9 @@ where
 
             let total_cb = total_callbacks_in.fetch_add(1, Ordering::Relaxed) + 1;
             let last_sig = last_signal_ms_in.load(Ordering::Relaxed);
-            // Flag as digital silence only if at least 100 callbacks arrived (~1 sec)
+            // Flag as digital silence only if at least 50 callbacks arrived (~0.5 sec)
             // and NOT A SINGLE non-zero sample was ever received (last_sig == 0).
-            // Normal speech pauses after sound has been detected must NOT be flagged as digital silence.
-            let is_digital_silence = total_cb >= 100 && last_sig == 0;
+            let is_digital_silence = total_cb >= 50 && last_sig == 0;
 
             let mut filtered = input.to_vec();
             hp_filter.process_in_place(&mut filtered);
@@ -232,134 +205,63 @@ where
                 let mut p = prod_in.lock();
                 let _ = p.push_slice(&filtered);
             }
-        })
-        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
-
-    // 2. Build playback device for hearing yourself (native WASAPI shared mode period, ~10ms)
-    let mut out_builder = DeviceBuilder::playback();
-    let mut out_builder = out_builder.f32();
-    out_builder.sample_rate(SampleRate::Sr48000).playback_channels(1);
-
-    if let Some(target) = output_device_name
-        && target != "default"
-        && !target.is_empty()
-    {
-        if let Some(dev_id) = find_output_device(Some(target)) {
-            out_builder.playback_device_id(&dev_id);
-        } else {
-            warn!(requested_device = %target, "Requested loopback output device not found, falling back to system default");
-        }
-    }
+        }),
+    )?;
 
     let stop_out = stop.clone();
-    let loopback_out = loopback.clone();
     let cons_out = cons.clone();
-    let mut was_loopback_active = false;
+    let loopback_out = loopback.clone();
 
-    let playback_device = out_builder.with_callback(move |_cb_dev, output: &mut [f32]| {
-        let is_loopback = loopback_out.load(Ordering::Relaxed);
-        if stop_out.load(Ordering::Relaxed) || !is_loopback {
-            if was_loopback_active {
-                // Toggled off: clear buffer to avoid hearing stale audio if re-enabled later
-                cons_out.lock().clear();
-                was_loopback_active = false;
-            }
-            output.fill(0.0);
-            return;
-        }
-
-        let mut c = cons_out.lock();
-        if !was_loopback_active {
-            was_loopback_active = true;
-        }
-
-        let occupied = c.occupied_len();
-        // Allow a small pre-roll before starting playback so minor scheduling jitter doesn't underflow
-        if occupied < output.len() {
-            output.fill(0.0);
-            return;
-        }
-
-        // Latency control: keep queue backlog under target limit (output requested + max margin)
-        let target_max_backlog = output.len() + MAX_LOOPBACK_LATENCY_SAMPLES;
-        if occupied > target_max_backlog {
-            let excess = occupied - target_max_backlog;
-            c.skip(excess);
-        }
-
-        let read = c.pop_slice(output);
-        if read < output.len() {
-            output[read..].fill(0.0);
-        }
-    });
-
-    capture_device
-        .device_start()
-        .map_err(|e| MediaError::Other(format_audio_stream_error(&e.to_string())))?;
-
-    let mut play_dev = match playback_device {
-        Ok(mut dev) => {
-            if let Err(e) = dev.device_start() {
-                warn!(%e, "Failed to start loopback playback device");
-                None
-            } else {
-                Some(dev)
-            }
-        }
-        Err(e) => {
-            warn!(%e, "Failed to build loopback playback device");
-            None
-        }
+    let play_config = StreamConfig {
+        device_name: output_device_name.map(|s| s.to_string()),
+        sample_rate: 48_000,
+        channels: 1,
+        period_frames: Some(LOW_LATENCY_PERIOD_FRAMES),
     };
 
-    let start_time = std::time::Instant::now();
-    let mut checked_initial_frames = false;
-    let mut last_cb_count = 0;
-    let mut last_progress_time = std::time::Instant::now();
+    let playback_stream = backend.create_playback_stream(
+        play_config,
+        Box::new(move |output: &mut [f32]| {
+            if stop_out.load(Ordering::Relaxed) || !loopback_out.load(Ordering::Relaxed) {
+                output.fill(0.0);
+                return;
+            }
+
+            let mut c = cons_out.lock();
+            let available = c.occupied_len();
+
+            // Prevent loopback lag buildup: if buffer accumulated > ~20ms, drop older frames
+            if available > MAX_LOOPBACK_LATENCY_SAMPLES {
+                let excess = available - MAX_LOOPBACK_LATENCY_SAMPLES;
+                let mut discard = [0.0f32; 128];
+                let mut dropped = 0;
+                while dropped < excess {
+                    let to_drop = (excess - dropped).min(discard.len());
+                    let n = c.pop_slice(&mut discard[..to_drop]);
+                    if n == 0 {
+                        break;
+                    }
+                    dropped += n;
+                }
+            }
+
+            let read = c.pop_slice(output);
+            if read < output.len() {
+                output[read..].fill(0.0);
+            }
+        }),
+    ).ok();
 
     while !stop.load(Ordering::Relaxed) {
-        if capture_device.data_callback_panicked() {
-            let _ = capture_device.device_stop();
-            return Err(MediaError::Other("Сбой аудиопотока микрофона (callback panic)".into()));
+        if !capture_stream.is_active() {
+            break;
         }
-
-        if !capture_device.is_started() {
-            let _ = capture_device.device_stop();
-            return Err(MediaError::Other(
-                "Устройство захвата звука неожиданно остановилось (is_started = false). Проверьте подключение микрофона.".into(),
-            ));
-        }
-
-        let cur_cb_count = total_callbacks.load(Ordering::Relaxed);
-        if cur_cb_count != last_cb_count {
-            last_cb_count = cur_cb_count;
-            last_progress_time = std::time::Instant::now();
-        }
-
-        let elapsed = start_time.elapsed();
-        if !checked_initial_frames && elapsed >= Duration::from_millis(600) {
-            checked_initial_frames = true;
-            if cur_cb_count == 0 {
-                let _ = capture_device.device_stop();
-                return Err(MediaError::Other(
-                    "Аудиопоток не поступает с микрофона (0 кадров за 600 мс). Проверьте переключатель Mute и разрешения Windows.".into(),
-                ));
-            }
-        }
-
-        if checked_initial_frames && last_progress_time.elapsed() >= Duration::from_millis(800) {
-            let _ = capture_device.device_stop();
-            return Err(MediaError::Other(
-                "Поток аудиоданных с микрофона прервался (нет кадров > 800 мс)".into(),
-            ));
-        }
-
         std::thread::sleep(Duration::from_millis(30));
     }
 
-    let _ = capture_device.device_stop();
-    if let Some(ref mut dev) = play_dev {
-        let _ = dev.device_stop();
+    let _ = capture_stream.stop();
+    if let Some(mut play) = playback_stream {
+        let _ = play.stop();
     }
 
     Ok(())
