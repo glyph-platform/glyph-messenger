@@ -62,9 +62,10 @@ jobs:
             IS_PRERELEASE=false
           fi
 
+          BUILD_DATE=$(date -u +'%Y%m%d')
           if [ "$IS_PRERELEASE" = "true" ]; then
-            TAG="v${VERSION}-pre.${RUN_NUM}"
-            TITLE="Glyph v${VERSION}-pre.${RUN_NUM} (${SHORT_SHA})"
+            TAG="v${VERSION}-pre.${BUILD_DATE}.${RUN_NUM}"
+            TITLE="Glyph v${VERSION}-pre.${BUILD_DATE}.${RUN_NUM} (${SHORT_SHA})"
             PRERELEASE_OPT="--prerelease"
             TYPE_LABEL="Pre-release (main branch)"
           else
@@ -72,8 +73,8 @@ jobs:
               TAG="${REF_NAME}"
               TITLE="Glyph ${TAG}"
             else
-              TAG="v${VERSION}-rel.${RUN_NUM}"
-              TITLE="Glyph v${VERSION} (build ${RUN_NUM})"
+              TAG="v${VERSION}-rel.${BUILD_DATE}.${RUN_NUM}"
+              TITLE="Glyph v${VERSION} (build ${BUILD_DATE}.${RUN_NUM})"
             fi
             PRERELEASE_OPT=""
             TYPE_LABEL="Stable Release"
@@ -99,6 +100,26 @@ jobs:
               -f message="Initial commit: initialize releases repository" \
               -f content="$CONTENT_B64"
             echo "Successfully initialized ${TARGET_REPO} with main branch."
+          fi
+
+      - name: Record release commit in glyph-messenger/glyph-release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          TARGET_REPO="glyph-messenger/glyph-release"
+          TAG="${{ steps.meta.outputs.tag }}"
+          echo "Updating LATEST in ${TARGET_REPO} for release ${TAG}..."
+          LATEST_SHA=$(gh api "repos/${TARGET_REPO}/contents/LATEST" --jq .sha 2>/dev/null || echo "")
+          CONTENT_B64=$(printf "%s\n" "$TAG" | base64 -w 0)
+          if [ -n "$LATEST_SHA" ]; then
+            gh api --method PUT "repos/${TARGET_REPO}/contents/LATEST" \
+              -f message="Release ${TAG}" \
+              -f content="$CONTENT_B64" \
+              -f sha="$LATEST_SHA"
+          else
+            gh api --method PUT "repos/${TARGET_REPO}/contents/LATEST" \
+              -f message="Release ${TAG}" \
+              -f content="$CONTENT_B64"
           fi
 
       - name: Create draft release in glyph-messenger/glyph-release
@@ -144,13 +165,18 @@ jobs:
           done
           echo "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1" >> $GITHUB_ENV
 
+      - name: Setup sccache
+        uses: mozilla/sccache-action@v0.0.9
+
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
         env:
           GLYPH_BUILD_RUN_NUMBER: ${{ github.run_number }}
           GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
-          GLYPH_BUILD_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          GLYPH_BUILD_TAG: ${{ needs.init-release.outputs.tag }}
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
         run: cargo build --release -p glyph
 
       - name: Package Linux archive
@@ -213,12 +239,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Setup sccache
+        uses: mozilla/sccache-action@v0.0.9
+
       - name: Build release binary
         env:
           GLYPH_BUILD_RUN_NUMBER: ${{ github.run_number }}
           GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
-          GLYPH_BUILD_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          GLYPH_BUILD_TAG: ${{ needs.init-release.outputs.tag }}
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
         run: cargo build --release -p glyph
 
       - name: Package Windows archive
