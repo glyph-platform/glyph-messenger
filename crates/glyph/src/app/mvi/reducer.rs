@@ -16,7 +16,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
     match intent {
         // --- Navigation ---
         Intent::NavigateBack => {
-            if state.current_page == AppPage::Settings {
+            if state.current_page != AppPage::Chats {
                 state.current_page = AppPage::Chats;
                 effects.push(Effect::StopAudioTests);
             } else if state.navigation_index > 0 {
@@ -26,7 +26,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             }
         }
         Intent::NavigateForward => {
-            if state.current_page != AppPage::Settings
+            if state.current_page == AppPage::Chats
                 && state.navigation_index + 1 < state.navigation_history.len()
             {
                 state.navigation_index += 1;
@@ -45,7 +45,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             effects.extend(reduce(state, Intent::OpenSettingsPage(0)));
         }
         Intent::CloseSettings => {
-            if state.current_page == AppPage::Settings {
+            if state.current_page != AppPage::Chats {
                 effects.push(Effect::StopAudioTests);
                 state.current_page = AppPage::Chats;
             }
@@ -73,7 +73,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             ));
         }
         Intent::CloseActiveOverlayOrPage => {
-            if state.current_page == AppPage::Settings {
+            if state.current_page != AppPage::Chats {
                 effects.extend(reduce(state, Intent::CloseSettings));
             }
         }

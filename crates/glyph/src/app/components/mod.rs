@@ -1,3 +1,4 @@
+pub mod activity_bar;
 pub mod call;
 pub mod chat;
 pub mod inspector;

@@ -1,4 +1,6 @@
 use gpui_kit::{App, KeyBinding, actions};
+#[allow(unused_imports)]
+pub use gpui_transit::{DismissOverlay, NavigateBack, NavigateForward, NavigateHome};
 
 actions!(
     glyph,
@@ -14,9 +16,7 @@ actions!(
         StartCall,
         NewGroup,
         FocusSearch,
-        ToggleSidebar,
-        NavigateBack,
-        NavigateForward
+        ToggleSidebar
     ]
 );
 
@@ -41,7 +41,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("alt-right", NavigateForward, None),
         KeyBinding::new("ctrl-shift-c", CopyTicket, None),
         KeyBinding::new("ctrl-comma", OpenSettings, None),
-        KeyBinding::new("escape", CloseSettings, None),
+        KeyBinding::new("escape", DismissOverlay, None),
         KeyBinding::new("ctrl-shift-p", OpenProfile, None),
         KeyBinding::new("ctrl-u", AttachFile, None),
         KeyBinding::new("ctrl-shift-e", StartCall, None),

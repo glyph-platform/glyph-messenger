@@ -20,7 +20,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription, Window, div,
     prelude::*,
 };
-use gpui_transit::{MviComponent, NavFocusable};
+use gpui_transit::{MviComponent, NavFocusable, NavLifecycle, ScreenLifecycle};
 use tokio::sync::mpsc;
 
 use super::message_item::render_message_row;
@@ -156,6 +156,25 @@ impl EventEmitter<ChatRoomOutput> for ChatRoomFeature {}
 impl NavFocusable for ChatRoomFeature {
     fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
         Some(self.composer.read(cx).focus_handle(cx))
+    }
+}
+
+impl NavLifecycle for ChatRoomFeature {
+    fn on_lifecycle_change(&mut self, state: ScreenLifecycle, cx: &mut Context<Self>) {
+        match state {
+            ScreenLifecycle::Resumed => {
+                tracing::debug!(chat_id = ?self.state.chat.id, "ChatRoom resumed");
+                cx.notify();
+            }
+            ScreenLifecycle::Paused => {
+                tracing::debug!(chat_id = ?self.state.chat.id, "ChatRoom paused in LRU slot cache");
+                self.state.typing = None;
+            }
+            ScreenLifecycle::Destroyed => {
+                tracing::debug!(chat_id = ?self.state.chat.id, "ChatRoom evicted from slot cache / destroyed");
+                self._subscriptions.clear();
+            }
+        }
     }
 }
 

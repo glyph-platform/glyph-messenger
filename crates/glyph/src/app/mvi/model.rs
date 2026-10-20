@@ -129,12 +129,12 @@ impl AppState {
 
     /// Whether back navigation is currently available.
     pub fn can_navigate_back(&self) -> bool {
-        self.current_page == AppPage::Settings || self.navigation_index > 0
+        self.current_page != AppPage::Chats || self.navigation_index > 0
     }
 
     /// Whether forward navigation is currently available.
     pub fn can_navigate_forward(&self) -> bool {
-        self.current_page != AppPage::Settings
+        self.current_page == AppPage::Chats
             && self.navigation_index + 1 < self.navigation_history.len()
     }
 

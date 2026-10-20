@@ -26,10 +26,13 @@ impl GlyphApp {
         let is_windows = cfg!(target_os = "windows");
 
         let active_title = match self.current_page {
-            crate::app::pages::AppPage::Settings => Some("Настройки".to_string()),
             crate::app::pages::AppPage::Chats => self
                 .active_chat()
                 .map(|c| c.title.strip_prefix("🔒 ").unwrap_or(&c.title).to_string()),
+            crate::app::pages::AppPage::Network => Some("P2P Сеть".to_string()),
+            crate::app::pages::AppPage::Vault => Some("Медиатека".to_string()),
+            crate::app::pages::AppPage::Calls => Some("Звонки".to_string()),
+            crate::app::pages::AppPage::Settings => Some("Настройки".to_string()),
         };
 
         // 1. Navigation controls (Back, Forward, Toggle Sidebar)

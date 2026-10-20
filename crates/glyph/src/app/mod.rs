@@ -18,7 +18,7 @@ use glyph_core::Session;
 use gpui_kit::component::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    Styled, Window, WindowBounds, WindowOptions, prelude::*, px,
+    Styled, Window, WindowBounds, WindowOptions, div, prelude::*, px,
 };
 use tray_item::{IconSource, TrayItem};
 
@@ -183,6 +183,27 @@ impl Render for GlyphApp {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.dispatch(Intent::ToggleSettings, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
+                if this.store.overlay.is_presented() {
+                    this.store.overlay.dismiss_top_and_restore_focus(window, cx);
+                    return;
+                }
+                if window.has_active_dialog(cx)
+                    || window.has_active_sheet(cx)
+                    || window.has_focused_input(cx)
+                {
+                    return;
+                }
+                if !this.store.inspector_stack.is_empty() {
+                    this.store.inspector_stack.clear(cx);
+                    return;
+                }
+                if this.current_page != AppPage::Chats {
+                    this.dispatch(Intent::SwitchPage(AppPage::Chats), window, cx);
+                    return;
+                }
+                this.dispatch(Intent::CloseActiveOverlayOrPage, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CloseSettings, window, cx| {
                 if this.store.overlay.is_presented() {
                     this.store.overlay.dismiss_top_and_restore_focus(window, cx);
@@ -192,6 +213,14 @@ impl Render for GlyphApp {
                     || window.has_active_sheet(cx)
                     || window.has_focused_input(cx)
                 {
+                    return;
+                }
+                if !this.store.inspector_stack.is_empty() {
+                    this.store.inspector_stack.clear(cx);
+                    return;
+                }
+                if this.current_page != AppPage::Chats {
+                    this.dispatch(Intent::SwitchPage(AppPage::Chats), window, cx);
                     return;
                 }
                 this.dispatch(Intent::CloseActiveOverlayOrPage, window, cx);
@@ -221,10 +250,26 @@ impl Render for GlyphApp {
                 this.dispatch(Intent::NavigateForward, window, cx);
             }))
             .child(self.render_title_bar(window, cx))
-            .child(match self.current_page {
-                AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
-                AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
-            })
+            .child(
+                gpui_kit::component::h_flex()
+                    .size_full()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(self.render_activity_bar(window, cx))
+                    .child(
+                        div()
+                            .size_full()
+                            .flex_1()
+                            .overflow_hidden()
+                            .child(match self.current_page {
+                                AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
+                                AppPage::Network => self.render_network_page(window, cx),
+                                AppPage::Vault => self.render_vault_page(window, cx),
+                                AppPage::Calls => self.render_calls_page(window, cx),
+                                AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
+                            }),
+                    ),
+            )
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))
             .children(Root::render_dialog_layer(window, cx))

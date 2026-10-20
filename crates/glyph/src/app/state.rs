@@ -792,6 +792,15 @@ impl GlyphApp {
         self.open_dialog_route(crate::app::routes::DialogRoute::ClearData, window, cx);
     }
 
+    pub fn switch_page(
+        &mut self,
+        page: crate::app::pages::AppPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dispatch(crate::app::mvi::Intent::SwitchPage(page), window, cx);
+    }
+
     pub fn open_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog_route(crate::app::routes::DialogRoute::Backup, window, cx);
     }
