@@ -1,10 +1,10 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{
+﻿use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled};
+use glyph_ui::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 
 use crate::app::state::GlyphApp;
 

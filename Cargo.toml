@@ -10,6 +10,7 @@ members = [
     "crates/glyph",
     "crates/glyph-sync",
     "crates/glyph-server",
+    "crates/glyph-ui",
 ]
 
 [workspace.package]
@@ -30,6 +31,7 @@ glyph-media = { path = "crates/glyph-media" }
 glyph-core = { path = "crates/glyph-core" }
 glyph-sync = { path = "crates/glyph-sync" }
 glyph-server = { path = "crates/glyph-server" }
+glyph-ui = { path = "crates/glyph-ui" }
 gpui-transit = { git = "https://github.com/glyph-messenger/gpui-transit.git" }
 
 serde = { version = "1", features = ["derive"] }

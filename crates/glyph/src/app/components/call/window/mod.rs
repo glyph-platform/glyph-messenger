@@ -1,4 +1,4 @@
-pub mod audio;
+﻿pub mod audio;
 pub mod helpers;
 pub mod video;
 
@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glyph_core::{AppCommand, CallPhase};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, Icon, Root, StyledExt, TitleBar, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::IconName;
+use glyph_ui::{ActiveTheme, Icon, Root, StyledExt, TitleBar, h_flex, v_flex};
+use gpui::{
     App, Bounds, Context, Entity, IntoElement, ParentElement, Render, RenderImage, Styled,
     Subscription, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px,
 };
@@ -48,7 +48,7 @@ impl CallViewModel {
 pub struct CallView {
     pub model: Entity<CallViewModel>,
     _observe_sub: Subscription,
-    _timer_task: Option<gpui_kit::Task<()>>,
+    _timer_task: Option<gpui::Task<()>>,
 }
 
 impl CallView {
@@ -167,18 +167,18 @@ impl Render for CallView {
 pub fn open_call_window(
     cx: &mut App,
     model: Entity<CallViewModel>,
-) -> gpui_kit::Result<WindowHandle<Root>> {
+) -> gpui::Result<WindowHandle<Root>> {
     let m = model.read(cx);
     let is_video = m.phase.is_video()
         || m.is_screen_sharing
         || m.remote_video.is_some()
         || m.remote_is_screen_sharing;
     let (width, height) = if is_video { (px(760.), px(540.)) } else { (px(440.), px(540.)) };
-    let bounds = Bounds::centered(None, gpui_kit::size(width, height), cx);
+    let bounds = Bounds::centered(None, gpui::size(width, height), cx);
     let min_size = if is_video {
-        gpui_kit::size(px(520.), px(420.))
+        gpui::size(px(520.), px(420.))
     } else {
-        gpui_kit::size(px(360.), px(460.))
+        gpui::size(px(360.), px(460.))
     };
 
     cx.open_window(

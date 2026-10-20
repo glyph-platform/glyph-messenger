@@ -1,4 +1,4 @@
-pub mod actions;
+﻿pub mod actions;
 pub mod components;
 pub mod dialogs;
 pub mod mvi;
@@ -15,8 +15,8 @@ pub use state::*;
 pub use status::*;
 
 use glyph_core::Session;
-use gpui_kit::component::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
-use gpui_kit::{
+use glyph_ui::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
+use gpui::{
     AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
     Styled, Window, WindowBounds, WindowOptions, div, prelude::*, px,
 };
@@ -98,7 +98,7 @@ pub fn start(cx: &mut App, session: Session) {
         });
     }
 
-    let bounds = Bounds::centered(None, gpui_kit::size(px(1100.), px(720.)), cx);
+    let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
     let events = session.events.clone();
     let video_frames = session.video_frames.clone();
     let commands = session.commands();
@@ -108,7 +108,7 @@ pub fn start(cx: &mut App, session: Session) {
         .open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(gpui_kit::size(px(720.), px(500.))),
+                window_min_size: Some(gpui::size(px(720.), px(500.))),
                 ..TitleBar::window_options()
             },
             |window, cx| {
@@ -251,7 +251,7 @@ impl Render for GlyphApp {
             }))
             .child(self.render_title_bar(window, cx))
             .child(
-                gpui_kit::component::h_flex()
+                glyph_ui::h_flex()
                     .size_full()
                     .flex_1()
                     .overflow_hidden()

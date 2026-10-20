@@ -1,9 +1,9 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 
 use glyph_core::ChatId;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, Icon, v_flex};
-use gpui_kit::{
+use glyph_ui::IconName;
+use glyph_ui::{ActiveTheme, Icon, v_flex};
+use gpui::{
     App, Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, Styled, Window, div, img, px,
 };

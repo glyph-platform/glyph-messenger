@@ -1,5 +1,5 @@
-use gpui_kit::component::ActiveTheme;
-use gpui_kit::{App, Div, Styled, div, px};
+﻿use glyph_ui::ActiveTheme;
+use gpui::{App, Div, Styled, div, px};
 
 /// Returns a styled modal card container for `OverlayNavigator`.
 pub fn modal_card(cx: &mut App) -> Div {

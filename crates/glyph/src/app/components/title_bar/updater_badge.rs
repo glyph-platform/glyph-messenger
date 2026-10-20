@@ -1,5 +1,5 @@
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex};
-use gpui_kit::{
+﻿use glyph_ui::{ActiveTheme, StyledExt, h_flex};
+use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
     px,
 };

@@ -1,8 +1,8 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::separator::Separator;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable};
-use gpui_kit::{
+﻿use glyph_ui::IconName;
+use glyph_ui::separator::Separator;
+use glyph_ui::tooltip::Tooltip;
+use glyph_ui::{ActiveTheme, Icon, Sizable};
+use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, WindowControlArea, div, prelude::*, px,
 };

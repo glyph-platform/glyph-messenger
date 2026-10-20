@@ -1,8 +1,8 @@
-use std::io::Read;
+﻿use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::component::WindowExt;
+use glyph_ui::WindowExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -58,14 +58,14 @@ impl Default for UpdaterState {
     }
 }
 
-impl gpui_kit::Global for UpdaterState {}
+impl gpui::Global for UpdaterState {}
 
 impl UpdaterState {
-    pub fn global(cx: &gpui_kit::App) -> &Self {
+    pub fn global(cx: &gpui::App) -> &Self {
         cx.global()
     }
 
-    pub fn global_mut(cx: &mut gpui_kit::App) -> &mut Self {
+    pub fn global_mut(cx: &mut gpui::App) -> &mut Self {
         cx.global_mut()
     }
 }
@@ -84,7 +84,7 @@ pub fn tokio_handle() -> tokio::runtime::Handle {
         .expect("tokio handle must be initialized or running in tokio context")
 }
 
-pub fn trigger_check(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+pub fn trigger_check(window: &mut gpui::Window, cx: &mut gpui::App) {
     let include_prereleases = crate::prefs::Preferences::global(cx).include_prereleases;
     UpdaterState::global_mut(cx).status = UpdateStatus::Checking;
     cx.refresh_windows();
@@ -120,8 +120,8 @@ pub fn trigger_check(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
 }
 
 pub fn trigger_install(
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
     release: ReleaseInfo,
 ) {
     let target_version = release.tag_name.clone();

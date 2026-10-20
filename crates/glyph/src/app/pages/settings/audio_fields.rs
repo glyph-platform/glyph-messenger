@@ -1,10 +1,10 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::checkbox::Checkbox;
+use glyph_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
+use gpui::{
     AnyElement, App, Context, ImageSource, IntoElement, ParentElement, Render, RenderImage, Styled,
     Window, div, img, prelude::*, px,
 };
@@ -91,7 +91,7 @@ impl Render for MicMeterView {
                         div()
                             .h_full()
                             .rounded_full()
-                            .w(gpui_kit::relative(if is_testing && !is_ready {
+                            .w(gpui::relative(if is_testing && !is_ready {
                                 0.05
                             } else {
                                 level

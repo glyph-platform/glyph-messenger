@@ -1,7 +1,7 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 
 use glyph_core::{AppEvent, CallPhase, ChatId, EndpointId};
-use gpui_kit::Pixels;
+use gpui::Pixels;
 
 use crate::app::actions::TrayAction;
 use crate::app::components::sidebar::SidebarTab;

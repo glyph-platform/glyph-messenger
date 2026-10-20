@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+﻿use std::collections::HashSet;
 
 use glyph_core::{ChatRecord, ContactRecord, EndpointId, PresenceStatus};
-use gpui_kit::component::avatar::Avatar;
-use gpui_kit::component::badge::Badge;
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::avatar::Avatar;
+use glyph_ui::badge::Badge;
+use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui::{
     App, Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, Styled, Window, div, prelude::*, px,
 };
@@ -110,7 +110,7 @@ impl Render for GroupInfoView {
                                 .map(|c| c.presence == PresenceStatus::Online)
                                 .unwrap_or(false);
                         let is_me = my_id == Some(member_id);
-                        let member_el_id: gpui_kit::SharedString =
+                        let member_el_id: gpui::SharedString =
                             format!("inspector-member-{}", member_id).into();
 
                         div()

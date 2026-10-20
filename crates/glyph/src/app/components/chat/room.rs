@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+﻿use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -7,15 +7,15 @@ use glyph_core::{
     AppCommand, ChatId, ChatKind, ChatRecord, ChatType, ContactRecord, EndpointId, MessageRecord,
     SyncState,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::empty::{
+use glyph_ui::IconName;
+use glyph_ui::button::Button;
+use glyph_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::input::{InputEvent, TextareaState};
+use glyph_ui::message_scroller::{MessageScroller, MessageScrollerState};
+use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription, Window, div,
     prelude::*,

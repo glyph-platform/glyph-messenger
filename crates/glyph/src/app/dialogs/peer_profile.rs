@@ -1,10 +1,10 @@
-use glyph_core::{ContactRecord, EndpointId, PresenceStatus};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::avatar::Avatar;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{
+﻿use glyph_core::{ContactRecord, EndpointId, PresenceStatus};
+use glyph_ui::IconName;
+use glyph_ui::avatar::Avatar;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use glyph_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, IntoElement, ParentElement, Render,
     Styled, Window, div, prelude::*, px,
 };

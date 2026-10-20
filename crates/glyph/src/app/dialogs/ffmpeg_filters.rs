@@ -1,13 +1,13 @@
-use glyph_core::AppCommand;
+﻿use glyph_core::AppCommand;
 use glyph_protocol::FfmpegFilterPipeline;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use glyph_ui::switch::Switch;
+use glyph_ui::{
     ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex,
 };
-use gpui_kit::{Context, ParentElement, Render, Styled, Window, div, prelude::*, px};
+use gpui::{Context, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::prefs::Preferences;
@@ -18,7 +18,7 @@ pub struct FfmpegFiltersDialogView {
 }
 
 impl FfmpegFiltersDialogView {
-    pub fn new(commands: mpsc::Sender<AppCommand>, cx: &gpui_kit::App) -> Self {
+    pub fn new(commands: mpsc::Sender<AppCommand>, cx: &gpui::App) -> Self {
         let pipeline = Preferences::global(cx).ffmpeg_filters.clone();
         Self { pipeline, commands }
     }
@@ -435,7 +435,7 @@ impl Render for FfmpegFiltersDialogView {
 pub fn open_ffmpeg_filters_dialog(
     commands: mpsc::Sender<AppCommand>,
     window: &mut Window,
-    cx: &mut gpui_kit::App,
+    cx: &mut gpui::App,
 ) {
     let view = cx.new(|cx| FfmpegFiltersDialogView::new(commands, cx));
 

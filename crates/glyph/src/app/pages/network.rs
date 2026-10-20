@@ -1,11 +1,11 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::badge::Badge;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{
+﻿use glyph_ui::IconName;
+use glyph_ui::badge::Badge;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     prelude::*, px,
 };

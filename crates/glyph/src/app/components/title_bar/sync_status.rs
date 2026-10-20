@@ -1,12 +1,12 @@
-use gpui_kit::component::ActiveTheme;
-use gpui_kit::{App, ParentElement, Styled, div, px};
+﻿use glyph_ui::ActiveTheme;
+use gpui::{App, ParentElement, Styled, div, px};
 
 use super::capsule::TitleBarCapsule;
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     pub fn render_sync_capsule(&self, cx: &App) -> TitleBarCapsule {
-        let (sync_color, sync_tooltip, sync_label): (gpui_kit::Hsla, String, &'static str) =
+        let (sync_color, sync_tooltip, sync_label): (gpui::Hsla, String, &'static str) =
             match self.sync_status {
                 glyph_core::SyncState::Connected => {
                     (cx.theme().chart_bullish, "Синхронизация: Онлайн".to_string(), "Онлайн")

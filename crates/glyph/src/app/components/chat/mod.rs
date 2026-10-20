@@ -1,4 +1,4 @@
-pub mod composer;
+﻿pub mod composer;
 pub mod empty_state;
 pub mod header;
 pub mod message_item;
@@ -15,7 +15,7 @@ pub use header::*;
 #[allow(unused_imports)]
 pub use message_item::*;
 
-use gpui_kit::{AnyElement, Context, Window};
+use gpui::{AnyElement, Context, Window};
 
 use crate::app::state::GlyphApp;
 

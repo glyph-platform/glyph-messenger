@@ -1,14 +1,14 @@
-pub mod capsule;
+﻿pub mod capsule;
 pub mod sync_status;
 pub mod updater_badge;
 pub mod window_controls;
 
 pub use capsule::TitleBarCapsule;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::base::InteractiveElementExt;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
-use gpui_kit::{
+use glyph_ui::IconName;
+use glyph_ui::base::InteractiveElementExt;
+use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
+use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, WindowControlArea,
     div, prelude::*, px,
 };
@@ -69,7 +69,7 @@ impl GlyphApp {
             let window_controls = self.render_window_controls(window, cx);
             left_area = left_area
                 .child(window_controls)
-                .child(gpui_kit::component::separator::Separator::vertical().h(px(14.)))
+                .child(glyph_ui::separator::Separator::vertical().h(px(14.)))
                 .child(brand_element)
                 .child(nav_controls);
         } else {

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -6,8 +6,8 @@ use std::time::Duration;
 use glyph_protocol::{
     AudioChannelsMode, AudioQualityMode, FfmpegFilterPipeline, MediaConfig, VideoQualityMode,
 };
-use gpui_kit::component::{Side, Theme, ThemeMode, WindowExt};
-use gpui_kit::{App, AppContext, Global, RenderImage, SharedString, Window, px};
+use glyph_ui::{Side, Theme, ThemeMode, WindowExt};
+use gpui::{App, AppContext, Global, RenderImage, SharedString, Window, px};
 use image::{Frame, RgbaImage};
 use serde::{Deserialize, Serialize};
 
@@ -390,8 +390,8 @@ pub struct AudioTestState {
     pub stop_camera: Option<Arc<AtomicBool>>,
     pub loopback_flag: Option<Arc<AtomicBool>>,
     pub live_filters: Option<Arc<parking_lot::RwLock<glyph_protocol::FfmpegFilterPipeline>>>,
-    pub mic_meter: Option<gpui_kit::Entity<MicMeterView>>,
-    pub camera_preview: Option<gpui_kit::Entity<CameraPreviewView>>,
+    pub mic_meter: Option<gpui::Entity<MicMeterView>>,
+    pub camera_preview: Option<gpui::Entity<CameraPreviewView>>,
 }
 
 impl Default for AudioTestState {

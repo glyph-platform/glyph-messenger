@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+﻿use std::collections::HashMap;
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 
@@ -6,18 +6,18 @@ use glyph_core::{
     AppCommand, ContactRecord, MessageRecord, MessageStatus, downloads_glyph_dir,
     is_image_attachment,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::component::attachment::{
+use glyph_ui::IconName;
+use glyph_ui::attachment::{
     Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
-use gpui_kit::component::bubble::{Bubble, BubbleVariant};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::message::{
+use glyph_ui::bubble::{Bubble, BubbleVariant};
+use glyph_ui::button::Button;
+use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
+use glyph_ui::message::{
     Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
-use gpui_kit::{
+use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
+use gpui::{
     AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px, relative,
 };

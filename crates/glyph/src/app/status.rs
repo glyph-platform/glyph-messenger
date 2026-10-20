@@ -1,6 +1,6 @@
-use gpui_kit::component::searchable_list::SearchableListItem;
-use gpui_kit::component::{ActiveTheme, h_flex};
-use gpui_kit::{
+﻿use glyph_ui::searchable_list::SearchableListItem;
+use glyph_ui::{ActiveTheme, h_flex};
+use gpui::{
     AnyElement, App, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
     div, px,
 };

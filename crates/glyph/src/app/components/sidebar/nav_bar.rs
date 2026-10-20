@@ -1,8 +1,8 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::badge::Badge;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex};
-use gpui_kit::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
+﻿use glyph_ui::IconName;
+use glyph_ui::badge::Badge;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::{ActiveTheme, Selectable, Sizable, h_flex};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
 use super::{SidebarFeature, SidebarIntent, SidebarTab};
 use gpui_transit::MviComponent;

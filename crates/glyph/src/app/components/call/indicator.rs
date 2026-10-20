@@ -1,8 +1,8 @@
-use glyph_core::CallPhase;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+﻿use glyph_core::CallPhase;
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use crate::app::state::GlyphApp;
 

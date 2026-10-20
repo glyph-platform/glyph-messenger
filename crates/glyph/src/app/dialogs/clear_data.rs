@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 
 use glyph_core::{AppCommand, DataDirStats, clear_cache, format_bytes, inspect_data_dir};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use glyph_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
 use tokio::sync::mpsc;
 
 use crate::app::dialogs::backup::open_backup_dialog;
@@ -282,7 +282,7 @@ pub fn open_clear_data_dialog(
 
 use super::host::DialogOutput;
 use super::modal_card::modal_card_wide;
-use gpui_kit::{Entity, EventEmitter, FocusHandle};
+use gpui::{Entity, EventEmitter, FocusHandle};
 use gpui_transit::NavFocusable;
 
 pub struct ClearDataModal {

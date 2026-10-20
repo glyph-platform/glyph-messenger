@@ -1,4 +1,4 @@
-use gpui_kit::{App, KeyBinding, actions};
+﻿use gpui::{App, KeyBinding, actions};
 #[allow(unused_imports)]
 pub use gpui_transit::{DismissOverlay, NavigateBack, NavigateForward, NavigateHome};
 
@@ -23,7 +23,7 @@ actions!(
 #[derive(Clone)]
 pub struct SessionCommands(pub tokio::sync::mpsc::Sender<glyph_core::AppCommand>);
 
-impl gpui_kit::Global for SessionCommands {}
+impl gpui::Global for SessionCommands {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {

@@ -1,11 +1,11 @@
-use glyph_core::{ChatKind, ChatType, PresenceStatus};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::avatar::Avatar;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{
+﻿use glyph_core::{ChatKind, ChatType, PresenceStatus};
+use glyph_ui::IconName;
+use glyph_ui::avatar::Avatar;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::menu::PopupMenuItem;
+use glyph_ui::tooltip::Tooltip;
+use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, img, prelude::*,
     px,
 };

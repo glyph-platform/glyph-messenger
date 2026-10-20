@@ -1,11 +1,11 @@
-use glyph_core::AppCommand;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{
+﻿use glyph_core::AppCommand;
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::switch::Switch;
+use glyph_ui::{
     ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex,
 };
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::prefs::Preferences;
@@ -547,7 +547,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                     } else {
                         formula_desc.clone()
                     };
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                     window.push_notification("Строка filtergraph скопирована", cx);
                 }),
         );

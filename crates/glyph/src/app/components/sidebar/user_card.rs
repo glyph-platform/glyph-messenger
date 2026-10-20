@@ -1,8 +1,8 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{
+﻿use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::menu::PopupMenuItem;
+use glyph_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui::{
     Anchor, AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
     Styled, div, img, px, relative,
 };

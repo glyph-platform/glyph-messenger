@@ -1,13 +1,13 @@
-use std::ops::{Deref, DerefMut};
+﻿use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use glyph_core::{AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId};
-use gpui_kit::component::Side;
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::message_scroller::MessageScrollerState;
-use gpui_kit::{App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px};
+use glyph_ui::Side;
+use glyph_ui::WindowExt;
+use glyph_ui::input::{InputEvent, InputState, TextareaState};
+use glyph_ui::message_scroller::MessageScrollerState;
+use gpui::{App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::app::components::sidebar::SidebarTab;
@@ -1120,11 +1120,11 @@ impl GlyphApp {
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        use gpui_kit::assets::IconName;
-        use gpui_kit::component::button::{Button, ButtonVariants};
-        use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-        use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
+    ) -> gpui::AnyElement {
+        use glyph_ui::IconName;
+        use glyph_ui::button::{Button, ButtonVariants};
+        use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+        use gpui::{IntoElement, ParentElement, Styled, div, px};
 
         let title = self
             .store
@@ -1474,8 +1474,8 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_kit::component::button::ButtonVariant;
-        use gpui_kit::component::dialog::DialogButtonProps;
+        use glyph_ui::button::ButtonVariant;
+        use glyph_ui::dialog::DialogButtonProps;
 
         let (prompt_title, prompt_desc, ok_text) = if is_group {
             (

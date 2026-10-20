@@ -1,6 +1,6 @@
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex};
-use gpui_kit::{
+﻿use glyph_ui::tooltip::Tooltip;
+use glyph_ui::{ActiveTheme, StyledExt, h_flex};
+use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StyleRefinement, Styled, Window, prelude::*,
 };

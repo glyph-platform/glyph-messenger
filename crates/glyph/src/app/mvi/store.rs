@@ -1,7 +1,7 @@
-use glyph_core::AppCommand;
-use gpui_kit::component::input::{InputState, TextareaState};
-use gpui_kit::component::message_scroller::MessageScrollerState;
-use gpui_kit::{AnyWindowHandle, Entity, Subscription};
+﻿use glyph_core::AppCommand;
+use glyph_ui::input::{InputState, TextareaState};
+use glyph_ui::message_scroller::MessageScrollerState;
+use gpui::{AnyWindowHandle, Entity, Subscription};
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
 

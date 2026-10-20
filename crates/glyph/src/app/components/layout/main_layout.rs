@@ -1,8 +1,8 @@
-use std::rc::Rc;
+﻿use std::rc::Rc;
 
-use gpui_kit::base::ResizeHandleRenderer;
-use gpui_kit::component::{ActiveTheme, h_resizable, resizable_panel};
-use gpui_kit::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use glyph_ui::base::ResizeHandleRenderer;
+use glyph_ui::{ActiveTheme, h_resizable, resizable_panel};
+use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::state::GlyphApp;
 use crate::prefs::Preferences;

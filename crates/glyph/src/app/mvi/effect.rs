@@ -1,7 +1,7 @@
-use std::ops::Range;
+﻿use std::ops::Range;
 
 use glyph_core::{AppCommand, CallPhase, ChatId, EndpointId};
-use gpui_kit::SharedString;
+use gpui::SharedString;
 
 /// Dialog variants that can be opened as side effects.
 #[derive(Debug, Clone)]

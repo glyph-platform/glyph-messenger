@@ -1,4 +1,4 @@
-pub mod chat_item;
+﻿pub mod chat_item;
 pub mod contact_item;
 pub mod header;
 pub mod nav_bar;
@@ -8,14 +8,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use glyph_core::{ChatId, ChatRecord, ContactRecord, EndpointId};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use gpui_kit::component::input::InputState;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, v_flex};
-use gpui_kit::{
+use glyph_ui::input::InputState;
+use glyph_ui::{ActiveTheme, Icon, Sizable, v_flex};
+use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Subscription, Window, div, prelude::*,
 };

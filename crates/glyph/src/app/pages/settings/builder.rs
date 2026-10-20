@@ -1,14 +1,14 @@
-use glyph_core::AppCommand;
+﻿use glyph_core::AppCommand;
 use glyph_protocol::{AudioChannelsMode, AudioQualityMode, VideoQualityMode};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::setting::{
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::setting::{
     NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
-use gpui_kit::component::{
+use glyph_ui::{
     ActiveTheme, Disableable, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex,
 };
-use gpui_kit::{App, ClipboardItem, SharedString, div, prelude::*, px};
+use gpui::{App, ClipboardItem, SharedString, div, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::app::dialogs::backup::{do_restore, open_backup_dialog};

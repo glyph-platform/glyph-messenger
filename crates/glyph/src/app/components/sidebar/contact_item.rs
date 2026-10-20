@@ -1,9 +1,9 @@
-use glyph_core::{ContactRecord, PresenceStatus};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-use gpui_kit::{
+﻿use glyph_core::{ContactRecord, PresenceStatus};
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
+use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, img,
     prelude::*, px, relative,
 };

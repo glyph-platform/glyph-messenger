@@ -1,5 +1,5 @@
-use glyph_core::{AppCommand, AppEvent, ChatId, PresenceStatus};
-use gpui_kit::px;
+﻿use glyph_core::{AppCommand, AppEvent, ChatId, PresenceStatus};
+use gpui::px;
 
 use crate::app::actions::TrayAction;
 use crate::app::components::sidebar::SidebarTab;

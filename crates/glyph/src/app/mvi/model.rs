@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+﻿use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use glyph_core::{
     ChatId, ChatRecord, ContactRecord, EndpointId, MessageRecord, Profile, SyncState,
 };
-use gpui_kit::{Pixels, SharedString, px};
+use gpui::{Pixels, SharedString, px};
 
 use crate::app::components::sidebar::SidebarTab;
 use crate::app::pages::AppPage;

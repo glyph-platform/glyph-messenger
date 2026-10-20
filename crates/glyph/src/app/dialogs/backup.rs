@@ -1,12 +1,12 @@
-use glyph_core::{
+﻿use glyph_core::{
     AppCommand, BlobHash, ChatId, ChatKind, ChatRecord, ContactRecord, EndpointId, MessageId,
     MessageRecord, MessageStatus, PresenceStatus, Profile, StoreBackupData, unix_now_ms,
 };
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
-use gpui_kit::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::checkbox::Checkbox;
+use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use glyph_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
+use gpui::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -182,7 +182,7 @@ pub fn open_backup_dialog(window: &mut Window, cx: &mut App, commands: mpsc::Sen
 
 use super::host::DialogOutput;
 use super::modal_card::modal_card;
-use gpui_kit::{Entity, EventEmitter, FocusHandle};
+use gpui::{Entity, EventEmitter, FocusHandle};
 use gpui_transit::NavFocusable;
 
 pub struct BackupModal {

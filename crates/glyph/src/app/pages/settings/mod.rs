@@ -1,4 +1,4 @@
-pub mod audio_fields;
+﻿pub mod audio_fields;
 pub mod builder;
 pub mod ffmpeg_panel;
 pub mod updater_field;
@@ -21,10 +21,10 @@ pub use audio_fields::{CameraPreviewView, MicMeterView};
 #[allow(unused_imports)]
 pub use builder::settings_ui;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-use gpui_kit::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use glyph_ui::IconName;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::mvi::Intent;
 use crate::app::state::GlyphApp;

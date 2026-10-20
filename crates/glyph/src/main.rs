@@ -5,10 +5,10 @@ pub mod updater;
 
 use std::borrow::Cow;
 
-use gpui_kit::{AssetSource, SharedString};
+use gpui::{AssetSource, SharedString};
 use tracing_subscriber::EnvFilter;
 
-gpui_kit::assets::icon_assets!(
+glyph_ui::assets::icon_assets!(
     ExtraIcons,
     [
         Users,
@@ -42,15 +42,15 @@ gpui_kit::assets::icon_assets!(
 struct GlyphAssets;
 
 impl AssetSource for GlyphAssets {
-    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         if let Some(bytes) = ExtraIcons.load(path)? {
             return Ok(Some(bytes));
         }
-        gpui_kit::assets::AllAssets.load(path)
+        glyph_ui::assets::AllAssets.load(path)
     }
 
-    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        let mut paths = gpui_kit::assets::AllAssets.list(path)?;
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        let mut paths = glyph_ui::assets::AllAssets.list(path)?;
         paths.extend(ExtraIcons.list(path)?);
         paths.sort();
         paths.dedup();
@@ -162,9 +162,9 @@ fn main() {
         })
         .expect("park tokio");
 
-    gpui_kit::application().with_assets(GlyphAssets).run(move |cx| {
+    glyph_ui::application().with_assets(GlyphAssets).run(move |cx| {
         updater::init(handle.clone());
-        gpui_kit::init(cx);
+        glyph_ui::init(cx);
         prefs::Preferences::init(cx);
         let ticket = prefs::Preferences::global(cx).server_ticket.clone();
         if !ticket.trim().is_empty() && std::env::var("GLYPH_SERVER_TICKET").is_err() {
@@ -246,15 +246,15 @@ struct StartupErrorView {
     is_already_running: bool,
 }
 
-impl gpui_kit::Render for StartupErrorView {
+impl gpui::Render for StartupErrorView {
     fn render(
         &mut self,
-        _window: &mut gpui_kit::Window,
-        cx: &mut gpui_kit::Context<Self>,
-    ) -> impl gpui_kit::IntoElement {
-        use gpui_kit::component::button::{Button, ButtonVariants};
-        use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
-        use gpui_kit::prelude::*;
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use glyph_ui::button::{Button, ButtonVariants};
+        use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+        use gpui::prelude::*;
 
         let theme = cx.theme();
         let is_running = self.is_already_running;
@@ -284,7 +284,7 @@ impl gpui_kit::Render for StartupErrorView {
                     .gap_3()
                     .child(
                         h_flex().gap_2_5().items_center().child(
-                            gpui_kit::div()
+                            gpui::div()
                                 .text_lg()
                                 .font_bold()
                                 .text_color(if is_running { theme.primary } else { theme.danger })
@@ -292,11 +292,11 @@ impl gpui_kit::Render for StartupErrorView {
                         ),
                     )
                     .child(
-                        gpui_kit::div().text_sm().text_color(theme.muted_foreground).child(message),
+                        gpui::div().text_sm().text_color(theme.muted_foreground).child(message),
                     )
                     .when(!is_running, |this| {
                         this.child(
-                            gpui_kit::div()
+                            gpui::div()
                                 .p_2_5()
                                 .rounded(theme.radius)
                                 .bg(theme.muted.opacity(0.3))
@@ -330,8 +330,8 @@ impl gpui_kit::Render for StartupErrorView {
     }
 }
 
-fn show_startup_error(cx: &mut gpui_kit::App, err: glyph_core::CoreError) {
-    use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+fn show_startup_error(cx: &mut gpui::App, err: glyph_core::CoreError) {
+    use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
     let is_already_running = err.is_already_running();
     let err_str = err.to_string();
     let bounds = Bounds::centered(None, size(px(480.), px(260.)), cx);
@@ -339,7 +339,7 @@ fn show_startup_error(cx: &mut gpui_kit::App, err: glyph_core::CoreError) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(400.), px(220.))),
-            ..gpui_kit::component::TitleBar::window_options()
+            ..glyph_ui::TitleBar::window_options()
         },
         |window, cx| {
             crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
@@ -349,7 +349,7 @@ fn show_startup_error(cx: &mut gpui_kit::App, err: glyph_core::CoreError) {
             });
             let view = cx.new(|_| StartupErrorView { err: err_str, is_already_running });
             window.activate_window();
-            cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
+            cx.new(|cx| glyph_ui::Root::new(view, window, cx))
         },
     );
 }

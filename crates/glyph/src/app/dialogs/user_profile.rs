@@ -1,13 +1,13 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::avatar::Avatar;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::form::Field;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::IconName;
+use glyph_ui::avatar::Avatar;
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use glyph_ui::form::Field;
+use glyph_ui::input::{Input, InputState};
+use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
     Window, div, img, prelude::*, px,
 };

@@ -1,13 +1,13 @@
-use std::collections::HashSet;
+﻿use std::collections::HashSet;
 
 use glyph_core::{ContactRecord, EndpointId};
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use gpui_kit::component::form::Field;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
-use gpui_kit::{
+use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::checkbox::Checkbox;
+use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use glyph_ui::form::Field;
+use glyph_ui::input::{Input, InputState};
+use glyph_ui::{ActiveTheme, WindowExt, h_flex, v_flex};
+use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
     Window, prelude::*, px,
 };
