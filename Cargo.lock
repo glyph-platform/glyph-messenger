@@ -3143,7 +3143,7 @@ dependencies = [
  "glyph-protocol",
  "glyph-sync",
  "gpui-kit",
- "gpui-mvi-nav",
+ "gpui-transit",
  "hex",
  "image",
  "iroh",
@@ -3467,15 +3467,6 @@ dependencies = [
  "rust-embed",
  "wasm-bindgen",
  "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "gpui-mvi-nav"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "serde",
- "tokio",
 ]
 
 [[package]]
@@ -3983,6 +3974,30 @@ name = "gpui-pre-ztracing-macro"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1bb25850ad31b88bbdef454afb93ec4cdb81f5e200ba5b3f1a0368111780d2c"
+
+[[package]]
+name = "gpui-transit"
+version = "0.1.0"
+source = "git+https://github.com/glyph-messenger/gpui-transit.git#6baa87eb82c9f93c107a203fdfcf771b5c6eeda7"
+dependencies = [
+ "gpui-kit",
+ "gpui-transit-macros",
+ "lru",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gpui-transit-macros"
+version = "0.1.0"
+source = "git+https://github.com/glyph-messenger/gpui-transit.git#6baa87eb82c9f93c107a203fdfcf771b5c6eeda7"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "granit-parser"

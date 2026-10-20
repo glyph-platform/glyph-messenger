@@ -31,16 +31,16 @@ pub struct Store {
     pub group_title: Entity<InputState>,
     pub call_model: Entity<CallViewModel>,
     pub call_window: Option<AnyWindowHandle>,
-    pub overlay: gpui_mvi_nav::OverlayNavigator<
+    pub overlay: gpui_transit::OverlayNavigator<
         crate::app::routes::DialogRoute,
         crate::app::dialogs::DialogHost,
     >,
-    pub chat_slot: gpui_mvi_nav::SlotNavigator<
+    pub chat_slot: gpui_transit::SlotNavigator<
         crate::app::routes::ChatRoomRoute,
         crate::app::components::chat::ChatRoomFeature,
     >,
     pub sidebar: Entity<crate::app::components::sidebar::SidebarFeature>,
-    pub inspector_stack: gpui_mvi_nav::StackNavigator<
+    pub inspector_stack: gpui_transit::StackNavigator<
         crate::app::routes::InspectorRoute,
         crate::app::components::inspector::InspectorHost,
     >,
@@ -79,10 +79,10 @@ impl Store {
             group_title,
             call_model,
             call_window: None,
-            overlay: gpui_mvi_nav::OverlayNavigator::new(),
-            chat_slot: gpui_mvi_nav::SlotNavigator::new(8),
+            overlay: gpui_transit::OverlayNavigator::new(),
+            chat_slot: gpui_transit::SlotNavigator::new(8),
             sidebar,
-            inspector_stack: gpui_mvi_nav::StackNavigator::new_empty(),
+            inspector_stack: gpui_transit::StackNavigator::new_empty(),
             _tray: None,
             _subscriptions: subscriptions,
         }

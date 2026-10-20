@@ -4,7 +4,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
-use gpui_mvi_nav::MviContextExt;
+use gpui_transit::MviContextExt;
 
 use super::message_item::format_size;
 use super::room::{ChatRoomFeature, ChatRoomIntent};

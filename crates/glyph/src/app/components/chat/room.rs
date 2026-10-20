@@ -20,7 +20,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription, Window, div,
     prelude::*,
 };
-use gpui_mvi_nav::{MviComponent, NavFocusable};
+use gpui_transit::{MviComponent, NavFocusable};
 use tokio::sync::mpsc;
 
 use super::message_item::render_message_row;

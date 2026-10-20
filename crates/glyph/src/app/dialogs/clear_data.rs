@@ -283,7 +283,7 @@ pub fn open_clear_data_dialog(
 use super::host::DialogOutput;
 use super::modal_card::modal_card_wide;
 use gpui_kit::{Entity, EventEmitter, FocusHandle};
-use gpui_mvi_nav::NavFocusable;
+use gpui_transit::NavFocusable;
 
 pub struct ClearDataModal {
     pub view: Entity<ClearDataDialogView>,

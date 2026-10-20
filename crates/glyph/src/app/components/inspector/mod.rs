@@ -3,7 +3,7 @@ pub mod peer_profile;
 pub mod shared_media;
 
 use glyph_core::{ChatId, EndpointId};
-use gpui_mvi_nav::define_route_host;
+use gpui_transit::define_route_host;
 
 pub use group_info::GroupInfoView;
 pub use peer_profile::PeerProfileView;

@@ -10,7 +10,7 @@ use gpui_kit::{
     App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
     Window, div, prelude::*, px,
 };
-use gpui_mvi_nav::NavFocusable;
+use gpui_transit::NavFocusable;
 
 use super::host::DialogOutput;
 use super::modal_card::modal_card;

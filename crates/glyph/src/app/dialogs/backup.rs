@@ -183,7 +183,7 @@ pub fn open_backup_dialog(window: &mut Window, cx: &mut App, commands: mpsc::Sen
 use super::host::DialogOutput;
 use super::modal_card::modal_card;
 use gpui_kit::{Entity, EventEmitter, FocusHandle};
-use gpui_mvi_nav::NavFocusable;
+use gpui_transit::NavFocusable;
 
 pub struct BackupModal {
     pub picker: Entity<BackupPickerState>,

@@ -19,7 +19,7 @@ use gpui_kit::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Subscription, Window, div, prelude::*,
 };
-use gpui_mvi_nav::{MviComponent, NavFocusable};
+use gpui_transit::{MviComponent, NavFocusable};
 
 use crate::app::status::UserStatus;
 

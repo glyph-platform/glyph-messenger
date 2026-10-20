@@ -1,5 +1,5 @@
 use glyph_core::{EndpointId, InviteTicket};
-use gpui_mvi_nav::define_route_host;
+use gpui_transit::define_route_host;
 
 use super::add_contact::AddContactModal;
 use super::backup::BackupModal;

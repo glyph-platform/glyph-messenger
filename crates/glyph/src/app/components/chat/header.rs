@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, img, prelude::*,
     px,
 };
-use gpui_mvi_nav::MviContextExt;
+use gpui_transit::MviContextExt;
 
 use super::room::{ChatRoomFeature, ChatRoomIntent, ChatRoomOutput};
 use crate::app::state::format_last_seen;

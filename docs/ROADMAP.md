@@ -3,7 +3,7 @@
 > **Document Status**: Production Architecture & Strategic Roadmap  
 > **Authors**: Chief Product Officer (CPO) & Principal Systems Architect  
 > **Target Release Line**: Glyph v0.2.0 – v2.0.0  
-> **Core Technology Stack**: Rust 2024 (1.91+), `gpui` & `gpui-kit` (`gpui-component`, `gpui-base`), `gpui-mvi-nav`, `openmls` (RFC 9420), `iroh` (QUIC, Gossip, Blobs), `redb` (Embedded ACID Storage), `capnp` (Cap'n Proto serialization), `tokio` (Multi-threaded async runtime), FFmpeg / libopus (Media pipelines).
+> **Core Technology Stack**: Rust 2024 (1.91+), `gpui` & `gpui-kit` (`gpui-component`, `gpui-base`), `gpui-transit`, `openmls` (RFC 9420), `iroh` (QUIC, Gossip, Blobs), `redb` (Embedded ACID Storage), `capnp` (Cap'n Proto serialization), `tokio` (Multi-threaded async runtime), FFmpeg / libopus (Media pipelines).
 
 ---
 
@@ -32,7 +32,7 @@ flowchart LR
 # Phase 1: Foundation & Core UX Hardening
 
 ## 1. Strategic Goals & Business Value
-- **Eradicate Re-Rendering Blast Radius**: Eliminate monolithic app-level re-renders by enforcing sub-tree reactive containment through `gpui-mvi-nav` and reactive `redb` queries.
+- **Eradicate Re-Rendering Blast Radius**: Eliminate monolithic app-level re-renders by enforcing sub-tree reactive containment through `gpui-transit` and reactive `redb` queries.
 - **Guarantee 120 FPS Fluidity**: Replace naive non-virtualized collections with `uniform_list` across sidebars and message history to ensure zero frame drops under 100,000+ items.
 - **Desktop Ergonomics Baseline**: Standardize on a unified design system with a 52px header baseline, platform-native window control encapsulation (macOS traffic lights vs Windows CSD/DWM), and full keyboard navigation.
 - **Drastically Lower Operational Memory Footprint**: Anchor idle baseline memory below 75 MB RSS, contrasting sharply with commercial incumbents (Slack, Microsoft Teams) consuming 1.2–2.5 GB.
@@ -228,7 +228,7 @@ h_flex()
 use gpui_kit::prelude::*;
 use glyph_core::{ChatId, MessageId, MessageRecord};
 use glyph_store::Store;
-use gpui_mvi_nav::MviComponent;
+use gpui_transit::MviComponent;
 
 #[derive(Clone, Debug)]
 pub struct ThreadState {
@@ -855,7 +855,7 @@ pub struct IpcResponse {
 
 | Phase | Milestone Name | Primary Crates Touched | Key Tech / Protocols | Primary Deliverable |
 |---|---|---|---|---|
-| **Phase 1** | Foundation & Core UX Hardening | `glyph`, `gpui-mvi-nav` | GPUI `uniform_list`, `ActiveTheme`, Focus Traps | 120 FPS virtualized UI, 52px header, zero blast radius |
+| **Phase 1** | Foundation & Core UX Hardening | `glyph`, `gpui-transit` | GPUI `uniform_list`, `ActiveTheme`, Focus Traps | 120 FPS virtualized UI, 52px header, zero blast radius |
 | **Phase 2** | Advanced Messaging & Collaboration | `glyph`, `glyph-store`, `glyph-core` | Tantivy / FTS5, GPUI Waveform Element, Nested MVI | Contextual threads, sub-15ms local search, voice notes |
 | **Phase 3** | Secure Voice, Video & Screen Sharing | `glyph-media`, `glyph-net`, `glyph` | NVENC/DXVA, Opus 48kHz, QUIC `glyph/call/1` | Native E2EE 1080p video calls, low-latency screen share |
 | **Phase 4** | Enterprise Security & MLS | `glyph-crypto`, `glyph-protocol`, `glyph-sync` | OpenMLS (RFC 9420), SAS QR-Sync, `zeroize` | Multi-device sync, epoch rotation, self-destruct messages |

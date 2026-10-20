@@ -1,6 +1,6 @@
 # Glyph UI Architecture: Declarative MVI Navigation & FSD
 
-This document outlines the target UI architecture for **Glyph** based on **`gpui-mvi-nav`**, **Model-View-Intent (MVI)**, and **Feature-Sliced Design (FSD)**.
+This document outlines the target UI architecture for **Glyph** based on **`gpui-transit`**, **Model-View-Intent (MVI)**, and **Feature-Sliced Design (FSD)**.
 
 ---
 
@@ -13,7 +13,7 @@ The legacy UI in `glyph` centers around a monolithic [`GlyphApp`](file:///c:/Use
 3. **Ad-hoc Modals & Lost Focus:** Dialogs are opened via imperative closures in `window.open_dialog(...)`. Closing dialogs often drops focus into void, requiring manual mouse clicks to re-focus inputs.
 4. **Fragile Navigation History:** History is tracked via a raw `Vec<ChatId>` and `navigation_index`, coupled with scattered `if state.current_page == AppPage::Settings` checks throughout `reducer.rs`.
 
-### Architectural Goals with `gpui-mvi-nav`
+### Architectural Goals with `gpui-transit`
 - **Granular Reactivity:** Each feature manages its own `Entity<T>`, updating only its subtree on state transitions.
 - **Bounded LRU Cache for Chats:** Active and recent chats preserve scroll position, drafts, and rendered message trees.
 - **Hierarchical Navigation Primitives:** Declarative, type-safe stack, slot, and overlay navigators.

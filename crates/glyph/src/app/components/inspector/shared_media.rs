@@ -7,7 +7,7 @@ use gpui_kit::{
     App, Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, Styled, Window, div, img, px,
 };
-use gpui_mvi_nav::NavFocusable;
+use gpui_transit::NavFocusable;
 
 use super::InspectorOutput;
 

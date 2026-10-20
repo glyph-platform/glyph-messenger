@@ -5,7 +5,7 @@ use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex};
 use gpui_kit::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
 use super::{SidebarFeature, SidebarIntent, SidebarTab};
-use gpui_mvi_nav::MviComponent;
+use gpui_transit::MviComponent;
 
 impl SidebarFeature {
     /// Renders an ergonomic segmented tab bar for switching between Chats and Contacts,

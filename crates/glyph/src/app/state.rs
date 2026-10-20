@@ -14,7 +14,7 @@ use crate::app::components::sidebar::SidebarTab;
 use crate::app::mvi::{AppState, DialogKind, Effect, Intent, Store};
 use crate::app::status::UserStatus;
 use crate::call_window::{CallViewModel, open_call_window};
-use gpui_mvi_nav::MviComponent;
+use gpui_transit::MviComponent;
 
 /// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {

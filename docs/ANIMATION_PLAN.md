@@ -377,8 +377,7 @@ Intent::SetSidebarTab(tab) => {
 
 **Файлы:**
 
-- `crates/gpui-mvi-nav/src/overlay.rs`
-- `crates/gpui-mvi-nav/src/lib.rs`
+- `gpui-transit`
 - `crates/glyph/src/app/mod.rs`
 
 **Проблема:** `render_overlay` сразу монтирует backdrop и карточку; открытие
@@ -473,7 +472,7 @@ let card = div()
 ```rust
 let overlay_motion = {
     let tokens = cx.theme().motion_tokens();
-    gpui_mvi_nav::OverlayMotion {
+    gpui_transit::OverlayMotion {
         backdrop_duration: tokens.duration_fast,
         card_duration: tokens.duration_normal,
         easing: tokens.easing_enter.clone(),
@@ -857,7 +856,7 @@ div()
 
 ### 9.1. Автоматические тесты
 
-Добавить в `crates/glyph/Cargo.toml` и `crates/gpui-mvi-nav/Cargo.toml`:
+Добавить в `crates/glyph/Cargo.toml`:
 
 ```toml
 [dev-dependencies]
@@ -909,8 +908,8 @@ fn overlay_enter_requests_frames_then_settles(cx: &mut TestAppContext) {
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy -p glyph -p gpui-mvi-nav --all-targets -- -D warnings
-cargo test -p glyph -p gpui-mvi-nav
+cargo clippy -p glyph --all-targets -- -D warnings
+cargo test -p glyph
 ```
 
 ### 9.2. Ручная проверка
