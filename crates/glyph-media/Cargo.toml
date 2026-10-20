@@ -8,7 +8,7 @@ description = "Audio, video, and screen media subsystem for Glyph: codecs, DSP f
 
 [dependencies]
 glyph-protocol.workspace = true
-audiopus = "0.3.0-rc.0"
+rusty-opus = "1.0.2"
 ffmpeg-next = "9.0"
 ringbuf = "0.4"
 maudio.workspace = true

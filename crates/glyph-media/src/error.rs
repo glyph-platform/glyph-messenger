@@ -3,7 +3,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum MediaError {
     #[error("audio codec: {0}")]
-    Opus(#[from] audiopus::Error),
+    Opus(#[from] rusty_opus::Error),
 
     #[error("io: {0}")]
     Io(#[from] std::io::Error),

@@ -406,10 +406,10 @@ async fn pump_media(
             // Audio transmit tick (every 20ms)
             _ = audio_ticker.tick() => {
                 let target_samples = frame_samples;
-                let mut raw_pcm = vec![0i16; target_samples];
+                let mut raw_pcm = vec![0.0f32; target_samples];
                 let read = capture_cons.pop_slice(&mut raw_pcm);
                 if read < target_samples {
-                    raw_pcm[read..].fill(0);
+                    raw_pcm[read..].fill(0.0);
                 }
 
                 let pcm = filter_proc.process(&raw_pcm);
@@ -591,7 +591,8 @@ async fn pump_media(
                                     let mut pcm = Vec::with_capacity((bytes.len() - 4) / 2);
                                     let mut i = 4;
                                     while i + 1 < bytes.len() {
-                                        pcm.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
+                                        let sample = i16::from_le_bytes([bytes[i], bytes[i + 1]]);
+                                        pcm.push(sample as f32 / 32768.0);
                                         i += 2;
                                     }
                                     let _ = playback_prod.push_slice(&pcm);
@@ -625,7 +626,7 @@ fn spawn_audio(
     in_device: Option<String>,
     out_device: Option<String>,
     channels: u16,
-) -> (glyph_media::HeapCons<i16>, glyph_media::HeapProd<i16>, AudioGuard) {
+) -> (glyph_media::HeapCons<f32>, glyph_media::HeapProd<f32>, AudioGuard) {
     let ((cap_prod, cap_cons), (play_prod, play_cons)) =
         glyph_media::create_call_audio_buffers(channels);
     let stop_thread = stop.clone();

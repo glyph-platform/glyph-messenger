@@ -12,7 +12,6 @@ pub use audio::{
     OPUS_FRAME_SAMPLES, OPUS_SAMPLE_RATE, VoiceHighPassFilter, calculate_rms_level,
     decode_audio_bytes, decode_audio_file,
 };
-pub use audiopus;
 pub use device::{
     AudioDeviceInfo, AudioRingBuffer, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, CallAudioBuffers,
     Consumer, HeapCons, HeapProd, MicCaptureDiagnostics, Producer, check_mic_capture,
@@ -22,6 +21,7 @@ pub use device::{
 };
 pub use error::{MediaError, Result};
 pub use jitter::{JitterBuffer, JitterOutput};
+pub use rusty_opus;
 pub use screen::ScreenCaptureSource;
 pub use video::{
     Av1Decoder, Av1Encoder, CameraSource, DecodedVideoFrame, EncodedVideoPacket, H264Decoder,

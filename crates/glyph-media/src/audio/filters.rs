@@ -8,7 +8,7 @@ pub struct AudioFilterProcessor {
     sample_rate: f32,
     channels: u16,
     ffmpeg_graph: Option<FfmpegAudioGraph>,
-    output_fifo: VecDeque<i16>,
+    output_fifo: VecDeque<f32>,
     // Fallback Rust DSP state (biquad direct form II transposed)
     hp_x1: f32,
     hp_x2: f32,
@@ -85,8 +85,8 @@ impl AudioFilterProcessor {
         self.ffmpeg_graph.is_some()
     }
 
-    /// Process a buffer of PCM16 samples in-place or returning processed samples.
-    pub fn process(&mut self, pcm: &[i16]) -> Vec<i16> {
+    /// Process a buffer of float PCM samples in-place or returning processed samples.
+    pub fn process(&mut self, pcm: &[f32]) -> Vec<f32> {
         if !self.pipeline.enabled || self.pipeline.filters.is_empty() {
             return pcm.to_vec();
         }
@@ -108,15 +108,9 @@ impl AudioFilterProcessor {
     }
 
     /// Process normalized float samples [-1.0, 1.0] and return filtered float samples.
+    #[inline]
     pub fn process_f32(&mut self, samples: &[f32]) -> Vec<f32> {
-        if !self.pipeline.enabled || self.pipeline.filters.is_empty() {
-            return samples.to_vec();
-        }
-
-        let pcm: Vec<i16> =
-            samples.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect();
-        let processed = self.process(&pcm);
-        processed.into_iter().map(|s| s as f32 / 32768.0).collect()
+        self.process(samples)
     }
 
     /// Process normalized float samples in-place.
@@ -125,17 +119,13 @@ impl AudioFilterProcessor {
             return;
         }
 
-        let pcm: Vec<i16> =
-            samples.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect();
-        let processed = self.process(&pcm);
-        for (dst, src) in samples.iter_mut().zip(processed) {
-            *dst = src as f32 / 32768.0;
-        }
+        let processed = self.process(samples);
+        let len = samples.len().min(processed.len());
+        samples[..len].copy_from_slice(&processed[..len]);
     }
 
-    fn process_rust_fallback(&mut self, pcm: &[i16]) -> Vec<i16> {
-        // Convert PCM16 to normalized float [-1.0, 1.0]
-        let mut float_buf: Vec<f32> = pcm.iter().map(|&s| s as f32 / 32768.0).collect();
+    fn process_rust_fallback(&mut self, pcm: &[f32]) -> Vec<f32> {
+        let mut float_buf: Vec<f32> = pcm.to_vec();
 
         // Process through each active filter in the configured order
         let filters = self.pipeline.filters.clone();
@@ -160,8 +150,7 @@ impl AudioFilterProcessor {
             }
         }
 
-        // Convert back to PCM16 with clamping
-        float_buf.into_iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect()
+        float_buf
     }
 
     /// High-pass filter (biquad 2nd-order IIR, cutoff ~ 80 Hz)
@@ -283,7 +272,7 @@ impl FfmpegAudioGraph {
 
         let layout_str = if channels >= 2 { "stereo" } else { "mono" };
         let buffer_args = format!(
-            "time_base=1/{}:sample_rate={}:sample_fmt=s16:channel_layout={}",
+            "time_base=1/{}:sample_rate={}:sample_fmt=flt:channel_layout={}",
             sample_rate, sample_rate, layout_str
         );
 
@@ -347,7 +336,7 @@ impl FfmpegAudioGraph {
 
         let aformat = ffmpeg_next::filter::find("aformat")?;
         let aformat_args =
-            format!("sample_fmts=s16:sample_rates={}:channel_layouts={}", sample_rate, layout_str);
+            format!("sample_fmts=flt:sample_rates={}:channel_layouts={}", sample_rate, layout_str);
         let mut fmt_ctx = match graph.add(&aformat, "out_aformat", &aformat_args) {
             Ok(ctx) => ctx,
             Err(e) => {
@@ -373,7 +362,7 @@ impl FfmpegAudioGraph {
         let prime_samples = (sample_rate as usize / 50).max(320);
         if let Some(mut source) = graph.get("in") {
             let mut prime_frame = ffmpeg_next::frame::Audio::new(
-                ffmpeg_next::format::Sample::I16(ffmpeg_next::format::sample::Type::Packed),
+                ffmpeg_next::format::Sample::F32(ffmpeg_next::format::sample::Type::Packed),
                 prime_samples,
                 channel_layout,
             );
@@ -391,7 +380,7 @@ impl FfmpegAudioGraph {
         Some(Self { graph, sample_rate, channels, pts: prime_samples as i64 })
     }
 
-    pub fn process_chunk(&mut self, pcm: &[i16], out_fifo: &mut VecDeque<i16>) {
+    pub fn process_chunk(&mut self, pcm: &[f32], out_fifo: &mut VecDeque<f32>) {
         let channel_layout = if self.channels >= 2 {
             ffmpeg_next::channel_layout::ChannelLayout::STEREO
         } else {
@@ -404,7 +393,7 @@ impl FfmpegAudioGraph {
         }
 
         let mut frame = ffmpeg_next::frame::Audio::new(
-            ffmpeg_next::format::Sample::I16(ffmpeg_next::format::sample::Type::Packed),
+            ffmpeg_next::format::Sample::F32(ffmpeg_next::format::sample::Type::Packed),
             num_samples,
             channel_layout,
         );
@@ -413,10 +402,10 @@ impl FfmpegAudioGraph {
         self.pts = self.pts.wrapping_add(num_samples as i64);
 
         let bytes = frame.data_mut(0);
-        let byte_len = pcm.len() * 2;
+        let byte_len = pcm.len() * 4;
         if bytes.len() >= byte_len {
             for (i, &s) in pcm.iter().enumerate() {
-                let chunk = &mut bytes[i * 2..(i + 1) * 2];
+                let chunk = &mut bytes[i * 4..(i + 1) * 4];
                 chunk.copy_from_slice(&s.to_ne_bytes());
             }
         }
@@ -429,11 +418,11 @@ impl FfmpegAudioGraph {
             let mut out_frame = ffmpeg_next::frame::Audio::empty();
             while sink.sink().samples(&mut out_frame, num_samples).is_ok() {
                 let count = out_frame.samples() * (self.channels as usize);
-                let valid_bytes = count * 2;
+                let valid_bytes = count * 4;
                 if out_frame.data(0).len() >= valid_bytes {
                     let slice = &out_frame.data(0)[..valid_bytes];
-                    for chunk in slice.as_chunks::<2>().0 {
-                        let sample = i16::from_ne_bytes(*chunk);
+                    for chunk in slice.as_chunks::<4>().0 {
+                        let sample = f32::from_ne_bytes(*chunk);
                         out_fifo.push_back(sample);
                     }
                 }
@@ -450,7 +439,7 @@ mod tests {
     fn test_bypass_when_disabled() {
         let pipeline = FfmpegFilterPipeline { enabled: false, ..Default::default() };
         let mut proc = AudioFilterProcessor::new(pipeline, 16_000.0);
-        let input = vec![1000i16, 2000, 3000, -1000, -2000];
+        let input = vec![0.1f32, 0.2, 0.3, -0.1, -0.2];
         let output = proc.process(&input);
         assert_eq!(input, output);
     }
@@ -460,12 +449,12 @@ mod tests {
         let pipeline = FfmpegFilterPipeline::default();
         let mut proc = AudioFilterProcessor::new(pipeline, 16_000.0);
 
-        // Constant DC offset 5000
-        let dc_input = vec![5000i16; 640];
+        // Constant DC offset 0.5
+        let dc_input = vec![0.5f32; 640];
         let output = proc.process(&dc_input);
         // After settling, highpass removes DC offset down near 0
-        let last_sample = output.last().copied().unwrap_or(0);
-        assert!(last_sample.abs() < 100, "DC should be removed, got {}", last_sample);
+        let last_sample = output.last().copied().unwrap_or(0.0);
+        assert!(last_sample.abs() < 0.01, "DC should be removed, got {}", last_sample);
     }
 
     #[test]
@@ -473,10 +462,10 @@ mod tests {
         let pipeline = FfmpegFilterPipeline::default();
         let mut proc = AudioFilterProcessor::new(pipeline, 16_000.0);
 
-        let hot_input = vec![32000i16; 320];
+        let hot_input = vec![1.5f32; 320];
         let output = proc.process(&hot_input);
         for &s in &output {
-            assert!(s.abs() <= 32150, "Peak should be contained by limiter");
+            assert!(s.abs() <= 1.01, "Peak should be contained by limiter, got {}", s);
         }
     }
 
@@ -514,7 +503,7 @@ mod tests {
 
         // Feed multiple 320-sample chunks and verify output length matches
         for _ in 0..5 {
-            let input = vec![1500i16; 320];
+            let input = vec![0.05f32; 320];
             let output = proc.process(&input);
             assert_eq!(output.len(), 320, "Output length must match input chunk length");
         }

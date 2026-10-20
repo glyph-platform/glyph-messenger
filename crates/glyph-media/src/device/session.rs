@@ -16,7 +16,7 @@ use crate::error::{MediaError, Result};
 pub const CALL_SAMPLE_RATE: u32 = 48_000;
 pub const CALL_FRAME_SAMPLES: usize = 960; // 20ms at 48000 Hz
 
-pub type AudioRingBuffer = (HeapProd<i16>, HeapCons<i16>);
+pub type AudioRingBuffer = (HeapProd<f32>, HeapCons<f32>);
 pub type CallAudioBuffers = (AudioRingBuffer, AudioRingBuffer);
 
 /// Creates pre-allocated SPSC lock-free ring buffers for microphone capture and speaker playback.
@@ -24,8 +24,8 @@ pub fn create_call_audio_buffers(channels: u16) -> CallAudioBuffers {
     let channels = channels.clamp(1, 2) as usize;
     // Bounded capacity: 8 frames (~160ms) to ensure low latency and prevent memory bloat
     let capacity = CALL_FRAME_SAMPLES * channels * 8;
-    let cap_rb = HeapRb::<i16>::new(capacity);
-    let play_rb = HeapRb::<i16>::new(capacity);
+    let cap_rb = HeapRb::<f32>::new(capacity);
+    let play_rb = HeapRb::<f32>::new(capacity);
     (cap_rb.split(), play_rb.split())
 }
 
@@ -37,14 +37,14 @@ pub fn run_audio_session(
     in_device: Option<String>,
     out_device: Option<String>,
     channels: u16,
-    mut cap_prod: HeapProd<i16>,
-    mut play_cons: HeapCons<i16>,
+    mut cap_prod: HeapProd<f32>,
+    mut play_cons: HeapCons<f32>,
 ) -> Result<()> {
     let channels = channels.clamp(1, 2);
 
     // 1. Setup Input (Microphone) Stream with low-latency profile
     let mut in_builder = DeviceBuilder::capture();
-    let mut in_builder = in_builder.i16();
+    let mut in_builder = in_builder.f32();
     in_builder
         .sample_rate(SampleRate::Sr48000)
         .capture_channels(channels as u32)
@@ -66,7 +66,7 @@ pub fn run_audio_session(
     let muted_in = muted.clone();
 
     // Lock-free, zero-allocation capture callback
-    let capture_device = in_builder.with_callback(move |_cb_dev, input: &[i16]| {
+    let capture_device = in_builder.with_callback(move |_cb_dev, input: &[f32]| {
         if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
             return;
         }
@@ -91,7 +91,7 @@ pub fn run_audio_session(
 
     // 2. Setup Output (Speaker) Stream with low-latency profile
     let mut out_builder = DeviceBuilder::playback();
-    let mut out_builder = out_builder.i16();
+    let mut out_builder = out_builder.f32();
     out_builder
         .sample_rate(SampleRate::Sr48000)
         .playback_channels(channels as u32)
@@ -112,15 +112,15 @@ pub fn run_audio_session(
     let stop_out = stop.clone();
 
     // Lock-free, zero-allocation playback callback
-    let playback_device = out_builder.with_callback(move |_cb_dev, output: &mut [i16]| {
+    let playback_device = out_builder.with_callback(move |_cb_dev, output: &mut [f32]| {
         if stop_out.load(Ordering::Relaxed) {
-            output.fill(0);
+            output.fill(0.0);
             return;
         }
 
         let read = play_cons.pop_slice(output);
         if read < output.len() {
-            output[read..].fill(0);
+            output[read..].fill(0.0);
         }
     });
 
