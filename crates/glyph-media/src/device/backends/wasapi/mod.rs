@@ -52,3 +52,17 @@ impl AudioBackend for WasapiBackend {
         Ok(Box::new(stream))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_wasapi_backend_basics() {
+        let backend = WasapiBackend::new();
+        let inputs = backend.list_input_devices();
+        assert!(inputs.is_ok());
+        let outputs = backend.list_output_devices();
+        assert!(outputs.is_ok());
+    }
+}

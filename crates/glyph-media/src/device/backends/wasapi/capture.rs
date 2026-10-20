@@ -4,12 +4,15 @@ use std::thread::JoinHandle;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::CLSCTX_ALL;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::device::backends::wasapi::com::ComGuard;
 use crate::device::backends::wasapi::devices::find_wasapi_device;
-use crate::device::backends::wasapi::format::create_float_wave_format;
+use crate::device::backends::wasapi::format::{
+    LinearResampler, WasapiSampleType, WasapiStreamFormat, create_float_wave_format_with_mask,
+    create_standard_float_wave_format, parse_waveformatex,
+};
 use crate::device::traits::{AudioStream, StreamConfig};
 use crate::error::{MediaError, Result};
 use tracing::debug;
@@ -41,6 +44,12 @@ impl Drop for WasapiCaptureStream {
     }
 }
 
+enum CandFormat {
+    Std(WAVEFORMATEX),
+    Ext(WAVEFORMATEXTENSIBLE),
+    Raw(*mut WAVEFORMATEX),
+}
+
 impl WasapiCaptureStream {
     pub fn new(
         config: StreamConfig,
@@ -52,7 +61,7 @@ impl WasapiCaptureStream {
         let stop_thread = stop.clone();
         let active_thread = active.clone();
 
-        // 1. Thread rendezvous channel to ensure hardware initialization succeeds before returning
+        // Thread rendezvous channel to ensure hardware initialization succeeds before returning
         let (init_tx, init_rx) = tokio::sync::oneshot::channel::<Result<()>>();
 
         let thread = std::thread::Builder::new()
@@ -78,7 +87,7 @@ impl WasapiCaptureStream {
                     crate::device::backends::wasapi::devices::get_device_volume_info(&device);
                 debug!(muted = is_muted, volume = volume, "WASAPI capture device volume info");
 
-                let client: IAudioClient = match unsafe { device.Activate(CLSCTX_ALL, None) } {
+                let initial_client: IAudioClient = match unsafe { device.Activate(CLSCTX_ALL, None) } {
                     Ok(c) => c,
                     Err(err) => {
                         let _ = init_tx.send(Err(MediaError::Other(format!(
@@ -88,50 +97,207 @@ impl WasapiCaptureStream {
                     }
                 };
 
-                let mut dev_channels = config.channels;
-                if let Ok(mix_format) = unsafe { client.GetMixFormat() } {
-                    let pwfx = unsafe { &*mix_format };
-                    let mix_channels = pwfx.nChannels;
-                    let mix_rate = pwfx.nSamplesPerSec;
-                    let mix_bits = pwfx.wBitsPerSample;
-                    let mix_tag = pwfx.wFormatTag;
-                    debug!(
-                        mix_channels,
-                        mix_rate, mix_bits, mix_tag, "WASAPI engine native mix format"
-                    );
-                    if mix_channels > 0 {
-                        dev_channels = mix_channels;
+                let mix_format = match unsafe { initial_client.GetMixFormat() } {
+                    Ok(p) => p,
+                    Err(err) => {
+                        let _ = init_tx.send(Err(MediaError::Other(format!(
+                            "Failed to get WASAPI mix format: {err}"
+                        ))));
+                        return;
                     }
-                    unsafe {
-                        windows::Win32::System::Com::CoTaskMemFree(Some(
-                            mix_format as *const _ as *const std::ffi::c_void,
-                        ));
-                    }
-                }
+                };
 
-                let wave_format = create_float_wave_format(config.sample_rate, dev_channels);
-                let buffer_duration_100ns = 200_000i64; // 20 ms
-                let stream_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                let native_parsed = unsafe { parse_waveformatex(mix_format) };
+                let (native_channels, native_rate, native_mask) = unsafe {
+                    let p = &*mix_format;
+                    let mask = if p.wFormatTag == 0xFFFE {
+                        let ext = &*(mix_format as *const WAVEFORMATEXTENSIBLE);
+                        ext.dwChannelMask
+                    } else {
+                        0
+                    };
+                    (p.nChannels, p.nSamplesPerSec, mask)
+                };
+
+                debug!(
+                    native_channels,
+                    native_rate,
+                    native_mask,
+                    ?native_parsed,
+                    "WASAPI capture native device mix format"
+                );
+
+                let target_channels = native_channels.max(config.channels);
+
+                // Build candidate format attempts in order of preference
+                let mut candidates: Vec<(&'static str, CandFormat, u32, i64, WasapiStreamFormat)> = Vec::new();
+
+                // 1. Standard IEEE float at 48kHz (no extensible header, works on legacy USB class 1 mic endpoints)
+                let auto_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
-                let init_res = unsafe {
-                    client.Initialize(
-                        AUDCLNT_SHAREMODE_SHARED,
-                        stream_flags,
-                        buffer_duration_100ns,
-                        0,
-                        &wave_format as *const _ as *const WAVEFORMATEX,
-                        None,
-                    )
-                };
+                candidates.push((
+                    "Standard IEEE float (auto-convert, 48kHz, buf 0)",
+                    CandFormat::Std(create_standard_float_wave_format(config.sample_rate, target_channels)),
+                    auto_flags,
+                    0,
+                    WasapiStreamFormat {
+                        channels: target_channels,
+                        sample_rate: config.sample_rate,
+                        sample_type: WasapiSampleType::F32,
+                    },
+                ));
 
-                if let Err(err) = init_res {
-                    let _ = init_tx.send(Err(MediaError::Other(format!(
-                        "WASAPI IAudioClient::Initialize failed: {err}"
-                    ))));
-                    return;
+                // 2. Extensible IEEE float at 48kHz with native channel mask or direct
+                let ext_mask = if native_mask > 0 {
+                    native_mask
+                } else if target_channels == 1 {
+                    0
+                } else {
+                    0x03
+                };
+                candidates.push((
+                    "Extensible IEEE float (native/direct mask, 48kHz, buf 0)",
+                    CandFormat::Ext(create_float_wave_format_with_mask(
+                        config.sample_rate,
+                        target_channels,
+                        Some(ext_mask),
+                    )),
+                    auto_flags,
+                    0,
+                    WasapiStreamFormat {
+                        channels: target_channels,
+                        sample_rate: config.sample_rate,
+                        sample_type: WasapiSampleType::F32,
+                    },
+                ));
+
+                // 3. Extensible IEEE float with standard speaker mask (0x04 mono / 0x03 stereo)
+                candidates.push((
+                    "Extensible IEEE float (standard speaker mask, 48kHz, buf 0)",
+                    CandFormat::Ext(create_float_wave_format_with_mask(
+                        config.sample_rate,
+                        target_channels,
+                        None,
+                    )),
+                    auto_flags,
+                    0,
+                    WasapiStreamFormat {
+                        channels: target_channels,
+                        sample_rate: config.sample_rate,
+                        sample_type: WasapiSampleType::F32,
+                    },
+                ));
+
+                // 4. Standard float without SRC_DEFAULT_QUALITY
+                candidates.push((
+                    "Standard IEEE float (basic auto-convert, buf 0)",
+                    CandFormat::Std(create_standard_float_wave_format(config.sample_rate, target_channels)),
+                    AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                    0,
+                    WasapiStreamFormat {
+                        channels: target_channels,
+                        sample_rate: config.sample_rate,
+                        sample_type: WasapiSampleType::F32,
+                    },
+                ));
+
+                // 5. Standard float with 20ms buffer duration
+                candidates.push((
+                    "Standard IEEE float (20ms buffer)",
+                    CandFormat::Std(create_standard_float_wave_format(config.sample_rate, target_channels)),
+                    auto_flags,
+                    200_000,
+                    WasapiStreamFormat {
+                        channels: target_channels,
+                        sample_rate: config.sample_rate,
+                        sample_type: WasapiSampleType::F32,
+                    },
+                ));
+
+                // 6. Device native mix format (buf 0) - guaranteed to succeed on all endpoints
+                if let Some(ref np) = native_parsed {
+                    candidates.push((
+                        "Device native mix format (zero buffer)",
+                        CandFormat::Raw(mix_format),
+                        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                        0,
+                        np.clone(),
+                    ));
+                    candidates.push((
+                        "Device native mix format (20ms buffer)",
+                        CandFormat::Raw(mix_format),
+                        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                        200_000,
+                        np.clone(),
+                    ));
                 }
+
+                let mut chosen: Option<(IAudioClient, WasapiStreamFormat)> = None;
+                let mut last_error = None;
+
+                for (idx, (desc, cand_fmt, flags, buf_duration, stream_fmt)) in
+                    candidates.into_iter().enumerate()
+                {
+                    let client = if idx == 0 {
+                        initial_client.clone()
+                    } else {
+                        match unsafe { device.Activate::<IAudioClient>(CLSCTX_ALL, None) } {
+                            Ok(c) => c,
+                            Err(e) => {
+                                debug!(err = %e, "Failed to re-activate IAudioClient for candidate");
+                                continue;
+                            }
+                        }
+                    };
+
+                    let p_fmt: *const WAVEFORMATEX = match &cand_fmt {
+                        CandFormat::Std(wf) => wf as *const _,
+                        CandFormat::Ext(ext) => ext as *const _ as *const _,
+                        CandFormat::Raw(raw) => *raw,
+                    };
+
+                    let res = unsafe {
+                        client.Initialize(
+                            AUDCLNT_SHAREMODE_SHARED,
+                            flags,
+                            buf_duration,
+                            0,
+                            p_fmt,
+                            None,
+                        )
+                    };
+
+                    match res {
+                        Ok(()) => {
+                            debug!(candidate = desc, ?stream_fmt, "WASAPI capture initialized successfully");
+                            chosen = Some((client, stream_fmt));
+                            break;
+                        }
+                        Err(e) => {
+                            debug!(candidate = desc, err = %e, "WASAPI capture candidate failed, trying next");
+                            last_error = Some(e);
+                        }
+                    }
+                }
+
+                unsafe {
+                    CoTaskMemFree(Some(mix_format as *const _ as *const std::ffi::c_void));
+                }
+
+                let (client, actual_format) = match chosen {
+                    Some(pair) => pair,
+                    None => {
+                        let err_msg = last_error
+                            .map(|e| e.to_string())
+                            .unwrap_or_else(|| "All WASAPI capture format candidates rejected".to_string());
+                        let _ = init_tx.send(Err(MediaError::Other(format!(
+                            "WASAPI IAudioClient::Initialize failed: {err_msg}"
+                        ))));
+                        return;
+                    }
+                };
 
                 let event: HANDLE = match unsafe { CreateEventW(None, false, false, None) } {
                     Ok(h) => h,
@@ -179,10 +345,21 @@ impl WasapiCaptureStream {
                 active_thread.store(true, Ordering::Relaxed);
                 let _ = init_tx.send(Ok(()));
                 debug!(
-                    sample_rate = config.sample_rate,
-                    channels = config.channels,
+                    sample_rate = actual_format.sample_rate,
+                    channels = actual_format.channels,
+                    sample_type = ?actual_format.sample_type,
                     "WASAPI capture stream started"
                 );
+
+                let is_resampling_needed = actual_format.sample_rate != config.sample_rate;
+                let mut resampler = if is_resampling_needed {
+                    Some(LinearResampler::new())
+                } else {
+                    None
+                };
+
+                let mut mono_scratch = Vec::with_capacity(960);
+                let mut resample_scratch = Vec::with_capacity(960);
 
                 // Real-time event-driven capture loop
                 while !stop_thread.load(Ordering::Relaxed) {
@@ -206,32 +383,129 @@ impl WasapiCaptureStream {
 
                                 let is_silent_flag =
                                     (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
-                                let out_samples = (num_frames * (config.channels as u32)) as usize;
+
                                 if is_silent_flag || p_data.is_null() {
+                                    let out_samples = if is_resampling_needed {
+                                        ((num_frames as u64 * config.sample_rate as u64)
+                                            / actual_format.sample_rate as u64)
+                                            as usize
+                                    } else {
+                                        (num_frames * (config.channels as u32)) as usize
+                                    };
                                     let silence = vec![0.0f32; out_samples];
                                     callback(&silence);
                                 } else {
-                                    let raw_samples = (num_frames * (dev_channels as u32)) as usize;
-                                    let raw_slice = std::slice::from_raw_parts(
-                                        p_data as *const f32,
-                                        raw_samples,
-                                    );
-                                    if config.channels == 1 && dev_channels == 2 {
-                                        let mut mono = Vec::with_capacity(num_frames as usize);
-                                        for c in raw_slice.chunks_exact(2) {
-                                            mono.push((c[0] + c[1]) * 0.5);
+                                    mono_scratch.clear();
+                                    let num_ch = actual_format.channels as usize;
+                                    let total_raw = num_frames as usize * num_ch;
+
+                                    match actual_format.sample_type {
+                                        WasapiSampleType::F32 => {
+                                            let slice = std::slice::from_raw_parts(
+                                                p_data as *const f32,
+                                                total_raw,
+                                            );
+                                            if config.channels == 1 && num_ch == 2 {
+                                                for c in slice.chunks_exact(2) {
+                                                    mono_scratch.push((c[0] + c[1]) * 0.5);
+                                                }
+                                            } else if config.channels == 1 && num_ch > 2 {
+                                                for c in slice.chunks_exact(num_ch) {
+                                                    let sum: f32 = c.iter().sum();
+                                                    mono_scratch.push(sum / num_ch as f32);
+                                                }
+                                            } else {
+                                                mono_scratch.extend_from_slice(slice);
+                                            }
                                         }
-                                        callback(&mono);
-                                    } else if config.channels == dev_channels {
-                                        callback(raw_slice);
+                                        WasapiSampleType::I16 => {
+                                            let slice = std::slice::from_raw_parts(
+                                                p_data as *const i16,
+                                                total_raw,
+                                            );
+                                            if config.channels == 1 && num_ch == 2 {
+                                                for c in slice.chunks_exact(2) {
+                                                    let s0 = c[0] as f32 / 32768.0;
+                                                    let s1 = c[1] as f32 / 32768.0;
+                                                    mono_scratch.push((s0 + s1) * 0.5);
+                                                }
+                                            } else if config.channels == 1 && num_ch > 2 {
+                                                for c in slice.chunks_exact(num_ch) {
+                                                    let sum: f32 = c
+                                                        .iter()
+                                                        .map(|&s| s as f32 / 32768.0)
+                                                        .sum();
+                                                    mono_scratch.push(sum / num_ch as f32);
+                                                }
+                                            } else {
+                                                for &s in slice {
+                                                    mono_scratch.push(s as f32 / 32768.0);
+                                                }
+                                            }
+                                        }
+                                        WasapiSampleType::I32 => {
+                                            let slice = std::slice::from_raw_parts(
+                                                p_data as *const i32,
+                                                total_raw,
+                                            );
+                                            if config.channels == 1 && num_ch == 2 {
+                                                for c in slice.chunks_exact(2) {
+                                                    let s0 = c[0] as f32 / 2147483648.0;
+                                                    let s1 = c[1] as f32 / 2147483648.0;
+                                                    mono_scratch.push((s0 + s1) * 0.5);
+                                                }
+                                            } else if config.channels == 1 && num_ch > 2 {
+                                                for c in slice.chunks_exact(num_ch) {
+                                                    let sum: f32 = c
+                                                        .iter()
+                                                        .map(|&s| s as f32 / 2147483648.0)
+                                                        .sum();
+                                                    mono_scratch.push(sum / num_ch as f32);
+                                                }
+                                            } else {
+                                                for &s in slice {
+                                                    mono_scratch.push(s as f32 / 2147483648.0);
+                                                }
+                                            }
+                                        }
+                                        WasapiSampleType::I24In32 => {
+                                            let slice = std::slice::from_raw_parts(
+                                                p_data as *const i32,
+                                                total_raw,
+                                            );
+                                            if config.channels == 1 && num_ch == 2 {
+                                                for c in slice.chunks_exact(2) {
+                                                    let s0 = (c[0] >> 8) as f32 / 8388608.0;
+                                                    let s1 = (c[1] >> 8) as f32 / 8388608.0;
+                                                    mono_scratch.push((s0 + s1) * 0.5);
+                                                }
+                                            } else if config.channels == 1 && num_ch > 2 {
+                                                for c in slice.chunks_exact(num_ch) {
+                                                    let sum: f32 = c
+                                                        .iter()
+                                                        .map(|&s| (s >> 8) as f32 / 8388608.0)
+                                                        .sum();
+                                                    mono_scratch.push(sum / num_ch as f32);
+                                                }
+                                            } else {
+                                                for &s in slice {
+                                                    mono_scratch.push((s >> 8) as f32 / 8388608.0);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if let Some(ref mut rs) = resampler {
+                                        resample_scratch.clear();
+                                        rs.resample_mono(
+                                            &mono_scratch,
+                                            actual_format.sample_rate,
+                                            config.sample_rate,
+                                            &mut resample_scratch,
+                                        );
+                                        callback(&resample_scratch);
                                     } else {
-                                        let ch = dev_channels as usize;
-                                        let mut mono = Vec::with_capacity(num_frames as usize);
-                                        for c in raw_slice.chunks_exact(ch) {
-                                            let sum: f32 = c.iter().sum();
-                                            mono.push(sum / ch as f32);
-                                        }
-                                        callback(&mono);
+                                        callback(&mono_scratch);
                                     }
                                 }
 
