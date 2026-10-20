@@ -41,11 +41,6 @@ fn is_nvenc_available() -> bool {
     std::path::Path::new(&system_root).join("System32").join("nvcuda.dll").exists()
 }
 
-#[cfg(not(target_os = "windows"))]
-fn is_nvenc_available() -> bool {
-    true
-}
-
 /// Returns prioritized list of H.264 video encoders available on this hardware.
 pub fn get_encoder_candidates() -> Vec<&'static str> {
     #[cfg(target_os = "windows")]

@@ -10,8 +10,8 @@ pub use context::{
 };
 pub use diagnostics::{check_mic_capture, start_mic_test};
 pub use session::{
-    CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, Consumer, HeapCons, HeapProd, Producer,
-    create_call_audio_buffers, run_audio_session,
+    CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, AudioRingBuffer, CallAudioBuffers, Consumer, HeapCons,
+    HeapProd, Producer, create_call_audio_buffers, run_audio_session,
 };
 pub use sound::{play_audio_bytes, play_audio_file, play_decoded_samples, play_test_sound};
 pub use types::{

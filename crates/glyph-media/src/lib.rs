@@ -14,11 +14,11 @@ pub use audio::{
 };
 pub use audiopus;
 pub use device::{
-    AudioDeviceInfo, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, Consumer, HeapCons, HeapProd,
-    MicCaptureDiagnostics, Producer, check_mic_capture, create_call_audio_buffers,
-    find_input_device, find_output_device, format_audio_stream_error, generate_test_chime,
-    list_input_devices, list_output_devices, play_audio_bytes, play_audio_file,
-    play_decoded_samples, play_test_sound, run_audio_session, start_mic_test,
+    AudioDeviceInfo, AudioRingBuffer, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, CallAudioBuffers,
+    Consumer, HeapCons, HeapProd, MicCaptureDiagnostics, Producer, check_mic_capture,
+    create_call_audio_buffers, find_input_device, find_output_device, format_audio_stream_error,
+    generate_test_chime, list_input_devices, list_output_devices, play_audio_bytes,
+    play_audio_file, play_decoded_samples, play_test_sound, run_audio_session, start_mic_test,
 };
 pub use error::{MediaError, Result};
 pub use jitter::{JitterBuffer, JitterOutput};

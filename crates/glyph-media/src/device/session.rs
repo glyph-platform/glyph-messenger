@@ -16,10 +16,13 @@ use crate::error::{MediaError, Result};
 pub const CALL_SAMPLE_RATE: u32 = 48_000;
 pub const CALL_FRAME_SAMPLES: usize = 960; // 20ms at 48000 Hz
 
+pub type AudioRingBuffer = (HeapProd<i16>, HeapCons<i16>);
+pub type CallAudioBuffers = (AudioRingBuffer, AudioRingBuffer);
+
 /// Creates pre-allocated SPSC lock-free ring buffers for microphone capture and speaker playback.
 pub fn create_call_audio_buffers(
     channels: u16,
-) -> ((HeapProd<i16>, HeapCons<i16>), (HeapProd<i16>, HeapCons<i16>)) {
+) -> CallAudioBuffers {
     let channels = channels.clamp(1, 2) as usize;
     // Bounded capacity: 8 frames (~160ms) to ensure low latency and prevent memory bloat
     let capacity = CALL_FRAME_SAMPLES * channels * 8;
@@ -150,7 +153,7 @@ pub fn run_audio_session(
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(50));
         check_counter = check_counter.wrapping_add(1);
-        if check_counter % 10 == 0 {
+        if check_counter.is_multiple_of(10) {
             // Check stream health every ~500ms
             if let Some(ref dev) = capture_dev {
                 if dev.data_callback_panicked() {
