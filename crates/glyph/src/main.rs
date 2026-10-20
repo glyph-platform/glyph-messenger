@@ -101,6 +101,7 @@ fn setup_panic_hook() {
 }
 
 fn main() {
+    updater::cleanup_old_update_files();
     setup_panic_hook();
     tracing_subscriber::fmt()
         .with_env_filter(
