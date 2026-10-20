@@ -20,9 +20,7 @@ pub type AudioRingBuffer = (HeapProd<i16>, HeapCons<i16>);
 pub type CallAudioBuffers = (AudioRingBuffer, AudioRingBuffer);
 
 /// Creates pre-allocated SPSC lock-free ring buffers for microphone capture and speaker playback.
-pub fn create_call_audio_buffers(
-    channels: u16,
-) -> CallAudioBuffers {
+pub fn create_call_audio_buffers(channels: u16) -> CallAudioBuffers {
     let channels = channels.clamp(1, 2) as usize;
     // Bounded capacity: 8 frames (~160ms) to ensure low latency and prevent memory bloat
     let capacity = CALL_FRAME_SAMPLES * channels * 8;
