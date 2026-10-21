@@ -239,17 +239,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Setup sccache
-        uses: mozilla/sccache-action@v0.0.9
-
       - name: Build release binary
         env:
           GLYPH_BUILD_RUN_NUMBER: ${{ github.run_number }}
           GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
           GLYPH_BUILD_TAG: ${{ needs.init-release.outputs.tag }}
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-          RUSTC_WRAPPER: sccache
-          SCCACHE_GHA_ENABLED: "true"
         run: cargo build --release -p glyph
 
       - name: Package Windows archive
