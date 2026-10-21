@@ -1,4 +1,4 @@
-﻿use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -409,7 +409,7 @@ impl GlyphApp {
                 Effect::FocusSearch => {
                     if let Some(w) = window.as_deref_mut() {
                         let handle = self.store.search.read(cx).focus_handle(cx);
-                        w.focus(&handle, cx);
+                        w.focus(&handle);
                     }
                 }
                 Effect::SyncComposerPlaceholder(placeholder) => {

@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FollowMode, Hsla, IntoElement, ListAlignment,
+    AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, ListAlignment,
     ListState, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div, list,
     px,
 };
@@ -17,7 +17,6 @@ pub struct MessageScrollerState {
 impl MessageScrollerState {
     pub fn new(item_count: usize, cx: &mut Context<Self>) -> Self {
         let list_state = ListState::new(item_count, ListAlignment::Top, LIST_OVERDRAW);
-        list_state.set_follow_mode(FollowMode::Tail);
 
         let weak_state = cx.weak_entity();
         list_state.set_scroll_handler(move |_, _, cx| {
@@ -35,19 +34,17 @@ impl MessageScrollerState {
     }
 
     pub fn is_scrolled_up(&self) -> bool {
-        self.list_state.max_offset_for_scrollbar().y > px(0.)
-            && !self.list_state.is_following_tail()
-            && !self.list_state.is_scrolled_to_end().unwrap_or(false)
+        self.list_state.max_offset_for_scrollbar().height > px(0.)
+            && self.list_state.scroll_px_offset_for_scrollbar().y < px(-20.)
     }
 
     pub fn is_following_tail(&self) -> bool {
-        self.list_state.is_following_tail()
+        !self.is_scrolled_up()
     }
 
     pub fn reset(&mut self, item_count: usize, cx: &mut Context<Self>) {
         self.list_state.reset(item_count);
-        self.list_state.set_follow_mode(FollowMode::Tail);
-        cx.notify();
+        self.scroll_to_bottom(cx);
     }
 
     pub fn splice(
@@ -61,16 +58,7 @@ impl MessageScrollerState {
             return false;
         }
 
-        let neighbor = old_range.start.checked_sub(1);
         self.list_state.splice(old_range, count);
-
-        if let Some(last) = self.list_state.item_count().checked_sub(1) {
-            self.list_state.remeasure_items(last..last + 1);
-            if let Some(neighbor) = neighbor.filter(|n| *n != last) {
-                self.list_state.remeasure_items(neighbor..neighbor + 1);
-            }
-        }
-
         cx.notify();
         true
     }
@@ -85,21 +73,17 @@ impl MessageScrollerState {
     }
 
     pub fn remeasure(&mut self, cx: &mut Context<Self>) {
-        let item_count = self.list_state.item_count();
-        if item_count > 0 {
-            self.list_state.remeasure_items(0..item_count);
-            cx.notify();
-        }
+        cx.notify();
     }
 
-    pub fn remeasure_items(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        self.list_state.remeasure_items(range);
+    pub fn remeasure_items(&mut self, _range: Range<usize>, cx: &mut Context<Self>) {
         cx.notify();
     }
 
     pub fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
-        self.list_state.set_follow_mode(FollowMode::Tail);
-        self.list_state.scroll_to_end();
+        if let Some(last) = self.list_state.item_count().checked_sub(1) {
+            self.list_state.scroll_to_reveal_item(last);
+        }
         cx.notify();
     }
 
@@ -124,12 +108,12 @@ pub struct MessageScroller {
 
 impl MessageScroller {
     pub fn new(
-        id: impl Into<ElementId>,
+        id: impl Into<SharedString>,
         state: Entity<MessageScrollerState>,
         item_renderer: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
         Self {
-            id: id.into(),
+            id: ElementId::from(id.into()),
             state,
             item_renderer: Rc::new(item_renderer),
             jump_button: true,

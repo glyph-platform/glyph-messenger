@@ -1,4 +1,4 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 
 use glyph_ui::IconName;
 use glyph_ui::avatar::Avatar;
@@ -159,7 +159,7 @@ impl Render for UserProfileModal {
                                         let is_selected = selected == status;
                                         let status_color = status.color(cx);
                                         h_flex()
-                                            .id(format!("status-opt-{}", status.as_str()))
+                                            .id(gpui::SharedString::from(format!("status-opt-{}", status.as_str())))
                                             .flex_1()
                                             .h(px(36.))
                                             .items_center()

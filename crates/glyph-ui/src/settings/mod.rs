@@ -266,9 +266,9 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<SharedString>) -> Self {
         Self {
-            id: id.into(),
+            id: ElementId::from(id.into()),
             sidebar_width: px(220.),
             selected_index: SelectIndex::default(),
             pages: Vec::new(),
@@ -303,7 +303,7 @@ impl RenderOnce for Settings {
             let icon = p.icon;
 
             div()
-                .id(format!("settings-nav-{}", ix))
+                .id(gpui::SharedString::from(format!("settings-nav-{}", ix)))
                 .flex()
                 .items_center()
                 .gap_2p5()
@@ -362,7 +362,7 @@ impl RenderOnce for Settings {
                 // Groups
                 .children(page.groups.iter().enumerate().map(|(g_ix, group)| {
                     div()
-                        .id(format!("settings-group-{}", g_ix))
+                        .id(gpui::SharedString::from(format!("settings-group-{}", g_ix)))
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -429,10 +429,10 @@ impl RenderOnce for Settings {
                                                     SettingFieldKind::Switch { get, set } => {
                                                         let val = get(cx);
                                                         let set = set.clone();
-                                                        Switch::new(format!(
+                                                        Switch::new(gpui::SharedString::from(format!(
                                                             "switch-{}-{}",
                                                             g_ix, i_ix
-                                                        ))
+                                                        )))
                                                         .checked(val)
                                                         .on_click(move |checked, _window, cx| {
                                                             set(*checked, cx);

@@ -1,4 +1,4 @@
-﻿use glyph_core::{AppCommand, AppEvent, ChatId, PresenceStatus};
+use glyph_core::{AppCommand, AppEvent, ChatId, PresenceStatus};
 use gpui::px;
 
 use crate::app::actions::TrayAction;
@@ -87,9 +87,9 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         }
         Intent::SetSidebarWidth(width) => {
             let clamped = width.clamp(px(220.), px(600.));
-            if (state.sidebar_width.as_f32() - clamped.as_f32()).abs() > 0.5 {
+            if (f32::from(state.sidebar_width) - f32::from(clamped)).abs() > 0.5 {
                 state.sidebar_width = clamped;
-                effects.push(Effect::UpdateSidebarWidthPref(clamped.as_f32()));
+                effects.push(Effect::UpdateSidebarWidthPref(f32::from(clamped)));
             }
         }
 

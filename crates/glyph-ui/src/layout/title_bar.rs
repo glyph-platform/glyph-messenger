@@ -35,14 +35,13 @@ impl TitleBar {
     pub fn window_options() -> WindowOptions {
         WindowOptions {
             titlebar: Some(Self::title_bar_options()),
-            app_owns_titlebar_drag: true,
             ..Default::default()
         }
     }
 
     pub fn title_bar_options() -> TitlebarOptions {
         TitlebarOptions {
-            title: None,
+            title: Some("Glyph".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(9.0), px(9.0))),
         }

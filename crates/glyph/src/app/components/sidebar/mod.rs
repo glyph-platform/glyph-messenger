@@ -1,4 +1,4 @@
-﻿pub mod chat_item;
+pub mod chat_item;
 pub mod contact_item;
 pub mod header;
 pub mod nav_bar;
@@ -134,7 +134,7 @@ impl EventEmitter<SidebarOutput> for SidebarFeature {}
 
 impl NavFocusable for SidebarFeature {
     fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
-        Some(self.search.read(cx).focus_handle(cx))
+        Some(self.search.read(cx).focus_handle(cx).clone())
     }
 }
 

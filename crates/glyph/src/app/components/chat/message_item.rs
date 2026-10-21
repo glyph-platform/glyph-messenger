@@ -162,7 +162,7 @@ pub fn render_message_row(
                     let path_for_open = path.clone();
                     bubble = bubble.child(
                         div()
-                            .id(format!("msg-img-{}", att.name))
+                            .id(gpui::SharedString::from(format!("msg-img-{}", att.name)))
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(move |_, _, _| {
@@ -207,7 +207,7 @@ pub fn render_message_row(
                 if let Some(p) = path_for_open {
                     bubble = bubble.child(
                         div()
-                            .id(format!("msg-file-{}", att.name))
+                            .id(gpui::SharedString::from(format!("msg-file-{}", att.name)))
                             .cursor_pointer()
                             .on_click(move |_, _, _| {
                                 let _ = open::that(&p);

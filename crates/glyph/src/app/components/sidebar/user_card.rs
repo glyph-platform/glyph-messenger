@@ -1,10 +1,10 @@
-﻿use glyph_ui::IconName;
+use glyph_ui::IconName;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::menu::PopupMenuItem;
-use glyph_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use glyph_ui::{ActiveTheme, Anchor, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{
-    Anchor, AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
-    Styled, div, img, px, relative,
+    AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    div, img, px, relative,
 };
 
 use super::{SidebarFeature, SidebarOutput};

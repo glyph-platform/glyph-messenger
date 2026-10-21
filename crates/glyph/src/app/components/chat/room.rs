@@ -1,4 +1,4 @@
-﻿use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -155,7 +155,7 @@ impl EventEmitter<ChatRoomOutput> for ChatRoomFeature {}
 
 impl NavFocusable for ChatRoomFeature {
     fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
-        Some(self.composer.read(cx).focus_handle(cx))
+        Some(self.composer.read(cx).focus_handle(cx).clone())
     }
 }
 

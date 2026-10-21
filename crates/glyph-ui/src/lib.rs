@@ -1,9 +1,83 @@
 pub use gpui;
-pub use gpui_base as base;
-pub use gpui_base::StyledExt;
-pub use gpui_kit_assets as assets;
-pub use gpui_kit_assets::icon_assets;
-pub use gpui_platform::application;
+use gpui::{App, ClickEvent, Refineable as _, Styled, Window};
+
+pub mod assets;
+pub mod icon_name;
+
+pub fn application() -> gpui::Application {
+    gpui::Application::new()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    TopCenter,
+    BottomCenter,
+    LeftCenter,
+    RightCenter,
+}
+
+macro_rules! font_weight {
+    ($method:ident, $weight:ident) => {
+        fn $method(self) -> Self {
+            self.font_weight(gpui::FontWeight::$weight)
+        }
+    };
+}
+
+pub trait StyledExt: gpui::Styled + Sized {
+    fn refine_style(mut self, style: &gpui::StyleRefinement) -> Self {
+        self.style().refine(style);
+        self
+    }
+
+    fn h_flex(self) -> Self {
+        self.flex().flex_row()
+    }
+    fn v_flex(self) -> Self {
+        self.flex().flex_col()
+    }
+
+    font_weight!(font_thin, THIN);
+    font_weight!(font_extralight, EXTRA_LIGHT);
+    font_weight!(font_light, LIGHT);
+    font_weight!(font_normal, NORMAL);
+    font_weight!(font_medium, MEDIUM);
+    font_weight!(font_semibold, SEMIBOLD);
+    font_weight!(font_bold, BOLD);
+    font_weight!(font_extrabold, EXTRA_BOLD);
+    font_weight!(font_black, BLACK);
+}
+impl<E: gpui::Styled> StyledExt for E {}
+
+pub trait InteractiveElementExt: gpui::InteractiveElement {
+    fn on_double_click(
+        mut self,
+        listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().on_click(move |event, window, cx| {
+            if event.click_count() == 2 {
+                listener(event, window, cx);
+            }
+        });
+        self
+    }
+}
+impl<E: gpui::InteractiveElement> InteractiveElementExt for E {}
+
+pub fn h_flex() -> gpui::Div {
+    gpui::div().flex().flex_row()
+}
+
+pub fn v_flex() -> gpui::Div {
+    gpui::div().flex().flex_col()
+}
 
 pub mod chat;
 pub mod forms;
@@ -23,6 +97,10 @@ pub mod avatar {
 }
 pub mod badge {
     pub use crate::primitives::badge::*;
+}
+pub mod base {
+    pub use crate::InteractiveElementExt;
+    pub use crate::layout::resizable::ResizeHandleRenderer;
 }
 pub mod bubble {
     pub use crate::chat::bubble::*;
@@ -96,12 +174,12 @@ pub use chat::{
     MessageScroller, MessageScrollerState,
 };
 pub use forms::{Field, Input, InputEvent, InputState, Textarea, TextareaState};
-pub use icon::{Icon, IconName, IconNamed, IconSize};
+pub use icon::{Icon, IconSize};
+pub use icon_name::{IconName, IconNamed};
 pub use layout::{
-    ResizablePanel, ResizablePanelGroup, ResizeHandle, ResizeHandleContext, ResizeHandleRenderer,
-    ResizeHandleState, ScrollArea, Sidebar, SidebarContent, SidebarFooter, SidebarGroup,
-    SidebarGroupLabel, SidebarHeader, SidebarMenuButton, Tabs, TabsContent, TabsList, TabsTrigger,
-    TitleBar, center, h_flex, h_resizable, resizable_panel, v_flex, v_resizable,
+    ResizablePanel, ResizablePanelGroup, ScrollArea, Sidebar, SidebarContent, SidebarFooter,
+    SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenuButton, Tabs, TabsContent, TabsList,
+    TabsTrigger, TitleBar, center, h_resizable, resizable_panel, v_resizable,
 };
 pub use overlay::{
     AlertDialog, ContextMenuExt, Dialog, DialogButtonProps, DialogContent, DialogDescription,
@@ -121,45 +199,9 @@ pub use settings::{
 };
 pub use theme::{ActiveTheme, Theme, ThemeAppearance, ThemeColors, ThemeRadius};
 
-/// Initializes `glyph-ui` and the underlying `gpui-base` headless runtime.
+/// Initializes `glyph-ui`.
 pub fn init(cx: &mut gpui::App) {
-    // 1. Initialize gpui-base headless infrastructure
-    gpui_base::init(cx);
-
-    // 2. Install glyph-ui Theme as Global if not already installed
     if !cx.has_global::<Theme>() {
         Theme::set_global(cx, Theme::dark());
     }
-
-    // 3. Project theme tokens onto gpui-base
-    let theme = Theme::global(cx);
-    let mut base_theme = gpui_base::Theme::global(cx);
-    base_theme.appearance = match theme.appearance {
-        ThemeAppearance::Dark => gpui_base::ThemeAppearance::Dark,
-        ThemeAppearance::Light => gpui_base::ThemeAppearance::Light,
-    };
-    base_theme.tokens.colors.background = theme.background;
-    base_theme.tokens.colors.foreground = theme.foreground;
-    base_theme.tokens.colors.primary = theme.primary;
-    base_theme.tokens.colors.primary_foreground = theme.primary_foreground;
-    base_theme.tokens.colors.secondary = theme.secondary;
-    base_theme.tokens.colors.secondary_foreground = theme.secondary_foreground;
-    base_theme.tokens.colors.muted = theme.muted;
-    base_theme.tokens.colors.muted_foreground = theme.muted_foreground;
-    base_theme.tokens.colors.accent = theme.accent;
-    base_theme.tokens.colors.accent_foreground = theme.accent_foreground;
-    base_theme.tokens.colors.destructive = theme.destructive;
-    base_theme.tokens.colors.destructive_foreground = theme.destructive_foreground;
-    base_theme.tokens.colors.border = theme.border;
-    base_theme.tokens.colors.input = theme.input;
-    base_theme.tokens.colors.ring = theme.ring;
-    base_theme.tokens.colors.selection = theme.selection;
-
-    base_theme.tokens.radius.sm = theme.radius_sm;
-    base_theme.tokens.radius.md = theme.radius;
-    base_theme.tokens.radius.lg = theme.radius_lg;
-    base_theme.tokens.radius.xl = theme.radius_xl;
-    base_theme.tokens.radius.full = gpui::px(9999.);
-
-    cx.set_global(base_theme);
 }

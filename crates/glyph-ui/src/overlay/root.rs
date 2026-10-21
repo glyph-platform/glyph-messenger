@@ -146,15 +146,76 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let theme = cx.theme().clone();
+
+        let sheet_layer = self.active_sheet.as_ref().map(|item| {
+            let sheet = Sheet::new();
+            let configured = (item.builder)(sheet, window, cx);
+            div().absolute().inset_0().child(configured)
+        });
+
+        let dialog_layer = if !self.active_dialogs.is_empty() {
+            let active_dialogs: Vec<_> =
+                self.active_dialogs.iter().map(|item| item.builder.clone()).collect();
+            let dialog_elements: Vec<AnyElement> = active_dialogs
+                .into_iter()
+                .map(|builder| {
+                    let d = Dialog::new();
+                    let configured = builder(d, window, cx);
+                    configured.into_any_element()
+                })
+                .collect();
+            Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(dialog_elements),
+            )
+        } else {
+            None
+        };
+
+        let now = std::time::Instant::now();
+        let items: Vec<SharedString> = self
+            .notifications
+            .iter()
+            .filter(|(_, time)| now.duration_since(*time) < Duration::from_secs(4))
+            .map(|(n, _)| n.message.clone())
+            .collect();
+
+        let notif_theme = theme.clone();
+        let notification_layer = if !items.is_empty() {
+            Some(div().absolute().bottom_6().right_6().flex().flex_col().gap_2().children(
+                items.into_iter().map(move |msg| {
+                    div()
+                        .px_4()
+                        .py_2()
+                        .rounded(notif_theme.radius)
+                        .bg(notif_theme.popover)
+                        .text_color(notif_theme.popover_foreground)
+                        .border_1()
+                        .border_color(notif_theme.border)
+                        .shadow_lg()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(msg)
+                }),
+            ))
+        } else {
+            None
+        };
+
         div()
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(self.view.clone())
-            .children(Self::render_sheet_layer(window, cx))
-            .children(Self::render_dialog_layer(window, cx))
-            .children(Self::render_notification_layer(window, cx))
+            .children(sheet_layer)
+            .children(dialog_layer)
+            .children(notification_layer)
     }
 }
 

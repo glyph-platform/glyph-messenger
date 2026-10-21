@@ -5,8 +5,7 @@ pub mod tabs;
 pub mod title_bar;
 
 pub use resizable::{
-    ResizablePanel, ResizablePanelGroup, ResizeHandle, ResizeHandleContext, ResizeHandleRenderer,
-    ResizeHandleState, h_resizable, resizable_panel, v_resizable,
+    ResizablePanel, ResizablePanelGroup, h_resizable, resizable_panel, v_resizable,
 };
 pub use scroll_area::ScrollArea;
 pub use sidebar::{

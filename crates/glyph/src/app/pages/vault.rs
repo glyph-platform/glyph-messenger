@@ -87,7 +87,7 @@ impl GlyphApp {
 
                 let card = if is_image {
                     v_flex()
-                        .id(format!("vault-item-img-{}", i))
+                        .id(gpui::SharedString::from(format!("vault-item-img-{}", i)))
                         .w(px(140.))
                         .h(px(160.))
                         .rounded(cx.theme().radius)
@@ -120,7 +120,7 @@ impl GlyphApp {
                         )
                 } else {
                     v_flex()
-                        .id(format!("vault-item-file-{}", i))
+                        .id(gpui::SharedString::from(format!("vault-item-file-{}", i)))
                         .w(px(140.))
                         .h(px(160.))
                         .p_3()

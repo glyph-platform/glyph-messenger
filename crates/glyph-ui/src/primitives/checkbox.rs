@@ -20,9 +20,9 @@ pub struct Checkbox {
 }
 
 impl Checkbox {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<SharedString>) -> Self {
         Self {
-            id: id.into(),
+            id: ElementId::from(id.into()),
             checked: false,
             disabled: false,
             label: None,

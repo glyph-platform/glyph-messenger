@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -18,9 +18,9 @@ pub struct Switch {
 }
 
 impl Switch {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<SharedString>) -> Self {
         Self {
-            id: id.into(),
+            id: ElementId::from(id.into()),
             checked: false,
             disabled: false,
             style: StyleRefinement::default(),

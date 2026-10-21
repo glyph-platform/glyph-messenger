@@ -215,7 +215,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
             let pct = (filter.intensity * 100.0).round() as u32;
 
             h_flex()
-            .id(format!("settings-filter-card-{}", ix))
+            .id(gpui::SharedString::from(format!("settings-filter-card-{}", ix)))
             .w_full()
             .p_3()
             .rounded(theme.radius)

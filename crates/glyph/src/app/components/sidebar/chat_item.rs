@@ -1,4 +1,4 @@
-﻿use glyph_core::{ChatKind, ChatRecord, PresenceStatus};
+use glyph_core::{ChatKind, ChatRecord, PresenceStatus};
 use glyph_ui::IconName;
 use glyph_ui::badge::Badge;
 use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
@@ -136,7 +136,7 @@ impl SidebarFeature {
             })
             .child(
                 h_flex()
-                    .id(format!("chat-card-{}", id))
+                    .id(gpui::SharedString::from(format!("chat-card-{}", id)))
                     .w_full()
                     .gap_3()
                     .p_2()

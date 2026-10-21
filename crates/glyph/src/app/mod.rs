@@ -104,6 +104,7 @@ pub fn start(cx: &mut App, session: Session) {
     let commands = session.commands();
     cx.set_global(crate::app::actions::SessionCommands(commands.clone()));
     let tray_commands = commands.clone();
+    tracing::info!("app::start: calling open_window...");
     let window_handle = cx
         .open_window(
             WindowOptions {
@@ -112,6 +113,7 @@ pub fn start(cx: &mut App, session: Session) {
                 ..TitleBar::window_options()
             },
             |window, cx| {
+                tracing::info!("open_window: building view hierarchy...");
                 let has_tray = tray.is_some();
                 window.on_window_should_close(cx, move |window, _| {
                     if has_tray {
@@ -271,9 +273,6 @@ impl Render for GlyphApp {
                     )),
             )
             .child(self.render_call_indicator(cx))
-            .children(Root::render_sheet_layer(window, cx))
-            .children(Root::render_dialog_layer(window, cx))
-            .children(Root::render_notification_layer(window, cx))
             .children(self.store.overlay.render_overlay(Some(cx.listener(|this, _, _, cx| {
                 this.store.overlay.dismiss_top(cx);
             }))))

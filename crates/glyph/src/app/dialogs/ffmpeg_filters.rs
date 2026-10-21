@@ -234,7 +234,7 @@ impl Render for FfmpegFiltersDialogView {
                     let is_last = idx + 1 >= filters_len;
 
                     v_flex()
-                        .id(format!("filter-card-{}", filter.id))
+                        .id(gpui::SharedString::from(format!("filter-card-{}", filter.id)))
                         .p_3()
                         .rounded(theme.radius)
                         .border_1()

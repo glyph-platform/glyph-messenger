@@ -1,4 +1,4 @@
-﻿use std::collections::HashSet;
+use std::collections::HashSet;
 
 use glyph_core::{ContactRecord, EndpointId};
 use glyph_ui::button::{Button, ButtonVariants};
@@ -76,7 +76,7 @@ impl Render for NewGroupModal {
                                         let name = c.display_name.clone();
                                         let checked = selected.contains(&id);
                                         h_flex()
-                                            .id(format!("m-row-{}", id.fmt_short()))
+                                            .id(gpui::SharedString::from(format!("m-row-{}", id.fmt_short())))
                                             .gap_2()
                                             .items_center()
                                             .p_1_5()

@@ -163,6 +163,7 @@ fn main() {
         .expect("park tokio");
 
     glyph_ui::application().with_assets(GlyphAssets).run(move |cx| {
+        tracing::info!("Initializing application...");
         updater::init(handle.clone());
         glyph_ui::init(cx);
         prefs::Preferences::init(cx);
@@ -174,8 +175,12 @@ fn main() {
         }
         cx.set_global(updater::UpdaterState::default());
         cx.set_global(prefs::AudioTestState::default());
+        tracing::info!("Starting session...");
         let session = match handle.block_on(glyph_core::Session::start(None)) {
-            Ok(session) => session,
+            Ok(session) => {
+                tracing::info!("Session successfully started!");
+                session
+            }
             Err(err) => {
                 tracing::error!("failed to start session: {err:#}");
                 if err.is_already_running() && try_activate_existing_window() {
@@ -189,6 +194,7 @@ fn main() {
                 return;
             }
         };
+        tracing::info!("Invoking app::start...");
         app::start(cx, session);
     });
 }

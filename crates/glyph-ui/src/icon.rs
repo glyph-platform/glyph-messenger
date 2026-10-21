@@ -3,7 +3,7 @@ use gpui::{
     App, Hsla, IntoElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window, px,
     svg,
 };
-pub use gpui_kit_assets::{IconName, IconNamed};
+pub use crate::icon_name::{IconName, IconNamed};
 
 use crate::primitives::traits::Sizable;
 

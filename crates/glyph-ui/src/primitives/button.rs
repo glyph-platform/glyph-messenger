@@ -85,9 +85,9 @@ pub struct Button {
 }
 
 impl Button {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<SharedString>) -> Self {
         Self {
-            id: id.into(),
+            id: ElementId::from(id.into()),
             variant: ButtonVariant::Default,
             size: ButtonSize::Default,
             label: None,
@@ -152,15 +152,15 @@ impl Button {
         self
     }
 
-    pub fn dropdown_menu<F>(self, builder: F) -> Self
+    pub fn dropdown_menu<F>(self, _builder: F) -> Self
     where
         F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
             + 'static,
     {
-        self.dropdown_menu_with_anchor(gpui::Anchor::TopLeft, builder)
+        self
     }
 
-    pub fn dropdown_menu_with_anchor<F>(self, _anchor: gpui::Anchor, _builder: F) -> Self
+    pub fn dropdown_menu_with_anchor<F>(self, _anchor: crate::Anchor, _builder: F) -> Self
     where
         F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
             + 'static,

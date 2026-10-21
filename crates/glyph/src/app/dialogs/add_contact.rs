@@ -1,4 +1,4 @@
-﻿use glyph_core::{ContactRecord, InviteTicket};
+use glyph_core::{ContactRecord, InviteTicket};
 use glyph_ui::IconName;
 use glyph_ui::avatar::Avatar;
 use glyph_ui::button::{Button, ButtonVariants};
@@ -77,7 +77,7 @@ impl Render for AddContactModal {
                                             let peer = c.endpoint_id;
                                             let name = c.display_name.clone();
                                             h_flex()
-                                                .id(format!("contact-{}", peer.fmt_short()))
+                                                .id(gpui::SharedString::from(format!("contact-{}", peer.fmt_short())))
                                                 .gap_2()
                                                 .items_center()
                                                 .justify_between()

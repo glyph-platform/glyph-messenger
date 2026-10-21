@@ -160,7 +160,6 @@ impl Render for CallView {
             } else {
                 self.render_audio_call(window, cx)
             })
-            .children(Root::render_notification_layer(window, cx))
     }
 }
 

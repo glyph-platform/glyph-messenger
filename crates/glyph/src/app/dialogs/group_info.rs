@@ -1,4 +1,4 @@
-﻿use std::collections::HashSet;
+use std::collections::HashSet;
 
 use glyph_core::{ChatRecord, ContactRecord, EndpointId, PresenceStatus};
 use glyph_ui::IconName;
@@ -118,7 +118,7 @@ impl Render for GroupInfoModal {
                                 let ep_full = endpoint.to_string();
 
                                 h_flex()
-                                    .id(format!("member-row-{}", endpoint.fmt_short()))
+                                    .id(gpui::SharedString::from(format!("member-row-{}", endpoint.fmt_short())))
                                     .gap_2()
                                     .items_center()
                                     .justify_between()

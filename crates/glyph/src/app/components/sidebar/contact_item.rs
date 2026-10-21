@@ -1,4 +1,4 @@
-﻿use glyph_core::{ContactRecord, PresenceStatus};
+use glyph_core::{ContactRecord, PresenceStatus};
 use glyph_ui::IconName;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
@@ -100,7 +100,7 @@ impl SidebarFeature {
             })
             .child(
                 h_flex()
-                    .id(format!("contact-card-{}", peer.fmt_short()))
+                    .id(gpui::SharedString::from(format!("contact-card-{}", peer.fmt_short())))
                     .w_full()
                     .gap_3()
                     .p_2()

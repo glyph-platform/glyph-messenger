@@ -230,9 +230,7 @@ impl SettingPage {
                     .relative()
                     .flex_1()
                     .w_full()
-                    .child(gpui_base::ScrollBounce::new(
-                        "bounce",
-                        &list_state,
+                    .child(
                         list(list_state.clone(), {
                             let query = query.clone();
                             let options = *options;
@@ -253,7 +251,7 @@ impl SettingPage {
                             }
                         })
                         .size_full(),
-                    ))
+                    )
                     .vertical_scrollbar(&list_state),
             )
     }
