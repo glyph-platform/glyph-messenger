@@ -1,10 +1,10 @@
-﻿use glyph_ui::IconName;
+use glyph_ui::IconName;
 use glyph_ui::badge::Badge;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::{ActiveTheme, Selectable, StyledExt, v_flex};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    img, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, img,
+    px,
 };
 
 use crate::app::pages::AppPage;
@@ -12,20 +12,13 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     /// Renders the persistent desktop Activity Bar (Navigation Rail) on the left side of the window.
-    pub fn render_activity_bar(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_activity_bar(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current_page = self.current_page;
         let total_unread: u32 = self.chats.iter().map(|c| c.unread).sum();
         let online_count = self.online.len();
 
-        let avatar_path = self
-            .profile
-            .avatar_hash
-            .as_ref()
-            .and_then(|h| self.media.get(&h.0).cloned());
+        let avatar_path =
+            self.profile.avatar_hash.as_ref().and_then(|h| self.media.get(&h.0).cloned());
         let display_name = if self.profile.display_name.trim().is_empty() {
             "Вы".to_string()
         } else {
@@ -113,12 +106,7 @@ impl GlyphApp {
                 .border_color(status_color)
                 .into_any_element()
         } else {
-            let initial = display_name
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
+            let initial = display_name.chars().next().unwrap_or('?').to_uppercase().to_string();
             div()
                 .size(px(32.))
                 .rounded_full()
@@ -128,13 +116,7 @@ impl GlyphApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_bold()
-                        .text_color(cx.theme().primary)
-                        .child(initial),
-                )
+                .child(div().text_xs().font_bold().text_color(cx.theme().primary).child(initial))
                 .into_any_element()
         };
 
@@ -169,12 +151,7 @@ impl GlyphApp {
                     .child(calls_btn),
             )
             .child(
-                v_flex()
-                    .w_full()
-                    .gap_2p5()
-                    .items_center()
-                    .child(settings_btn)
-                    .child(profile_btn),
+                v_flex().w_full().gap_2p5().items_center().child(settings_btn).child(profile_btn),
             )
             .into_any_element()
     }

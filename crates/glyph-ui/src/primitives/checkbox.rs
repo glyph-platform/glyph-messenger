@@ -1,9 +1,9 @@
-use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
+use std::rc::Rc;
 
 use crate::icon::{Icon, IconName, IconSize};
 use crate::theme::ActiveTheme;
@@ -46,10 +46,7 @@ impl Checkbox {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
     }
@@ -77,14 +74,9 @@ impl RenderOnce for Checkbox {
             .cursor_pointer();
 
         if self.checked {
-            el = el
-                .bg(theme.primary)
-                .border_color(theme.primary)
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(IconSize::Xs)
-                        .color(theme.primary_foreground),
-                );
+            el = el.bg(theme.primary).border_color(theme.primary).child(
+                Icon::new(IconName::Check).size(IconSize::Xs).color(theme.primary_foreground),
+            );
         } else {
             el = el
                 .bg(theme.background)
@@ -113,12 +105,7 @@ impl RenderOnce for Checkbox {
                 .gap_2()
                 .cursor_pointer()
                 .child(box_el)
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.foreground)
-                        .child(label),
-                )
+                .child(div().text_sm().text_color(theme.foreground).child(label))
                 .into_any_element()
         } else {
             box_el.into_any_element()

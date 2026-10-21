@@ -49,12 +49,7 @@ impl RenderOnce for Field {
                 )
             })
             .when_some(self.description, |this, desc| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(desc),
-                )
+                this.child(div().text_xs().text_color(theme.muted_foreground).child(desc))
             })
             .children(self.child)
     }

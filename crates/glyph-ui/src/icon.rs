@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Hsla, IntoElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window, px, svg,
+    App, Hsla, IntoElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window, px,
+    svg,
 };
 pub use gpui_kit_assets::{IconName, IconNamed};
 
@@ -9,11 +9,11 @@ use crate::primitives::traits::Sizable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconSize {
-    Xs,  // 12px
-    Sm,  // 14px
-    Md,  // 16px (default)
-    Lg,  // 20px
-    Xl,  // 24px
+    Xs, // 12px
+    Sm, // 14px
+    Md, // 16px (default)
+    Lg, // 20px
+    Xl, // 24px
     Custom(Pixels),
 }
 

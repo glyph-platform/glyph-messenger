@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, ElementId, FocusHandle, IntoElement,
-    ParentElement, Render, SharedString, Styled, WeakFocusHandle, Window, div,
+    AnyElement, AnyView, App, Context, ElementId, FocusHandle, IntoElement, ParentElement, Render,
+    SharedString, Styled, WeakFocusHandle, Window, div,
 };
 
 use crate::overlay::alert_dialog::AlertDialog;
@@ -21,10 +21,7 @@ pub struct Notification {
 
 impl<T: Into<SharedString>> From<T> for Notification {
     fn from(s: T) -> Self {
-        Self {
-            id: None,
-            message: s.into(),
-        }
+        Self { id: None, message: s.into() }
     }
 }
 
@@ -66,7 +63,12 @@ impl Root {
         cx: &mut App,
     ) -> Option<impl IntoElement + use<>> {
         let root = window.root::<Root>()??;
-        let active_dialogs = root.read(cx).active_dialogs.iter().map(|item| item.builder.clone()).collect::<Vec<_>>();
+        let active_dialogs = root
+            .read(cx)
+            .active_dialogs
+            .iter()
+            .map(|item| item.builder.clone())
+            .collect::<Vec<_>>();
         if active_dialogs.is_empty() {
             return None;
         }
@@ -101,12 +103,7 @@ impl Root {
         let sheet = Sheet::new();
         let configured = active_sheet(sheet, window, cx);
 
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(configured),
-        )
+        Some(div().absolute().inset_0().child(configured))
     }
 
     pub fn render_notification_layer(
@@ -128,29 +125,22 @@ impl Root {
         }
 
         let theme = cx.theme();
-        Some(
-            div()
-                .absolute()
-                .bottom_6()
-                .right_6()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(items.into_iter().map(move |msg| {
-                    div()
-                        .px_4()
-                        .py_2()
-                        .rounded(theme.radius)
-                        .bg(theme.popover)
-                        .text_color(theme.popover_foreground)
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow_lg()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(msg)
-                })),
-        )
+        Some(div().absolute().bottom_6().right_6().flex().flex_col().gap_2().children(
+            items.into_iter().map(move |msg| {
+                div()
+                    .px_4()
+                    .py_2()
+                    .rounded(theme.radius)
+                    .bg(theme.popover)
+                    .text_color(theme.popover_foreground)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(msg)
+            }),
+        ))
     }
 }
 
@@ -333,10 +323,7 @@ impl WindowExt for Window {
     }
 
     fn has_active_sheet(&mut self, cx: &mut App) -> bool {
-        self.root::<Root>()
-            .flatten()
-            .map(|r| r.read(cx).active_sheet.is_some())
-            .unwrap_or(false)
+        self.root::<Root>().flatten().map(|r| r.read(cx).active_sheet.is_some()).unwrap_or(false)
     }
 
     fn has_focused_input(&mut self, _cx: &mut App) -> bool {

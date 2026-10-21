@@ -28,11 +28,7 @@ pub struct NumberFieldOptions {
 
 impl Default for NumberFieldOptions {
     fn default() -> Self {
-        Self {
-            min: f64::MIN,
-            max: f64::MAX,
-            step: 1.0,
-        }
+        Self { min: f64::MIN, max: f64::MAX, step: 1.0 }
     }
 }
 
@@ -68,29 +64,18 @@ impl SettingField {
         S: Fn(bool, &mut App) + 'static,
     {
         Self {
-            kind: SettingFieldKind::Switch {
-                get: Rc::new(get),
-                set: Rc::new(set),
-            },
+            kind: SettingFieldKind::Switch { get: Rc::new(get), set: Rc::new(set) },
             default_value: None,
         }
     }
 
-    pub fn dropdown<G, S>(
-        options: Vec<(SharedString, SharedString)>,
-        get: G,
-        set: S,
-    ) -> Self
+    pub fn dropdown<G, S>(options: Vec<(SharedString, SharedString)>, get: G, set: S) -> Self
     where
         G: Fn(&App) -> SharedString + 'static,
         S: Fn(SharedString, &mut App) + 'static,
     {
         Self {
-            kind: SettingFieldKind::Dropdown {
-                options,
-                get: Rc::new(get),
-                set: Rc::new(set),
-            },
+            kind: SettingFieldKind::Dropdown { options, get: Rc::new(get), set: Rc::new(set) },
             default_value: None,
         }
     }
@@ -126,10 +111,7 @@ impl SettingField {
                 .child(format!("{val}"))
                 .into_any_element()
         });
-        Self {
-            kind: SettingFieldKind::Number { render_fn },
-            default_value: None,
-        }
+        Self { kind: SettingFieldKind::Number { render_fn }, default_value: None }
     }
 
     pub fn input<G, S>(get: G, set: S) -> Self
@@ -138,10 +120,7 @@ impl SettingField {
         S: Fn(SharedString, &mut App) + 'static,
     {
         Self {
-            kind: SettingFieldKind::Input {
-                get: Rc::new(get),
-                set: Rc::new(set),
-            },
+            kind: SettingFieldKind::Input { get: Rc::new(get), set: Rc::new(set) },
             default_value: None,
         }
     }
@@ -174,12 +153,7 @@ pub struct SettingItem {
 
 impl SettingItem {
     pub fn new(label: impl Into<SharedString>, field: SettingField) -> Self {
-        Self {
-            label: label.into(),
-            description: None,
-            field,
-            keywords: Vec::new(),
-        }
+        Self { label: label.into(), description: None, field, keywords: Vec::new() }
     }
 
     pub fn render<F, E>(f: F) -> Self
@@ -224,11 +198,7 @@ impl Default for SettingGroup {
 
 impl SettingGroup {
     pub fn new() -> Self {
-        Self {
-            title: None,
-            description: None,
-            items: Vec::new(),
-        }
+        Self { title: None, description: None, items: Vec::new() }
     }
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
@@ -352,15 +322,11 @@ impl RenderOnce for Settings {
                         .hover(|s| s.bg(theme.accent.opacity(0.5)).text_color(theme.foreground))
                 })
                 .when_some(icon, |this, ic| {
-                    this.child(
-                        Icon::new(ic)
-                            .small()
-                            .text_color(if is_selected {
-                                theme.accent_foreground
-                            } else {
-                                theme.muted_foreground
-                            }),
-                    )
+                    this.child(Icon::new(ic).small().text_color(if is_selected {
+                        theme.accent_foreground
+                    } else {
+                        theme.muted_foreground
+                    }))
                 })
                 .child(div().flex_1().child(title))
         });
@@ -389,10 +355,7 @@ impl RenderOnce for Settings {
                         )
                         .when_some(page.description.clone(), |this, desc| {
                             this.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child(desc),
+                                div().text_sm().text_color(theme.muted_foreground).child(desc),
                             )
                         }),
                 )
@@ -445,7 +408,9 @@ impl RenderOnce for Settings {
                                                         .child(
                                                             div()
                                                                 .text_sm()
-                                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                                .font_weight(
+                                                                    gpui::FontWeight::MEDIUM,
+                                                                )
                                                                 .text_color(theme.foreground)
                                                                 .child(label),
                                                         )
@@ -453,7 +418,9 @@ impl RenderOnce for Settings {
                                                             this.child(
                                                                 div()
                                                                     .text_xs()
-                                                                    .text_color(theme.muted_foreground)
+                                                                    .text_color(
+                                                                        theme.muted_foreground,
+                                                                    )
                                                                     .child(d),
                                                             )
                                                         }),
@@ -462,14 +429,21 @@ impl RenderOnce for Settings {
                                                     SettingFieldKind::Switch { get, set } => {
                                                         let val = get(cx);
                                                         let set = set.clone();
-                                                        Switch::new(format!("switch-{}-{}", g_ix, i_ix))
-                                                            .checked(val)
-                                                            .on_click(move |checked, _window, cx| {
-                                                                set(*checked, cx);
-                                                            })
-                                                            .into_any_element()
+                                                        Switch::new(format!(
+                                                            "switch-{}-{}",
+                                                            g_ix, i_ix
+                                                        ))
+                                                        .checked(val)
+                                                        .on_click(move |checked, _window, cx| {
+                                                            set(*checked, cx);
+                                                        })
+                                                        .into_any_element()
                                                     }
-                                                    SettingFieldKind::Dropdown { options, get, set: _ } => {
+                                                    SettingFieldKind::Dropdown {
+                                                        options,
+                                                        get,
+                                                        set: _,
+                                                    } => {
                                                         let val = get(cx);
                                                         let label = options
                                                             .iter()
@@ -500,9 +474,7 @@ impl RenderOnce for Settings {
                                                             .child(val)
                                                             .into_any_element()
                                                     }
-                                                    SettingFieldKind::Custom(f) => {
-                                                        f(window, cx)
-                                                    }
+                                                    SettingFieldKind::Custom(f) => f(window, cx),
                                                 }),
                                         )
                                         .when(!is_last, |this| this.child(Separator::horizontal()))

@@ -1,4 +1,4 @@
-﻿use glyph_ui::IconName;
+use glyph_ui::IconName;
 use glyph_ui::badge::Badge;
 use glyph_ui::button::Button;
 use glyph_ui::empty::{
@@ -14,11 +14,7 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     /// Renders the central Media & Files Vault gallery.
-    pub fn render_vault_page(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_vault_page(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let total_media = self.media.len();
         let data_dir = self.data_dir.clone();
 
@@ -75,13 +71,8 @@ impl GlyphApp {
                 )
                 .into_any_element()
         } else {
-            let mut grid = div()
-                .id("vault-grid-scroll")
-                .flex()
-                .flex_wrap()
-                .gap_3()
-                .p_6()
-                .overflow_y_scroll();
+            let mut grid =
+                div().id("vault-grid-scroll").flex().flex_wrap().gap_3().p_6().overflow_y_scroll();
 
             for (i, (_hash, path)) in self.media.iter().enumerate() {
                 let file_name = path
@@ -89,11 +80,7 @@ impl GlyphApp {
                     .map(|f| f.to_string_lossy().to_string())
                     .unwrap_or_else(|| "Файл".to_string());
 
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
                 let is_image = matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp");
                 let path_clone = path.clone();
@@ -122,17 +109,14 @@ impl GlyphApp {
                                 .child(img(path.clone()).size_full()),
                         )
                         .child(
-                            v_flex()
-                                .p_2()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_medium()
-                                        .truncate()
-                                        .text_color(cx.theme().foreground)
-                                        .child(file_name),
-                                ),
+                            v_flex().p_2().justify_center().child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .truncate()
+                                    .text_color(cx.theme().foreground)
+                                    .child(file_name),
+                            ),
                         )
                 } else {
                     v_flex()
@@ -159,8 +143,7 @@ impl GlyphApp {
                                 .items_center()
                                 .justify_center()
                                 .child(
-                                    Icon::new(IconName::FileText)
-                                        .text_color(cx.theme().primary),
+                                    Icon::new(IconName::FileText).text_color(cx.theme().primary),
                                 ),
                         )
                         .child(

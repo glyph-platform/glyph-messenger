@@ -61,11 +61,7 @@ impl Badge {
     }
 
     pub fn count(self, count: usize) -> Self {
-        let label = if count > 99 {
-            "99+".to_string()
-        } else {
-            count.to_string()
-        };
+        let label = if count > 99 { "99+".to_string() } else { count.to_string() };
         self.child(label)
     }
 }
@@ -107,19 +103,16 @@ impl RenderOnce for Badge {
             });
 
         el = match self.variant {
-            BadgeVariant::Default => el
-                .bg(theme.primary)
-                .text_color(theme.primary_foreground),
-            BadgeVariant::Secondary => el
-                .bg(theme.secondary)
-                .text_color(theme.secondary_foreground),
-            BadgeVariant::Destructive => el
-                .bg(theme.destructive)
-                .text_color(theme.destructive_foreground),
-            BadgeVariant::Outline => el
-                .border_1()
-                .border_color(theme.border)
-                .text_color(theme.foreground),
+            BadgeVariant::Default => el.bg(theme.primary).text_color(theme.primary_foreground),
+            BadgeVariant::Secondary => {
+                el.bg(theme.secondary).text_color(theme.secondary_foreground)
+            }
+            BadgeVariant::Destructive => {
+                el.bg(theme.destructive).text_color(theme.destructive_foreground)
+            }
+            BadgeVariant::Outline => {
+                el.border_1().border_color(theme.border).text_color(theme.foreground)
+            }
         };
 
         el.children(self.children)

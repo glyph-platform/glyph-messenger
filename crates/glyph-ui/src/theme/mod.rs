@@ -1,8 +1,8 @@
 pub mod tokens;
 
+use gpui::{App, Context, Global, Pixels, Window, px};
 use std::ops::Deref;
 pub use tokens::{ThemeColors, ThemeRadius, ThemeTokens};
-use gpui::{App, Context, Global, Pixels, Window, px};
 
 use crate::primitives::traits::ThemeMode;
 

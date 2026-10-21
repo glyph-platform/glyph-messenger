@@ -291,9 +291,7 @@ impl gpui::Render for StartupErrorView {
                                 .child(title),
                         ),
                     )
-                    .child(
-                        gpui::div().text_sm().text_color(theme.muted_foreground).child(message),
-                    )
+                    .child(gpui::div().text_sm().text_color(theme.muted_foreground).child(message))
                     .when(!is_running, |this| {
                         this.child(
                             gpui::div()

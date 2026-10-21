@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 
@@ -13,9 +13,7 @@ use glyph_ui::attachment::{
 use glyph_ui::bubble::{Bubble, BubbleVariant};
 use glyph_ui::button::Button;
 use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
-use glyph_ui::message::{
-    Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader,
-};
+use glyph_ui::message::{Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader};
 use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,

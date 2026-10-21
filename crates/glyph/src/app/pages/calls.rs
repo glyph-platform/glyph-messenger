@@ -1,4 +1,4 @@
-﻿use glyph_ui::IconName;
+use glyph_ui::IconName;
 use glyph_ui::badge::Badge;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
@@ -15,17 +15,10 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     /// Renders the Calls & Media Testing page.
-    pub fn render_calls_page(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_calls_page(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let is_in_call = !self.call.is_idle();
-        let online_contacts: Vec<_> = self
-            .contacts
-            .iter()
-            .filter(|c| self.online.contains(&c.endpoint_id))
-            .collect();
+        let online_contacts: Vec<_> =
+            self.contacts.iter().filter(|c| self.online.contains(&c.endpoint_id)).collect();
 
         let header = h_flex()
             .id("calls-page-header")
@@ -47,32 +40,31 @@ impl GlyphApp {
                             .text_color(cx.theme().foreground)
                             .child("Звонки и аудио/видео устройства"),
                     )
-                    .child(
-                        Badge::new()
-                            .child(if is_in_call { "Вызов активен" } else { "Ожидание" }),
-                    ),
+                    .child(Badge::new().child(if is_in_call {
+                        "Вызов активен"
+                    } else {
+                        "Ожидание"
+                    })),
             )
-            .child(
-                if is_in_call {
-                    Button::new("btn-hangup-call")
-                        .danger()
-                        .small()
-                        .icon(IconName::PhoneOff)
-                        .label("Завершить вызов")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(Intent::HangupCall, window, cx);
-                        }))
-                } else {
-                    Button::new("btn-start-call")
-                        .primary()
-                        .small()
-                        .icon(IconName::Phone)
-                        .label("Начать звонок")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dispatch(Intent::StartCall { video: false }, window, cx);
-                        }))
-                },
-            );
+            .child(if is_in_call {
+                Button::new("btn-hangup-call")
+                    .danger()
+                    .small()
+                    .icon(IconName::PhoneOff)
+                    .label("Завершить вызов")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Intent::HangupCall, window, cx);
+                    }))
+            } else {
+                Button::new("btn-start-call")
+                    .primary()
+                    .small()
+                    .icon(IconName::Phone)
+                    .label("Начать звонок")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Intent::StartCall { video: false }, window, cx);
+                    }))
+            });
 
         // Active Call Card if in call
         let call_card = if is_in_call {
@@ -94,10 +86,7 @@ impl GlyphApp {
                                 .text_color(cx.theme().foreground)
                                 .child("Текущий вызов"),
                         )
-                        .child(
-                            Badge::new()
-                                .child(format!("{:?}", self.call)),
-                        ),
+                        .child(Badge::new().child(format!("{:?}", self.call))),
                 )
                 .into_any_element()
         } else {
@@ -169,10 +158,7 @@ impl GlyphApp {
                                 .gap_2()
                                 .items_center()
                                 .child(
-                                    div()
-                                        .size(px(8.))
-                                        .rounded_full()
-                                        .bg(cx.theme().chart_bullish),
+                                    div().size(px(8.)).rounded_full().bg(cx.theme().chart_bullish),
                                 )
                                 .child(
                                     div()

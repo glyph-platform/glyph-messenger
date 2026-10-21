@@ -1,9 +1,9 @@
-use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
+use std::rc::Rc;
 
 use crate::icon::{Icon, IconSize};
 use crate::theme::ActiveTheme;
@@ -23,12 +23,12 @@ pub enum ButtonVariant {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonSize {
-    XSmall,  // h-6/7 px-2 text-xs
-    Small,   // h-8 px-3 text-xs
+    XSmall, // h-6/7 px-2 text-xs
+    Small,  // h-8 px-3 text-xs
     #[default]
     Default, // h-9 px-4 py-2 text-sm
-    Large,   // h-10 px-8 text-base
-    Icon,    // square icon button
+    Large,  // h-10 px-8 text-base
+    Icon,   // square icon button
 }
 
 pub trait ButtonVariants: Sized {
@@ -154,14 +154,16 @@ impl Button {
 
     pub fn dropdown_menu<F>(self, builder: F) -> Self
     where
-        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static,
+        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
+            + 'static,
     {
         self.dropdown_menu_with_anchor(gpui::Anchor::TopLeft, builder)
     }
 
     pub fn dropdown_menu_with_anchor<F>(self, _anchor: gpui::Anchor, _builder: F) -> Self
     where
-        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static,
+        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
+            + 'static,
     {
         self
     }
@@ -289,10 +291,9 @@ impl RenderOnce for Button {
 
         // Variant rules
         el = match self.variant {
-            ButtonVariant::Default | ButtonVariant::Primary => el
-                .bg(theme.primary)
-                .text_color(theme.primary_foreground)
-                .hover(|s| s.opacity(0.9)),
+            ButtonVariant::Default | ButtonVariant::Primary => {
+                el.bg(theme.primary).text_color(theme.primary_foreground).hover(|s| s.opacity(0.9))
+            }
             ButtonVariant::Secondary => el
                 .bg(theme.secondary)
                 .text_color(theme.secondary_foreground)
@@ -310,9 +311,7 @@ impl RenderOnce for Button {
             ButtonVariant::Ghost => el
                 .text_color(theme.foreground)
                 .hover(|s| s.bg(theme.accent).text_color(theme.accent_foreground)),
-            ButtonVariant::Link => el
-                .text_color(theme.primary)
-                .hover(|s| s.underline()),
+            ButtonVariant::Link => el.text_color(theme.primary).hover(|s| s.underline()),
         };
 
         // Selected state

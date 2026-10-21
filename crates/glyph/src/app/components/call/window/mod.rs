@@ -1,4 +1,4 @@
-﻿pub mod audio;
+pub mod audio;
 pub mod helpers;
 pub mod video;
 
@@ -175,11 +175,8 @@ pub fn open_call_window(
         || m.remote_is_screen_sharing;
     let (width, height) = if is_video { (px(760.), px(540.)) } else { (px(440.), px(540.)) };
     let bounds = Bounds::centered(None, gpui::size(width, height), cx);
-    let min_size = if is_video {
-        gpui::size(px(520.), px(420.))
-    } else {
-        gpui::size(px(360.), px(460.))
-    };
+    let min_size =
+        if is_video { gpui::size(px(520.), px(420.)) } else { gpui::size(px(360.), px(460.)) };
 
     cx.open_window(
         WindowOptions {

@@ -16,11 +16,7 @@ pub struct Dialog {
 
 impl Dialog {
     pub fn new() -> Self {
-        Self {
-            width: None,
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { width: None, style: StyleRefinement::default(), children: Vec::new() }
     }
 
     pub fn width(mut self, width: Pixels) -> Self {
@@ -86,10 +82,7 @@ pub struct DialogHeader {
 
 impl DialogHeader {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -134,10 +127,7 @@ pub struct DialogTitle {
 
 impl DialogTitle {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -183,10 +173,7 @@ pub struct DialogDescription {
 
 impl DialogDescription {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -231,10 +218,7 @@ pub struct DialogContent {
 
 impl DialogContent {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -279,10 +263,7 @@ pub struct DialogFooter {
 
 impl DialogFooter {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 

@@ -1,7 +1,5 @@
 use gpui::prelude::FluentBuilder;
-use gpui::{
-    App, IntoElement, RenderOnce, StyleRefinement, Styled, Window, div, px,
-};
+use gpui::{App, IntoElement, RenderOnce, StyleRefinement, Styled, Window, div, px};
 
 use crate::theme::ActiveTheme;
 
@@ -21,10 +19,7 @@ pub struct Separator {
 
 impl Separator {
     pub fn new() -> Self {
-        Self {
-            orientation: Orientation::Horizontal,
-            style: StyleRefinement::default(),
-        }
+        Self { orientation: Orientation::Horizontal, style: StyleRefinement::default() }
     }
 
     pub fn horizontal() -> Self {
@@ -57,13 +52,10 @@ impl RenderOnce for Separator {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
 
-        let el = div()
-            .bg(theme.border)
-            .flex_shrink_0()
-            .map(|mut el| {
-                *el.style() = self.style;
-                el
-            });
+        let el = div().bg(theme.border).flex_shrink_0().map(|mut el| {
+            *el.style() = self.style;
+            el
+        });
 
         match self.orientation {
             Orientation::Horizontal => el.h(px(1.)).w_full(),

@@ -1,4 +1,4 @@
-﻿use std::io::Read;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -119,11 +119,7 @@ pub fn trigger_check(window: &mut gpui::Window, cx: &mut gpui::App) {
         .detach();
 }
 
-pub fn trigger_install(
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-    release: ReleaseInfo,
-) {
+pub fn trigger_install(window: &mut gpui::Window, cx: &mut gpui::App, release: ReleaseInfo) {
     let target_version = release.tag_name.clone();
     UpdaterState::global_mut(cx).status = UpdateStatus::Downloading {
         target_version: target_version.clone(),

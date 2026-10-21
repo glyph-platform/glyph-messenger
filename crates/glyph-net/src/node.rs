@@ -35,12 +35,7 @@ pub struct NodeConfig {
 
 impl NodeConfig {
     pub fn new(identity: Identity, display_name: String, data_dir: std::path::PathBuf) -> Self {
-        Self {
-            identity,
-            display_name,
-            data_dir,
-            relay_urls: Vec::new(),
-        }
+        Self { identity, display_name, data_dir, relay_urls: Vec::new() }
     }
 }
 

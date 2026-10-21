@@ -79,26 +79,10 @@ impl RenderOnce for Sheet {
             .shadow_xl();
 
         el = match self.side {
-            SheetSide::Right => el
-                .w(size)
-                .h_full()
-                .border_l_1()
-                .border_color(theme.border),
-            SheetSide::Left => el
-                .w(size)
-                .h_full()
-                .border_r_1()
-                .border_color(theme.border),
-            SheetSide::Top => el
-                .h(size)
-                .w_full()
-                .border_b_1()
-                .border_color(theme.border),
-            SheetSide::Bottom => el
-                .h(size)
-                .w_full()
-                .border_t_1()
-                .border_color(theme.border),
+            SheetSide::Right => el.w(size).h_full().border_l_1().border_color(theme.border),
+            SheetSide::Left => el.w(size).h_full().border_r_1().border_color(theme.border),
+            SheetSide::Top => el.h(size).w_full().border_b_1().border_color(theme.border),
+            SheetSide::Bottom => el.h(size).w_full().border_t_1().border_color(theme.border),
         };
 
         el.map(|mut el| {
@@ -118,10 +102,7 @@ pub struct SheetHeader {
 
 impl SheetHeader {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -166,10 +147,7 @@ pub struct SheetTitle {
 
 impl SheetTitle {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -215,10 +193,7 @@ pub struct SheetDescription {
 
 impl SheetDescription {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -263,10 +238,7 @@ pub struct SheetContent {
 
 impl SheetContent {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -312,10 +284,7 @@ pub struct SheetFooter {
 
 impl SheetFooter {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 

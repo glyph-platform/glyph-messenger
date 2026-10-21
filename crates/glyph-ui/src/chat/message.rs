@@ -133,11 +133,8 @@ impl RenderOnce for Message {
             .children(self.content)
             .children(self.footer);
 
-        let (avatar_left, avatar_right) = if is_end {
-            (None, self.avatar)
-        } else {
-            (self.avatar, None)
-        };
+        let (avatar_left, avatar_right) =
+            if is_end { (None, self.avatar) } else { (self.avatar, None) };
 
         div()
             .flex()

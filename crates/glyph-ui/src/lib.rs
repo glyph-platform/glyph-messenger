@@ -91,8 +91,8 @@ pub mod tooltip {
 }
 
 pub use chat::{
-    Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
-    Bubble, BubbleVariant, Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader,
+    Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, Bubble,
+    BubbleVariant, Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader,
     MessageScroller, MessageScrollerState,
 };
 pub use forms::{Field, Input, InputEvent, InputState, Textarea, TextareaState};
@@ -113,12 +113,11 @@ pub use primitives::{
     Avatar, AvatarSize, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ButtonVariants,
     Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Checkbox, Disableable,
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle, Orientation,
-    PresenceStatus, SearchableListItem, Selectable, Separator, Side, Size, Skeleton, Sizable,
+    PresenceStatus, SearchableListItem, Selectable, Separator, Side, Sizable, Size, Skeleton,
     Switch, ThemeMode,
 };
 pub use settings::{
-    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
-    Settings,
+    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 pub use theme::{ActiveTheme, Theme, ThemeAppearance, ThemeColors, ThemeRadius};
 

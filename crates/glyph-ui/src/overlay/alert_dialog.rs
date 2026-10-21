@@ -38,8 +38,18 @@ pub struct AlertDialog {
     pub title: Option<SharedString>,
     pub description: Option<SharedString>,
     pub button_props: DialogButtonProps,
-    pub on_ok: Option<Rc<dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool + 'static>>,
-    pub on_cancel: Option<Rc<dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool + 'static>>,
+    pub on_ok: Option<
+        Rc<
+            dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
+                + 'static,
+        >,
+    >,
+    pub on_cancel: Option<
+        Rc<
+            dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
+                + 'static,
+        >,
+    >,
 }
 
 impl Default for AlertDialog {
@@ -86,7 +96,8 @@ impl AlertDialog {
 
     pub fn on_ok<F>(mut self, callback: F) -> Self
     where
-        F: Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool + 'static,
+        F: Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
+            + 'static,
     {
         self.on_ok = Some(Rc::new(callback));
         self
@@ -94,7 +105,8 @@ impl AlertDialog {
 
     pub fn on_cancel<F>(mut self, callback: F) -> Self
     where
-        F: Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool + 'static,
+        F: Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
+            + 'static,
     {
         self.on_cancel = Some(Rc::new(callback));
         self

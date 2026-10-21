@@ -1,9 +1,9 @@
-use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
+use std::rc::Rc;
 
 use crate::theme::ActiveTheme;
 
@@ -16,10 +16,7 @@ pub struct Tabs {
 
 impl Tabs {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -65,10 +62,7 @@ pub struct TabsList {
 
 impl TabsList {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -168,14 +162,9 @@ impl RenderOnce for TabsTrigger {
             .cursor_pointer();
 
         if self.active {
-            el = el
-                .bg(theme.background)
-                .text_color(theme.foreground)
-                .shadow_sm();
+            el = el.bg(theme.background).text_color(theme.foreground).shadow_sm();
         } else {
-            el = el
-                .text_color(theme.muted_foreground)
-                .hover(|s| s.text_color(theme.foreground));
+            el = el.text_color(theme.muted_foreground).hover(|s| s.text_color(theme.foreground));
         }
 
         if let Some(on_click) = self.on_click {
@@ -200,10 +189,7 @@ pub struct TabsContent {
 
 impl TabsContent {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 

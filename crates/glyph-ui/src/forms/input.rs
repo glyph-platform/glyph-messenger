@@ -79,9 +79,7 @@ impl RenderOnce for Input {
         if is_focused {
             el = el.border_color(theme.ring);
         } else {
-            el = el
-                .border_color(theme.border)
-                .hover(|s| s.border_color(theme.ring));
+            el = el.border_color(theme.border).hover(|s| s.border_color(theme.ring));
         }
 
         if self.disabled {

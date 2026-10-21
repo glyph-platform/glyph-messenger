@@ -1,10 +1,9 @@
-use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    div, px,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
+use std::rc::Rc;
 
 use crate::icon::{Icon, IconSize};
 use crate::theme::ActiveTheme;
@@ -19,11 +18,7 @@ pub struct Sidebar {
 
 impl Sidebar {
     pub fn new() -> Self {
-        Self {
-            width: None,
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { width: None, style: StyleRefinement::default(), children: Vec::new() }
     }
 
     pub fn width(mut self, width: Pixels) -> Self {
@@ -82,10 +77,7 @@ pub struct SidebarHeader {
 
 impl SidebarHeader {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -130,10 +122,7 @@ pub struct SidebarContent {
 
 impl SidebarContent {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -182,10 +171,7 @@ pub struct SidebarFooter {
 
 impl SidebarFooter {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -230,10 +216,7 @@ pub struct SidebarGroup {
 
 impl SidebarGroup {
     pub fn new() -> Self {
-        Self {
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 
@@ -278,9 +261,7 @@ pub struct SidebarGroupLabel {
 
 impl SidebarGroupLabel {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            label: label.into(),
-        }
+        Self { label: label.into() }
     }
 }
 

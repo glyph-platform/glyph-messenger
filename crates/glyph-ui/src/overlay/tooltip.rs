@@ -16,19 +16,11 @@ pub struct Tooltip {
 
 impl Tooltip {
     pub fn new(text: impl Into<SharedString>) -> Self {
-        Self {
-            text: Some(text.into()),
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { text: Some(text.into()), style: StyleRefinement::default(), children: Vec::new() }
     }
 
     pub fn empty() -> Self {
-        Self {
-            text: None,
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { text: None, style: StyleRefinement::default(), children: Vec::new() }
     }
 
     pub fn build(self, _window: &mut Window, cx: &mut App) -> AnyView {

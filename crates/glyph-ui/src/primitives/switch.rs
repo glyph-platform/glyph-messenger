@@ -1,9 +1,9 @@
-use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
+use std::rc::Rc;
 
 use crate::theme::ActiveTheme;
 
@@ -38,10 +38,7 @@ impl Switch {
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
     }
@@ -57,10 +54,7 @@ impl RenderOnce for Switch {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
 
-        let thumb = div()
-            .size(px(16.))
-            .rounded_full()
-            .bg(theme.background);
+        let thumb = div().size(px(16.)).rounded_full().bg(theme.background);
 
         let mut el = div()
             .id(self.id)

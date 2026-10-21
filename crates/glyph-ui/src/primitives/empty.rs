@@ -24,10 +24,7 @@ impl Default for EmptyMedia {
 
 impl EmptyMedia {
     pub fn new() -> Self {
-        Self {
-            variant: EmptyMediaVariant::Icon,
-            child: None,
-        }
+        Self { variant: EmptyMediaVariant::Icon, child: None }
     }
 
     pub fn with_variant(mut self, variant: EmptyMediaVariant) -> Self {
@@ -51,11 +48,7 @@ impl RenderOnce for EmptyMedia {
             .items_center()
             .justify_center()
             .when(is_icon, |this| {
-                this.size_12()
-                    .rounded_full()
-                    .bg(theme.muted)
-                    .border_1()
-                    .border_color(theme.border)
+                this.size_12().rounded_full().bg(theme.muted).border_1().border_color(theme.border)
             })
             .children(self.child)
     }

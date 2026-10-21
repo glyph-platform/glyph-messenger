@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Hsla, ImageSource, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
-    StyleRefinement, Styled, StyledImage, Window, div, img, px,
+    AnyElement, App, Hsla, ImageSource, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StyleRefinement, Styled, StyledImage, Window, div, img, px,
 };
 
 use crate::theme::ActiveTheme;

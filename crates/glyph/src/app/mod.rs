@@ -1,4 +1,4 @@
-﻿pub mod actions;
+pub mod actions;
 pub mod components;
 pub mod dialogs;
 pub mod mvi;
@@ -256,19 +256,19 @@ impl Render for GlyphApp {
                     .flex_1()
                     .overflow_hidden()
                     .child(self.render_activity_bar(window, cx))
-                    .child(
-                        div()
-                            .size_full()
-                            .flex_1()
-                            .overflow_hidden()
-                            .child(match self.current_page {
-                                AppPage::Chats => self.render_main_layout(window, cx).into_any_element(),
-                                AppPage::Network => self.render_network_page(window, cx),
-                                AppPage::Vault => self.render_vault_page(window, cx),
-                                AppPage::Calls => self.render_calls_page(window, cx),
-                                AppPage::Settings => self.render_settings_page(window, cx).into_any_element(),
-                            }),
-                    ),
+                    .child(div().size_full().flex_1().overflow_hidden().child(
+                        match self.current_page {
+                            AppPage::Chats => {
+                                self.render_main_layout(window, cx).into_any_element()
+                            }
+                            AppPage::Network => self.render_network_page(window, cx),
+                            AppPage::Vault => self.render_vault_page(window, cx),
+                            AppPage::Calls => self.render_calls_page(window, cx),
+                            AppPage::Settings => {
+                                self.render_settings_page(window, cx).into_any_element()
+                            }
+                        },
+                    )),
             )
             .child(self.render_call_indicator(cx))
             .children(Root::render_sheet_layer(window, cx))

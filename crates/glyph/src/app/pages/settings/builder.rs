@@ -1,13 +1,11 @@
-﻿use glyph_core::AppCommand;
+use glyph_core::AppCommand;
 use glyph_protocol::{AudioChannelsMode, AudioQualityMode, VideoQualityMode};
 use glyph_ui::IconName;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::setting::{
     NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
-use glyph_ui::{
-    ActiveTheme, Disableable, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex,
-};
+use glyph_ui::{ActiveTheme, Disableable, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{App, ClipboardItem, SharedString, div, prelude::*, px};
 use tokio::sync::mpsc;
 

@@ -42,9 +42,7 @@ pub struct AttachmentTitle {
 
 impl AttachmentTitle {
     pub fn new(text: impl Into<SharedString>) -> Self {
-        Self {
-            child: Some(text.into().into_any_element()),
-        }
+        Self { child: Some(text.into().into_any_element()) }
     }
 
     pub fn child(mut self, child: impl IntoElement) -> Self {
@@ -72,9 +70,7 @@ pub struct AttachmentDescription {
 
 impl AttachmentDescription {
     pub fn new(text: impl Into<SharedString>) -> Self {
-        Self {
-            child: Some(text.into().into_any_element()),
-        }
+        Self { child: Some(text.into().into_any_element()) }
     }
 
     pub fn child(mut self, child: impl IntoElement) -> Self {
@@ -86,11 +82,7 @@ impl AttachmentDescription {
 impl RenderOnce for AttachmentDescription {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        div()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .truncate()
-            .children(self.child)
+        div().text_xs().text_color(theme.muted_foreground).truncate().children(self.child)
     }
 }
 

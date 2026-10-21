@@ -84,4 +84,3 @@ pub trait SearchableListItem {
         self.title().to_lowercase().contains(&query.to_lowercase())
     }
 }
-

@@ -1,4 +1,4 @@
-﻿use glyph_ui::IconName;
+use glyph_ui::IconName;
 use glyph_ui::badge::Badge;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::empty::{
@@ -15,20 +15,14 @@ use crate::app::state::GlyphApp;
 
 impl GlyphApp {
     /// Renders the P2P Mesh & Diagnostics dashboard.
-    pub fn render_network_page(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub fn render_network_page(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let endpoint_short = if self.endpoint_short.is_empty() {
             "Неизвестно".to_string()
         } else {
             self.endpoint_short.clone()
         };
-        let endpoint_full = self
-            .endpoint_id
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "Не подключен".to_string());
+        let endpoint_full =
+            self.endpoint_id.map(|id| id.to_string()).unwrap_or_else(|| "Не подключен".to_string());
         let online_peers_count = self.online.len();
         let total_contacts = self.contacts.len();
 
@@ -52,10 +46,7 @@ impl GlyphApp {
                             .text_color(cx.theme().foreground)
                             .child("P2P Сеть и топология"),
                     )
-                    .child(
-                        Badge::new()
-                            .child(format!("Онлайн: {}", online_peers_count)),
-                    ),
+                    .child(Badge::new().child(format!("Онлайн: {}", online_peers_count))),
             )
             .child(
                 h_flex()
@@ -105,12 +96,7 @@ impl GlyphApp {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(
-                                div()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(cx.theme().chart_bullish),
-                            )
+                            .child(div().size(px(8.)).rounded_full().bg(cx.theme().chart_bullish))
                             .child(
                                 div()
                                     .text_xs()
@@ -150,10 +136,7 @@ impl GlyphApp {
                                     .child("Полный открытый ключ (Node ID):"),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().primary)
-                                    .child(endpoint_full),
+                                div().text_xs().text_color(cx.theme().primary).child(endpoint_full),
                             ),
                     )
                     .child(
@@ -176,21 +159,15 @@ impl GlyphApp {
             );
 
         // Peers List
-        let peers_section = v_flex()
-            .flex_1()
-            .gap_3()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(format!("Известные пиры ({})", total_contacts)),
-                    ),
-            );
+        let peers_section = v_flex().flex_1().gap_3().child(
+            h_flex().justify_between().items_center().child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(format!("Известные пиры ({})", total_contacts)),
+            ),
+        );
 
         let peers_list = if self.contacts.is_empty() {
             Empty::new()
@@ -243,16 +220,11 @@ impl GlyphApp {
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(
-                                div()
-                                    .size(px(10.))
-                                    .rounded_full()
-                                    .bg(if is_online {
-                                        cx.theme().chart_bullish
-                                    } else {
-                                        cx.theme().muted_foreground.opacity(0.4)
-                                    }),
-                            )
+                            .child(div().size(px(10.)).rounded_full().bg(if is_online {
+                                cx.theme().chart_bullish
+                            } else {
+                                cx.theme().muted_foreground.opacity(0.4)
+                            }))
                             .child(
                                 v_flex()
                                     .gap_0p5()

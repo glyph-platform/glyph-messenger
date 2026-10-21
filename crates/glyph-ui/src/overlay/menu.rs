@@ -27,13 +27,7 @@ pub struct PopupMenuItem {
 
 impl PopupMenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            kind: PopupMenuItemKind::Item {
-                label: label.into(),
-                icon: None,
-                on_click: None,
-            },
-        }
+        Self { kind: PopupMenuItemKind::Item { label: label.into(), icon: None, on_click: None } }
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -54,9 +48,7 @@ impl PopupMenuItem {
     }
 
     pub fn separator() -> Self {
-        Self {
-            kind: PopupMenuItemKind::Separator,
-        }
+        Self { kind: PopupMenuItemKind::Separator }
     }
 
     pub fn element<F, E>(f: F) -> Self
@@ -64,9 +56,7 @@ impl PopupMenuItem {
         E: IntoElement,
         F: Fn(&mut Window, &mut App) -> E + 'static,
     {
-        Self {
-            kind: PopupMenuItemKind::Custom(Rc::new(move |w, cx| f(w, cx).into_any_element())),
-        }
+        Self { kind: PopupMenuItemKind::Custom(Rc::new(move |w, cx| f(w, cx).into_any_element())) }
     }
 }
 
@@ -83,10 +73,7 @@ impl Default for Menu {
 
 impl Menu {
     pub fn new() -> Self {
-        Self {
-            items: Vec::new(),
-            min_w: None,
-        }
+        Self { items: Vec::new(), min_w: None }
     }
 
     pub fn min_w(mut self, min_w: Pixels) -> Self {
@@ -119,11 +106,9 @@ impl Menu {
         self.items
             .into_iter()
             .map(|item| match item.kind {
-                PopupMenuItemKind::Separator => div()
-                    .h(px(1.))
-                    .my_1()
-                    .bg(border)
-                    .into_any_element(),
+                PopupMenuItemKind::Separator => {
+                    div().h(px(1.)).my_1().bg(border).into_any_element()
+                }
                 PopupMenuItemKind::Custom(f) => f(window, cx),
                 PopupMenuItemKind::Item { label, icon, on_click } => {
                     let mut el = div()
@@ -167,11 +152,7 @@ pub struct DropdownMenu {
 
 impl DropdownMenu {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self {
-            id: id.into(),
-            trigger: None,
-            items: Vec::new(),
-        }
+        Self { id: id.into(), trigger: None, items: Vec::new() }
     }
 
     pub fn trigger(mut self, trigger: impl IntoElement) -> Self {
@@ -198,10 +179,7 @@ impl DropdownMenu {
 
 impl RenderOnce for DropdownMenu {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        div()
-            .id(self.id)
-            .relative()
-            .children(self.trigger)
+        div().id(self.id).relative().children(self.trigger)
     }
 }
 

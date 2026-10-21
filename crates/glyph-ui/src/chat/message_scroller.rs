@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FollowMode, Hsla, IntoElement, ListAlignment,
-    ListState, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div, list, px,
+    ListState, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div, list,
+    px,
 };
 
 const LIST_OVERDRAW: gpui::Pixels = px(400.);
@@ -49,7 +50,12 @@ impl MessageScrollerState {
         cx.notify();
     }
 
-    pub fn splice(&mut self, old_range: Range<usize>, count: usize, cx: &mut Context<Self>) -> bool {
+    pub fn splice(
+        &mut self,
+        old_range: Range<usize>,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let item_count = self.list_state.item_count();
         if old_range.start > item_count || old_range.end > item_count {
             return false;

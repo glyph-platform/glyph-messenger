@@ -1,7 +1,5 @@
 use gpui::prelude::FluentBuilder;
-use gpui::{
-    App, IntoElement, Pixels, RenderOnce, StyleRefinement, Styled, Window, div, px,
-};
+use gpui::{App, IntoElement, Pixels, RenderOnce, StyleRefinement, Styled, Window, div, px};
 
 use crate::theme::ActiveTheme;
 
@@ -16,12 +14,7 @@ pub struct Skeleton {
 
 impl Skeleton {
     pub fn new() -> Self {
-        Self {
-            width: None,
-            height: None,
-            circle: false,
-            style: StyleRefinement::default(),
-        }
+        Self { width: None, height: None, circle: false, style: StyleRefinement::default() }
     }
 
     pub fn width(mut self, width: Pixels) -> Self {
@@ -62,9 +55,7 @@ impl RenderOnce for Skeleton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
 
-        let mut el = div()
-            .bg(theme.muted)
-            .flex_shrink_0();
+        let mut el = div().bg(theme.muted).flex_shrink_0();
 
         if self.circle {
             el = el.rounded_full();

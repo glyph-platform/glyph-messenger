@@ -192,14 +192,7 @@ pub struct ThemeRadius {
 
 impl Default for ThemeRadius {
     fn default() -> Self {
-        Self {
-            none: px(0.),
-            sm: px(4.),
-            md: px(6.),
-            lg: px(8.),
-            xl: px(12.),
-            full: px(9999.),
-        }
+        Self { none: px(0.), sm: px(4.), md: px(6.), lg: px(8.), xl: px(12.), full: px(9999.) }
     }
 }
 
@@ -230,7 +223,6 @@ impl ThemeTokens {
         }
     }
 }
-
 
 impl From<ThemeRadius> for gpui::AbsoluteLength {
     fn from(r: ThemeRadius) -> Self {

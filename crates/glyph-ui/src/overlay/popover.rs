@@ -16,11 +16,7 @@ pub struct Popover {
 
 impl Popover {
     pub fn new() -> Self {
-        Self {
-            width: None,
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { width: None, style: StyleRefinement::default(), children: Vec::new() }
     }
 
     pub fn width(mut self, width: Pixels) -> Self {

@@ -14,11 +14,7 @@ pub struct ScrollArea {
 
 impl ScrollArea {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self {
-            id: id.into(),
-            style: StyleRefinement::default(),
-            children: Vec::new(),
-        }
+        Self { id: id.into(), style: StyleRefinement::default(), children: Vec::new() }
     }
 }
 

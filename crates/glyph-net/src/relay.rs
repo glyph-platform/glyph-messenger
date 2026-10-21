@@ -24,10 +24,7 @@ pub const DEFAULT_RELAYS: &[&str] = &[
 
 /// Returns the list of built-in fallback relay URLs.
 pub fn default_relays() -> Vec<RelayUrl> {
-    DEFAULT_RELAYS
-        .iter()
-        .filter_map(|s| s.parse().ok())
-        .collect()
+    DEFAULT_RELAYS.iter().filter_map(|s| s.parse().ok()).collect()
 }
 
 /// Parses custom relay URLs from parameters and environment variables, merging them
@@ -50,7 +47,8 @@ pub fn build_relay_candidates(custom_relays: &[String]) -> Vec<RelayUrl> {
     }
 
     // 2. Environment variable GLYPH_RELAYS or GLYPH_RELAY_URL (comma/semicolon/newline separated)
-    if let Ok(env_val) = std::env::var("GLYPH_RELAYS").or_else(|_| std::env::var("GLYPH_RELAY_URL")) {
+    if let Ok(env_val) = std::env::var("GLYPH_RELAYS").or_else(|_| std::env::var("GLYPH_RELAY_URL"))
+    {
         for part in env_val.split(|c| c == ',' || c == ';' || c == '\n' || c == ' ') {
             let trimmed = part.trim().trim_end_matches('/');
             if !trimmed.is_empty() {
@@ -280,10 +278,8 @@ mod tests {
         let candidates = build_relay_candidates(&custom);
         assert_eq!(candidates[0].to_string(), "https://my-relay.example.com/");
         // Count total unique
-        let my_relay_count = candidates
-            .iter()
-            .filter(|c| c.to_string().contains("my-relay.example.com"))
-            .count();
+        let my_relay_count =
+            candidates.iter().filter(|c| c.to_string().contains("my-relay.example.com")).count();
         assert_eq!(my_relay_count, 1);
         let euc_count = candidates
             .iter()
@@ -310,4 +306,3 @@ mod tests {
         assert_eq!(map.len(), candidates.len());
     }
 }
-

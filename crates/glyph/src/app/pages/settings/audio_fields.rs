@@ -1,4 +1,4 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 
 use glyph_ui::IconName;
 use glyph_ui::button::{Button, ButtonVariants};
@@ -91,11 +91,7 @@ impl Render for MicMeterView {
                         div()
                             .h_full()
                             .rounded_full()
-                            .w(gpui::relative(if is_testing && !is_ready {
-                                0.05
-                            } else {
-                                level
-                            }))
+                            .w(gpui::relative(if is_testing && !is_ready { 0.05 } else { level }))
                             .bg(if !is_testing {
                                 theme.muted.opacity(0.3)
                             } else if !is_ready {
