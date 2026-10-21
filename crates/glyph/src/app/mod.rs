@@ -271,9 +271,6 @@ impl Render for GlyphApp {
                     )),
             )
             .child(self.render_call_indicator(cx))
-            .children(Root::render_sheet_layer(window, cx))
-            .children(Root::render_dialog_layer(window, cx))
-            .children(Root::render_notification_layer(window, cx))
             .children(self.store.overlay.render_overlay(Some(cx.listener(|this, _, _, cx| {
                 this.store.overlay.dismiss_top(cx);
             }))))

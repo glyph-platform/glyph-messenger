@@ -58,22 +58,14 @@ impl Root {
         &self.view
     }
 
-    pub fn render_dialog_layer(
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<impl IntoElement + use<>> {
-        let root = window.root::<Root>()??;
-        let active_dialogs = root
-            .read(cx)
-            .active_dialogs
-            .iter()
-            .map(|item| item.builder.clone())
-            .collect::<Vec<_>>();
-        if active_dialogs.is_empty() {
+    fn render_dialog_layer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        if self.active_dialogs.is_empty() {
             return None;
         }
 
-        let dialog_elements: Vec<AnyElement> = active_dialogs
+        let builders: Vec<_> =
+            self.active_dialogs.iter().map(|item| item.builder.clone()).collect();
+        let dialog_elements: Vec<AnyElement> = builders
             .into_iter()
             .map(|builder| {
                 let d = Dialog::new();
@@ -89,31 +81,23 @@ impl Root {
                 .flex()
                 .items_center()
                 .justify_center()
-                .children(dialog_elements),
+                .children(dialog_elements)
+                .into_any_element(),
         )
     }
 
-    pub fn render_sheet_layer(
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<impl IntoElement + use<>> {
-        let root = window.root::<Root>()??;
-        let active_sheet = root.read(cx).active_sheet.as_ref().map(|item| item.builder.clone())?;
+    fn render_sheet_layer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let active_sheet = self.active_sheet.as_ref().map(|item| item.builder.clone())?;
 
         let sheet = Sheet::new();
         let configured = active_sheet(sheet, window, cx);
 
-        Some(div().absolute().inset_0().child(configured))
+        Some(div().absolute().inset_0().child(configured).into_any_element())
     }
 
-    pub fn render_notification_layer(
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<impl IntoElement + use<>> {
-        let root = window.root::<Root>()??;
+    fn render_notification_layer(&self, cx: &App) -> Option<AnyElement> {
         let now = std::time::Instant::now();
-        let items: Vec<SharedString> = root
-            .read(cx)
+        let items: Vec<SharedString> = self
             .notifications
             .iter()
             .filter(|(_, time)| now.duration_since(*time) < Duration::from_secs(4))
@@ -125,36 +109,48 @@ impl Root {
         }
 
         let theme = cx.theme();
-        Some(div().absolute().bottom_6().right_6().flex().flex_col().gap_2().children(
-            items.into_iter().map(move |msg| {
-                div()
-                    .px_4()
-                    .py_2()
-                    .rounded(theme.radius)
-                    .bg(theme.popover)
-                    .text_color(theme.popover_foreground)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_lg()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(msg)
-            }),
-        ))
+        Some(
+            div()
+                .absolute()
+                .bottom_6()
+                .right_6()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(items.into_iter().map(move |msg| {
+                    div()
+                        .px_4()
+                        .py_2()
+                        .rounded(theme.radius)
+                        .bg(theme.popover)
+                        .text_color(theme.popover_foreground)
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_lg()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(msg)
+                }))
+                .into_any_element(),
+        )
     }
 }
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let theme = cx.theme().clone();
+        let sheet = self.render_sheet_layer(window, cx);
+        let dialogs = self.render_dialog_layer(window, cx);
+        let notifications = self.render_notification_layer(cx);
+
         div()
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(self.view.clone())
-            .children(Self::render_sheet_layer(window, cx))
-            .children(Self::render_dialog_layer(window, cx))
-            .children(Self::render_notification_layer(window, cx))
+            .children(sheet)
+            .children(dialogs)
+            .children(notifications)
     }
 }
 
