@@ -129,37 +129,8 @@ pub fn init(cx: &mut gpui::App) {
     // 2. Install glyph-ui Theme as Global if not already installed
     if !cx.has_global::<Theme>() {
         Theme::set_global(cx, Theme::dark());
+    } else {
+        // 3. Project theme tokens onto gpui-base
+        Theme::sync_base(cx);
     }
-
-    // 3. Project theme tokens onto gpui-base
-    let theme = Theme::global(cx);
-    let mut base_theme = gpui_base::Theme::global(cx);
-    base_theme.appearance = match theme.appearance {
-        ThemeAppearance::Dark => gpui_base::ThemeAppearance::Dark,
-        ThemeAppearance::Light => gpui_base::ThemeAppearance::Light,
-    };
-    base_theme.tokens.colors.background = theme.background;
-    base_theme.tokens.colors.foreground = theme.foreground;
-    base_theme.tokens.colors.primary = theme.primary;
-    base_theme.tokens.colors.primary_foreground = theme.primary_foreground;
-    base_theme.tokens.colors.secondary = theme.secondary;
-    base_theme.tokens.colors.secondary_foreground = theme.secondary_foreground;
-    base_theme.tokens.colors.muted = theme.muted;
-    base_theme.tokens.colors.muted_foreground = theme.muted_foreground;
-    base_theme.tokens.colors.accent = theme.accent;
-    base_theme.tokens.colors.accent_foreground = theme.accent_foreground;
-    base_theme.tokens.colors.destructive = theme.destructive;
-    base_theme.tokens.colors.destructive_foreground = theme.destructive_foreground;
-    base_theme.tokens.colors.border = theme.border;
-    base_theme.tokens.colors.input = theme.input;
-    base_theme.tokens.colors.ring = theme.ring;
-    base_theme.tokens.colors.selection = theme.selection;
-
-    base_theme.tokens.radius.sm = theme.radius_sm;
-    base_theme.tokens.radius.md = theme.radius;
-    base_theme.tokens.radius.lg = theme.radius_lg;
-    base_theme.tokens.radius.xl = theme.radius_xl;
-    base_theme.tokens.radius.full = gpui::px(9999.);
-
-    cx.set_global(base_theme);
 }

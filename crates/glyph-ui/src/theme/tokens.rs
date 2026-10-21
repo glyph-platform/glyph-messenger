@@ -60,126 +60,136 @@ pub struct ThemeColors {
 }
 
 impl ThemeColors {
-    /// Modern Shadcn Neutral/Zinc Light Palette
-    pub fn light() -> Self {
-        let destructive = hsla(0., 0.842, 0.602, 1.0);
-        let destructive_foreground = hsla(0., 0., 0.98, 1.0);
-        let online = hsla(142.1 / 360., 0.762, 0.363, 1.0);
-        let away = hsla(37.7 / 360., 0.921, 0.502, 1.0);
+    /// Shadcn Luma Light Palette (pure contrasts, refined monochrome surfaces)
+    pub fn luma_light() -> Self {
+        let destructive = hsla(357.0 / 360.0, 1.0, 0.453, 1.0);
+        let destructive_foreground = hsla(0.0, 0.0, 0.98, 1.0);
+        let online = hsla(142.0 / 360.0, 0.76, 0.36, 1.0);
+        let away = hsla(38.0 / 360.0, 0.92, 0.50, 1.0);
 
         Self {
-            background: hsla(0., 0., 1.0, 1.0),
-            foreground: hsla(240. / 360., 0.10, 0.039, 1.0),
-            card: hsla(0., 0., 1.0, 1.0),
-            card_foreground: hsla(240. / 360., 0.10, 0.039, 1.0),
-            popover: hsla(0., 0., 1.0, 1.0),
-            popover_foreground: hsla(240. / 360., 0.10, 0.039, 1.0),
+            background: hsla(0.0, 0.0, 1.0, 1.0),
+            foreground: hsla(0.0, 0.0, 0.039, 1.0),
+            card: hsla(0.0, 0.0, 1.0, 1.0),
+            card_foreground: hsla(0.0, 0.0, 0.039, 1.0),
+            popover: hsla(0.0, 0.0, 1.0, 1.0),
+            popover_foreground: hsla(0.0, 0.0, 0.039, 1.0),
 
-            primary: hsla(240. / 360., 0.059, 0.10, 1.0),
-            primary_foreground: hsla(0., 0., 0.98, 1.0),
-            secondary: hsla(240. / 360., 0.048, 0.959, 1.0),
-            secondary_foreground: hsla(240. / 360., 0.059, 0.10, 1.0),
-            secondary_hover: hsla(240. / 360., 0.048, 0.90, 1.0),
+            primary: hsla(0.0, 0.0, 0.09, 1.0),
+            primary_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            secondary: hsla(0.0, 0.0, 0.961, 1.0),
+            secondary_foreground: hsla(0.0, 0.0, 0.09, 1.0),
+            secondary_hover: hsla(0.0, 0.0, 0.918, 1.0),
 
-            muted: hsla(240. / 360., 0.048, 0.959, 1.0),
-            muted_foreground: hsla(240. / 360., 0.038, 0.461, 1.0),
-            accent: hsla(240. / 360., 0.048, 0.959, 1.0),
-            accent_foreground: hsla(240. / 360., 0.059, 0.10, 1.0),
+            muted: hsla(0.0, 0.0, 0.961, 1.0),
+            muted_foreground: hsla(0.0, 0.0, 0.451, 1.0),
+            accent: hsla(0.0, 0.0, 0.961, 1.0),
+            accent_foreground: hsla(0.0, 0.0, 0.09, 1.0),
 
             destructive,
             destructive_foreground,
             danger: destructive,
             danger_foreground: destructive_foreground,
-            danger_active: hsla(0., 0.842, 0.50, 1.0),
+            danger_active: hsla(357.0 / 360.0, 1.0, 0.38, 1.0),
 
             warning: away,
             chart_bullish: online,
             success: online,
 
-            border: hsla(240. / 360., 0.059, 0.90, 1.0),
-            input: hsla(240. / 360., 0.059, 0.90, 1.0),
-            ring: hsla(240. / 360., 0.059, 0.10, 1.0),
-            selection: hsla(217. / 360., 0.91, 0.60, 0.25),
+            border: hsla(0.0, 0.0, 0.898, 1.0),
+            input: hsla(0.0, 0.0, 0.898, 1.0),
+            ring: hsla(0.0, 0.0, 0.63, 1.0),
+            selection: hsla(217.0 / 360.0, 0.91, 0.60, 0.20),
 
-            // Sidebar
-            sidebar_background: hsla(0., 0., 0.98, 1.0),
-            sidebar_foreground: hsla(240. / 360., 0.053, 0.261, 1.0),
-            sidebar_primary: hsla(240. / 360., 0.059, 0.10, 1.0),
-            sidebar_primary_foreground: hsla(0., 0., 0.98, 1.0),
-            sidebar_accent: hsla(240. / 360., 0.048, 0.959, 1.0),
-            sidebar_accent_foreground: hsla(240. / 360., 0.059, 0.10, 1.0),
-            sidebar_border: hsla(220. / 360., 0.13, 0.91, 1.0),
-            sidebar_ring: hsla(217.2 / 360., 0.912, 0.598, 1.0),
+            // Dedicated Modern Shadcn Sidebar tokens
+            sidebar_background: hsla(0.0, 0.0, 0.98, 1.0),
+            sidebar_foreground: hsla(0.0, 0.0, 0.039, 1.0),
+            sidebar_primary: hsla(0.0, 0.0, 0.09, 1.0),
+            sidebar_primary_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            sidebar_accent: hsla(0.0, 0.0, 0.961, 1.0),
+            sidebar_accent_foreground: hsla(0.0, 0.0, 0.09, 1.0),
+            sidebar_border: hsla(0.0, 0.0, 0.898, 1.0),
+            sidebar_ring: hsla(0.0, 0.0, 0.63, 1.0),
 
             // Presence
             presence_online: online,
             presence_away: away,
             presence_busy: destructive,
-            presence_offline: hsla(240. / 360., 0.038, 0.461, 1.0),
+            presence_offline: hsla(0.0, 0.0, 0.451, 1.0),
         }
     }
 
-    /// Modern Shadcn Neutral/Zinc Dark Palette
-    pub fn dark() -> Self {
-        let destructive = hsla(0., 0.628, 0.306, 1.0);
-        let destructive_foreground = hsla(0., 0., 0.98, 1.0);
-        let online = hsla(142.1 / 360., 0.762, 0.363, 1.0);
-        let away = hsla(37.7 / 360., 0.921, 0.502, 1.0);
+    /// Shadcn Luma Dark Palette (deep monochrome blacks, elevated luminous card/popover surfaces, ultra-fine micro-borders)
+    pub fn luma_dark() -> Self {
+        let destructive = hsla(359.0 / 360.0, 1.0, 0.696, 1.0);
+        let destructive_foreground = hsla(0.0, 0.0, 0.98, 1.0);
+        let online = hsla(142.0 / 360.0, 0.76, 0.45, 1.0);
+        let away = hsla(38.0 / 360.0, 0.92, 0.50, 1.0);
 
         Self {
-            background: hsla(240. / 360., 0.10, 0.039, 1.0),
-            foreground: hsla(0., 0., 0.98, 1.0),
-            card: hsla(240. / 360., 0.10, 0.039, 1.0),
-            card_foreground: hsla(0., 0., 0.98, 1.0),
-            popover: hsla(240. / 360., 0.10, 0.039, 1.0),
-            popover_foreground: hsla(0., 0., 0.98, 1.0),
+            background: hsla(0.0, 0.0, 0.039, 1.0),
+            foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            card: hsla(0.0, 0.0, 0.09, 1.0),
+            card_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            popover: hsla(0.0, 0.0, 0.09, 1.0),
+            popover_foreground: hsla(0.0, 0.0, 0.98, 1.0),
 
-            primary: hsla(0., 0., 0.98, 1.0),
-            primary_foreground: hsla(240. / 360., 0.059, 0.10, 1.0),
-            secondary: hsla(240. / 360., 0.037, 0.159, 1.0),
-            secondary_foreground: hsla(0., 0., 0.98, 1.0),
-            secondary_hover: hsla(240. / 360., 0.037, 0.22, 1.0),
+            primary: hsla(0.0, 0.0, 0.898, 1.0),
+            primary_foreground: hsla(0.0, 0.0, 0.09, 1.0),
+            secondary: hsla(0.0, 0.0, 0.149, 1.0),
+            secondary_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            secondary_hover: hsla(0.0, 0.0, 0.20, 1.0),
 
-            muted: hsla(240. / 360., 0.037, 0.159, 1.0),
-            muted_foreground: hsla(240. / 360., 0.05, 0.649, 1.0),
-            accent: hsla(240. / 360., 0.037, 0.159, 1.0),
-            accent_foreground: hsla(0., 0., 0.98, 1.0),
+            muted: hsla(0.0, 0.0, 0.149, 1.0),
+            muted_foreground: hsla(0.0, 0.0, 0.63, 1.0),
+            accent: hsla(0.0, 0.0, 0.149, 1.0),
+            accent_foreground: hsla(0.0, 0.0, 0.98, 1.0),
 
             destructive,
             destructive_foreground,
             danger: destructive,
             danger_foreground: destructive_foreground,
-            danger_active: hsla(0., 0.628, 0.25, 1.0),
+            danger_active: hsla(359.0 / 360.0, 1.0, 0.58, 1.0),
 
             warning: away,
             chart_bullish: online,
             success: online,
 
-            border: hsla(240. / 360., 0.037, 0.159, 1.0),
-            input: hsla(240. / 360., 0.037, 0.159, 1.0),
-            ring: hsla(240. / 360., 0.049, 0.839, 1.0),
-            selection: hsla(217. / 360., 0.91, 0.60, 0.35),
+            border: hsla(0.0, 0.0, 1.0, 0.10),
+            input: hsla(0.0, 0.0, 1.0, 0.15),
+            ring: hsla(0.0, 0.0, 0.451, 1.0),
+            selection: hsla(217.0 / 360.0, 0.91, 0.60, 0.30),
 
-            // Sidebar
-            sidebar_background: hsla(240. / 360., 0.059, 0.10, 1.0),
-            sidebar_foreground: hsla(240. / 360., 0.048, 0.959, 1.0),
-            sidebar_primary: hsla(224.3 / 360., 0.763, 0.48, 1.0),
-            sidebar_primary_foreground: hsla(0., 0., 1.0, 1.0),
-            sidebar_accent: hsla(240. / 360., 0.037, 0.159, 1.0),
-            sidebar_accent_foreground: hsla(240. / 360., 0.048, 0.959, 1.0),
-            sidebar_border: hsla(240. / 360., 0.037, 0.159, 1.0),
-            sidebar_ring: hsla(217.2 / 360., 0.912, 0.598, 1.0),
+            // Dedicated Modern Shadcn Sidebar tokens
+            sidebar_background: hsla(0.0, 0.0, 0.09, 1.0),
+            sidebar_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            sidebar_primary: hsla(225.0 / 360.0, 0.84, 0.49, 1.0),
+            sidebar_primary_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            sidebar_accent: hsla(0.0, 0.0, 0.149, 1.0),
+            sidebar_accent_foreground: hsla(0.0, 0.0, 0.98, 1.0),
+            sidebar_border: hsla(0.0, 0.0, 1.0, 0.10),
+            sidebar_ring: hsla(0.0, 0.0, 0.451, 1.0),
 
             // Presence
             presence_online: online,
             presence_away: away,
             presence_busy: destructive,
-            presence_offline: hsla(240. / 360., 0.05, 0.649, 1.0),
+            presence_offline: hsla(0.0, 0.0, 0.63, 1.0),
         }
+    }
+
+    /// Modern Shadcn Luma Light Palette
+    pub fn light() -> Self {
+        Self::luma_light()
+    }
+
+    /// Modern Shadcn Luma Dark Palette
+    pub fn dark() -> Self {
+        Self::luma_dark()
     }
 }
 
-/// Border radius scale matching shadcn/ui.
+/// Border radius scale matching shadcn/ui Luma (soft, luminous corners).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeRadius {
     pub none: Pixels,
@@ -192,7 +202,7 @@ pub struct ThemeRadius {
 
 impl Default for ThemeRadius {
     fn default() -> Self {
-        Self { none: px(0.), sm: px(4.), md: px(6.), lg: px(8.), xl: px(12.), full: px(9999.) }
+        Self { none: px(0.), sm: px(6.), md: px(8.), lg: px(10.), xl: px(14.), full: px(9999.) }
     }
 }
 
@@ -227,5 +237,56 @@ impl ThemeTokens {
 impl From<ThemeRadius> for gpui::AbsoluteLength {
     fn from(r: ThemeRadius) -> Self {
         r.md.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_luma_light_palette() {
+        let light = ThemeColors::light();
+        assert_eq!(light, ThemeColors::luma_light());
+        assert_eq!(light.background.l, 1.0);
+        assert_eq!(light.card.l, 1.0);
+        assert_eq!(light.popover.l, 1.0);
+        assert!((light.foreground.l - 0.039).abs() < 0.001);
+        assert!((light.border.l - 0.898).abs() < 0.002);
+    }
+
+    #[test]
+    fn test_luma_dark_palette_micro_borders() {
+        let dark = ThemeColors::dark();
+        assert_eq!(dark, ThemeColors::luma_dark());
+        assert!((dark.background.l - 0.039).abs() < 0.001);
+        assert!((dark.card.l - 0.09).abs() < 0.001);
+        assert!((dark.popover.l - 0.09).abs() < 0.001);
+        assert!((dark.foreground.l - 0.98).abs() < 0.001);
+
+        // Verify ultra-fine micro-borders
+        assert_eq!(dark.border.a, 0.10);
+        assert_eq!(dark.input.a, 0.15);
+        assert_eq!(dark.sidebar_border.a, 0.10);
+    }
+
+    #[test]
+    fn test_luma_radius_scale() {
+        let radius = ThemeRadius::default();
+        assert_eq!(radius.none, px(0.));
+        assert_eq!(radius.sm, px(6.));
+        assert_eq!(radius.md, px(8.));
+        assert_eq!(radius.lg, px(10.));
+        assert_eq!(radius.xl, px(14.));
+        assert_eq!(Pixels::from(radius), px(8.));
+    }
+
+    #[test]
+    fn test_theme_tokens_projection() {
+        let dark = ThemeColors::dark();
+        let tokens = ThemeTokens::from_colors(&dark);
+        assert_eq!(tokens.sidebar, dark.sidebar_background);
+        assert_eq!(tokens.sidebar_border, dark.sidebar_border);
+        assert_eq!(tokens.sidebar_primary, dark.sidebar_primary);
     }
 }

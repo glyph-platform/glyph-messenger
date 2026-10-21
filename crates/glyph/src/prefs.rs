@@ -1,4 +1,4 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -238,8 +238,12 @@ impl Preferences {
         {
             let theme = Theme::global_mut(cx);
             theme.font_size = px(self.font_size.clamp(MIN_FONT, MAX_FONT));
-            theme.radius = px(self.radius.clamp(MIN_RADIUS, MAX_RADIUS));
-            theme.radius_lg = px((self.radius + 4.0).clamp(MIN_RADIUS, MAX_RADIUS + 4.0));
+            let r = self.radius.clamp(MIN_RADIUS, MAX_RADIUS);
+            theme.radius = px(r);
+            theme.radius_sm = px((r - 2.0).clamp(0.0, MAX_RADIUS));
+            theme.radius_md = px(r);
+            theme.radius_lg = px((r + 2.0).clamp(MIN_RADIUS, MAX_RADIUS + 4.0));
+            theme.radius_xl = px((r + 6.0).clamp(MIN_RADIUS, MAX_RADIUS + 8.0));
             theme.shadow = self.shadow;
         }
         Theme::sync_base(cx);

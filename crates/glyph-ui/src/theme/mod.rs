@@ -45,8 +45,8 @@ impl Default for Theme {
 impl Global for Theme {}
 
 impl Theme {
-    pub fn light() -> Self {
-        let colors = ThemeColors::light();
+    pub fn luma_light() -> Self {
+        let colors = ThemeColors::luma_light();
         let tokens = ThemeTokens::from_colors(&colors);
         let radius = ThemeRadius::default();
         Self {
@@ -63,8 +63,8 @@ impl Theme {
         }
     }
 
-    pub fn dark() -> Self {
-        let colors = ThemeColors::dark();
+    pub fn luma_dark() -> Self {
+        let colors = ThemeColors::luma_dark();
         let tokens = ThemeTokens::from_colors(&colors);
         let radius = ThemeRadius::default();
         Self {
@@ -81,6 +81,14 @@ impl Theme {
         }
     }
 
+    pub fn light() -> Self {
+        Self::luma_light()
+    }
+
+    pub fn dark() -> Self {
+        Self::luma_dark()
+    }
+
     pub fn global(cx: &App) -> &Self {
         cx.global::<Self>()
     }
@@ -94,10 +102,31 @@ impl Theme {
 
     pub fn set_global(cx: &mut App, theme: Self) {
         cx.set_global(theme);
+        Self::sync_base(cx);
     }
 
-    pub fn sync_system_appearance(_window: Option<&mut Window>, cx: &mut App) {
-        let theme = Self::dark();
+    pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
+        let is_light = if let Some(w) = window {
+            matches!(
+                w.appearance(),
+                gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+            )
+        } else {
+            let mut found_light = None;
+            for handle in cx.windows() {
+                let _ = handle.update(cx, |_view, window, _cx| {
+                    found_light = Some(matches!(
+                        window.appearance(),
+                        gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+                    ));
+                });
+                if found_light.is_some() {
+                    break;
+                }
+            }
+            found_light.unwrap_or(false)
+        };
+        let theme = if is_light { Self::light() } else { Self::dark() };
         Self::set_global(cx, theme);
     }
 
@@ -109,7 +138,42 @@ impl Theme {
         Self::set_global(cx, theme);
     }
 
-    pub fn sync_base(_cx: &mut App) {}
+    pub fn sync_base(cx: &mut App) {
+        if !cx.has_global::<Self>() || !cx.has_global::<gpui_base::Theme>() {
+            return;
+        }
+
+        let theme = Self::global(cx).clone();
+        let mut base_theme = gpui_base::Theme::global(cx);
+        base_theme.appearance = match theme.appearance {
+            ThemeAppearance::Dark => gpui_base::ThemeAppearance::Dark,
+            ThemeAppearance::Light => gpui_base::ThemeAppearance::Light,
+        };
+        base_theme.tokens.colors.background = theme.background;
+        base_theme.tokens.colors.foreground = theme.foreground;
+        base_theme.tokens.colors.primary = theme.primary;
+        base_theme.tokens.colors.primary_foreground = theme.primary_foreground;
+        base_theme.tokens.colors.secondary = theme.secondary;
+        base_theme.tokens.colors.secondary_foreground = theme.secondary_foreground;
+        base_theme.tokens.colors.muted = theme.muted;
+        base_theme.tokens.colors.muted_foreground = theme.muted_foreground;
+        base_theme.tokens.colors.accent = theme.accent;
+        base_theme.tokens.colors.accent_foreground = theme.accent_foreground;
+        base_theme.tokens.colors.destructive = theme.destructive;
+        base_theme.tokens.colors.destructive_foreground = theme.destructive_foreground;
+        base_theme.tokens.colors.border = theme.border;
+        base_theme.tokens.colors.input = theme.input;
+        base_theme.tokens.colors.ring = theme.ring;
+        base_theme.tokens.colors.selection = theme.selection;
+
+        base_theme.tokens.radius.sm = theme.radius_sm;
+        base_theme.tokens.radius.md = theme.radius;
+        base_theme.tokens.radius.lg = theme.radius_lg;
+        base_theme.tokens.radius.xl = theme.radius_xl;
+        base_theme.tokens.radius.full = gpui::px(9999.);
+
+        cx.set_global(base_theme);
+    }
 }
 
 /// Helper trait to access current theme tokens ergonomically.
@@ -128,5 +192,33 @@ impl<'a, T> ActiveTheme for Context<'a, T> {
     #[inline(always)]
     fn theme(&self) -> &Theme {
         Theme::global(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_theme_luma_constructors() {
+        let light = Theme::luma_light();
+        assert_eq!(light.appearance, ThemeAppearance::Light);
+        assert_eq!(light.radius, px(8.));
+        assert_eq!(light.radius_lg, px(10.));
+        assert_eq!(light.radius_xl, px(14.));
+
+        let dark = Theme::luma_dark();
+        assert_eq!(dark.appearance, ThemeAppearance::Dark);
+        assert_eq!(dark.radius, px(8.));
+        assert_eq!(dark.radius_lg, px(10.));
+        assert_eq!(dark.radius_xl, px(14.));
+    }
+
+    #[test]
+    fn test_theme_deref_to_colors() {
+        let dark = Theme::dark();
+        assert_eq!(dark.card, dark.colors.card);
+        assert_eq!(dark.border, dark.colors.border);
+        assert_eq!(dark.primary, dark.colors.primary);
     }
 }
