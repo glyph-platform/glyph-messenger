@@ -1,6 +1,6 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce,
     StyleRefinement, Styled, Window, div, px,
 };
 pub use gpui_base::input::TextareaState;
@@ -66,7 +66,7 @@ impl RenderOnce for Textarea {
         el = el.child(gpui_base::input::Textarea::new(&self.state));
 
         el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         })
     }

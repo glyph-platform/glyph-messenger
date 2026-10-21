@@ -1,10 +1,13 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    Refineable, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, px,
 };
 use std::rc::Rc;
 
+use crate::icon::Icon;
+use crate::primitives::traits::Selectable;
 use crate::theme::ActiveTheme;
 
 /// Modern Shadcn Tabs container
@@ -46,7 +49,7 @@ impl RenderOnce for Tabs {
             .gap_2()
             .w_full()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -97,7 +100,7 @@ impl RenderOnce for TabsList {
             .bg(theme.muted)
             .text_color(theme.muted_foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -109,8 +112,10 @@ impl RenderOnce for TabsList {
 pub struct TabsTrigger {
     id: ElementId,
     label: SharedString,
+    icon: Option<Icon>,
     active: bool,
     style: StyleRefinement,
+    children: Vec<AnyElement>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
 }
 
@@ -119,10 +124,17 @@ impl TabsTrigger {
         Self {
             id: id.into(),
             label: label.into(),
+            icon: None,
             active: false,
             style: StyleRefinement::default(),
+            children: Vec::new(),
             on_click: None,
         }
+    }
+
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     pub fn active(mut self, active: bool) -> Self {
@@ -136,6 +148,19 @@ impl TabsTrigger {
     ) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
+    }
+}
+
+impl Selectable for TabsTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.active = selected;
+        self
+    }
+}
+
+impl ParentElement for TabsTrigger {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
     }
 }
 
@@ -154,6 +179,7 @@ impl RenderOnce for TabsTrigger {
             .flex()
             .items_center()
             .justify_center()
+            .gap_1p5()
             .h_full()
             .px_3()
             .rounded(theme.radius)
@@ -173,8 +199,12 @@ impl RenderOnce for TabsTrigger {
             });
         }
 
-        el.child(self.label).map(|mut el| {
-            *el.style() = self.style;
+        if let Some(icon) = self.icon {
+            el = el.child(icon.small());
+        }
+
+        el.child(self.label).children(self.children).map(|mut el| {
+            el.style().refine(&self.style);
             el
         })
     }
@@ -219,7 +249,7 @@ impl RenderOnce for TabsContent {
             .w_full()
             .pt_2()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)

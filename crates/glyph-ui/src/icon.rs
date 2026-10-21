@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Hsla, IntoElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window, px,
-    svg,
+    App, Hsla, IntoElement, Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window, px, svg,
 };
 pub use gpui_kit_assets::{IconName, IconNamed};
 
@@ -166,7 +166,7 @@ impl RenderOnce for Icon {
 
         svg()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .path(self.path)

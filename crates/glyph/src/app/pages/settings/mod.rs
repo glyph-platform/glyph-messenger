@@ -1,4 +1,4 @@
-﻿pub mod audio_fields;
+pub mod audio_fields;
 pub mod builder;
 pub mod ffmpeg_panel;
 pub mod updater_field;
@@ -107,11 +107,24 @@ impl GlyphApp {
                     })),
             );
 
+        let on_select_listener = cx.listener(
+            |this: &mut GlyphApp,
+             page_ix: &usize,
+             window: &mut Window,
+             cx: &mut Context<GlyphApp>| {
+                this.open_settings_page(*page_ix, window, cx);
+            },
+        );
+        let on_select = move |ix: usize, window: &mut Window, cx: &mut gpui::App| {
+            on_select_listener(&ix, window, cx);
+        };
+
         let body = div().id("settings-body").size_full().flex_1().overflow_hidden().pb_6().child(
             self::settings_ui(
                 self.store.commands.clone(),
                 self.settings_selected_page,
                 self.settings_nav_token,
+                on_select,
                 cx,
             ),
         );

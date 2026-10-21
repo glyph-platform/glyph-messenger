@@ -6,7 +6,7 @@ use glyph_ui::setting::{
     NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use glyph_ui::{ActiveTheme, Disableable, Side, Sizable, StyledExt, WindowExt, h_flex, v_flex};
-use gpui::{App, ClipboardItem, SharedString, div, prelude::*, px};
+use gpui::{App, ClipboardItem, SharedString, Window, div, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::app::dialogs::backup::{do_restore, open_backup_dialog};
@@ -24,12 +24,16 @@ use crate::prefs::{
 use crate::updater;
 
 /// Builds the interactive Settings page navigation tree for Glyph.
-pub fn settings_ui(
+pub fn settings_ui<F>(
     commands: mpsc::Sender<AppCommand>,
     selected_page: usize,
     nav_token: usize,
+    on_select_page: F,
     cx: &App,
-) -> Settings {
+) -> Settings
+where
+    F: Fn(usize, &mut Window, &mut App) + 'static,
+{
     let devices = AudioDevicesState::global(cx);
     let input_options = devices.inputs.clone();
     let output_options = devices.outputs.clone();
@@ -40,6 +44,7 @@ pub fn settings_ui(
             page_ix: selected_page,
             group_ix: None,
         })
+        .on_select_page(on_select_page)
         .page(
             SettingPage::new("Внешний вид")
                 .icon(IconName::Sun)

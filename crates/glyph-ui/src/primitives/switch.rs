@@ -1,10 +1,11 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable,
+    RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 use std::rc::Rc;
 
+use crate::primitives::traits::Disableable;
 use crate::theme::ActiveTheme;
 
 /// Modern Shadcn Switch
@@ -40,6 +41,17 @@ impl Switch {
 
     pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_change(self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click(handler)
+    }
+}
+
+impl Disableable for Switch {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -83,7 +95,7 @@ impl RenderOnce for Switch {
         }
 
         el.child(thumb).map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         })
     }

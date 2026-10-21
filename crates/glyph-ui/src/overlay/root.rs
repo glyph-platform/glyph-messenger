@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, Context, ElementId, FocusHandle, IntoElement, ParentElement, Render,
-    SharedString, Styled, WeakFocusHandle, Window, div,
+    SharedString, Styled, WeakFocusHandle, Window, div, px,
 };
 
 use crate::overlay::alert_dialog::AlertDialog;
@@ -13,15 +13,65 @@ use crate::overlay::sheet::Sheet;
 use crate::primitives::button::{Button, ButtonVariant, ButtonVariants};
 use crate::theme::ActiveTheme;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NotificationKind {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 #[derive(Clone, Debug)]
 pub struct Notification {
     pub id: Option<ElementId>,
+    pub title: Option<SharedString>,
     pub message: SharedString,
+    pub kind: NotificationKind,
+}
+
+impl Notification {
+    pub fn new(message: impl Into<SharedString>) -> Self {
+        Self { id: None, title: None, message: message.into(), kind: NotificationKind::Info }
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn message(mut self, message: impl Into<SharedString>) -> Self {
+        if self.title.is_none() {
+            self.title = Some(self.message);
+        }
+        self.message = message.into();
+        self
+    }
+
+    pub fn info(mut self) -> Self {
+        self.kind = NotificationKind::Info;
+        self
+    }
+
+    pub fn success(mut self) -> Self {
+        self.kind = NotificationKind::Success;
+        self
+    }
+
+    pub fn warning(mut self) -> Self {
+        self.kind = NotificationKind::Warning;
+        self
+    }
+
+    pub fn error(mut self) -> Self {
+        self.kind = NotificationKind::Error;
+        self
+    }
 }
 
 impl<T: Into<SharedString>> From<T> for Notification {
     fn from(s: T) -> Self {
-        Self { id: None, message: s.into() }
+        Notification::new(s)
     }
 }
 
@@ -97,11 +147,11 @@ impl Root {
 
     fn render_notification_layer(&self, cx: &App) -> Option<AnyElement> {
         let now = std::time::Instant::now();
-        let items: Vec<SharedString> = self
+        let items: Vec<Notification> = self
             .notifications
             .iter()
             .filter(|(_, time)| now.duration_since(*time) < Duration::from_secs(4))
-            .map(|(n, _)| n.message.clone())
+            .map(|(n, _)| n.clone())
             .collect();
 
         if items.is_empty() {
@@ -117,19 +167,58 @@ impl Root {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .children(items.into_iter().map(move |msg| {
+                .children(items.into_iter().map(move |n| {
+                    let (icon, icon_color) = match n.kind {
+                        NotificationKind::Success => {
+                            (crate::icon::IconName::Check, theme.chart_bullish)
+                        }
+                        NotificationKind::Warning => (crate::icon::IconName::Info, theme.warning),
+                        NotificationKind::Error => {
+                            (crate::icon::IconName::Close, theme.destructive)
+                        }
+                        NotificationKind::Info => (crate::icon::IconName::Info, theme.primary),
+                    };
+
                     div()
+                        .flex()
+                        .items_start()
+                        .gap_3()
                         .px_4()
-                        .py_2()
+                        .py_3()
+                        .max_w(px(360.))
                         .rounded(theme.radius)
                         .bg(theme.popover)
                         .text_color(theme.popover_foreground)
                         .border_1()
                         .border_color(theme.border)
                         .shadow_lg()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(msg)
+                        .child(
+                            crate::icon::Icon::new(icon)
+                                .size(crate::icon::IconSize::Sm)
+                                .color(icon_color),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .flex_1()
+                                .when_some(n.title, |this, title| {
+                                    this.child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme.foreground)
+                                            .child(title),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(n.message),
+                                ),
+                        )
                 }))
                 .into_any_element(),
         )

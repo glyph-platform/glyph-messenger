@@ -1,11 +1,12 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable,
+    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 use std::rc::Rc;
 
 use crate::icon::{Icon, IconName, IconSize};
+use crate::primitives::traits::Disableable;
 use crate::theme::ActiveTheme;
 
 /// Modern Shadcn Checkbox
@@ -15,6 +16,7 @@ pub struct Checkbox {
     checked: bool,
     disabled: bool,
     label: Option<SharedString>,
+    description: Option<SharedString>,
     style: StyleRefinement,
     on_click: Option<Rc<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
 }
@@ -26,6 +28,7 @@ impl Checkbox {
             checked: false,
             disabled: false,
             label: None,
+            description: None,
             style: StyleRefinement::default(),
             on_click: None,
         }
@@ -33,6 +36,11 @@ impl Checkbox {
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn description(mut self, desc: impl Into<SharedString>) -> Self {
+        self.description = Some(desc.into());
         self
     }
 
@@ -48,6 +56,17 @@ impl Checkbox {
 
     pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_change(self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click(handler)
+    }
+}
+
+impl Disableable for Checkbox {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -94,18 +113,27 @@ impl RenderOnce for Checkbox {
         }
 
         let box_el = el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         });
 
         if let Some(label) = self.label {
+            let label_col = div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().text_sm().text_color(theme.foreground).child(label))
+                .when_some(self.description, |this, desc| {
+                    this.child(div().text_xs().text_color(theme.muted_foreground).child(desc))
+                });
+
             div()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap_2()
                 .cursor_pointer()
                 .child(box_el)
-                .child(div().text_sm().text_color(theme.foreground).child(label))
+                .child(label_col)
                 .into_any_element()
         } else {
             box_el.into_any_element()

@@ -11,7 +11,7 @@ pub mod traits;
 
 pub use avatar::{Avatar, AvatarSize, PresenceStatus};
 pub use badge::{Badge, BadgeVariant};
-pub use button::{Button, ButtonSize, ButtonVariant, ButtonVariants};
+pub use button::{Button, ButtonGroup, ButtonSize, ButtonVariant, ButtonVariants};
 pub use card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle};
 pub use checkbox::Checkbox;
 pub use empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};

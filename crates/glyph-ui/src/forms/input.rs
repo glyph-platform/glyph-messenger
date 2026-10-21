@@ -1,10 +1,11 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    StyleRefinement, Styled, Window, div, px,
+    AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Refineable,
+    RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 pub use gpui_base::input::{InputEvent, InputState};
 
+use crate::primitives::traits::Disableable;
 use crate::theme::ActiveTheme;
 
 /// Modern Shadcn/UI Single-Line Input
@@ -14,6 +15,8 @@ pub struct Input {
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     disabled: bool,
+    cleanable: bool,
+    is_small: bool,
     style: StyleRefinement,
 }
 
@@ -24,6 +27,8 @@ impl Input {
             prefix: None,
             suffix: None,
             disabled: false,
+            cleanable: false,
+            is_small: false,
             style: StyleRefinement::default(),
         }
     }
@@ -43,11 +48,20 @@ impl Input {
         self
     }
 
-    pub fn cleanable(self, _cleanable: bool) -> Self {
+    pub fn cleanable(mut self, cleanable: bool) -> Self {
+        self.cleanable = cleanable;
         self
     }
 
-    pub fn small(self) -> Self {
+    pub fn small(mut self) -> Self {
+        self.is_small = true;
+        self
+    }
+}
+
+impl Disableable for Input {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -63,18 +77,24 @@ impl RenderOnce for Input {
         let theme = cx.theme();
         let is_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
 
+        let (h, px_padding, text_size) = if self.is_small {
+            (px(28.), px(8.), gpui::rems(0.75))
+        } else {
+            (px(36.), px(12.), gpui::rems(0.875))
+        };
+
         let mut el = div()
             .flex()
             .items_center()
             .w_full()
-            .h(px(36.))
-            .px_3()
+            .h(h)
+            .px(px_padding)
             .gap_2()
             .rounded(theme.radius)
             .border_1()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .text_sm();
+            .text_size(text_size);
 
         if is_focused {
             el = el.border_color(theme.ring);
@@ -99,12 +119,33 @@ impl RenderOnce for Input {
                 .child(gpui_base::input::Input::new(&self.state)),
         );
 
+        let is_empty = self.state.read(cx).value().is_empty();
+        if self.cleanable && !is_empty && !self.disabled {
+            let state = self.state.clone();
+            el = el.child(
+                div()
+                    .id("input-clear-btn")
+                    .cursor_pointer()
+                    .text_color(theme.muted_foreground)
+                    .hover(|s| s.text_color(theme.foreground))
+                    .on_click(move |_, window, cx| {
+                        state.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                        });
+                    })
+                    .child(
+                        crate::icon::Icon::new(crate::icon::IconName::Close)
+                            .size(crate::icon::IconSize::Xs),
+                    ),
+            );
+        }
+
         if let Some(suffix) = self.suffix {
             el = el.child(suffix);
         }
 
         el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         })
     }

@@ -1,6 +1,6 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Hsla, ImageSource, IntoElement, ParentElement, Pixels, RenderOnce,
+    AnyElement, App, Hsla, ImageSource, IntoElement, ParentElement, Pixels, Refineable, RenderOnce,
     SharedString, StyleRefinement, Styled, StyledImage, Window, div, img, px,
 };
 
@@ -193,7 +193,7 @@ impl RenderOnce for Avatar {
             .size(px_size)
             .flex_shrink_0()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .child(avatar_circle);

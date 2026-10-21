@@ -7,6 +7,7 @@ use crate::theme::ActiveTheme;
 pub struct Field {
     label: Option<SharedString>,
     description: Option<SharedString>,
+    error: Option<SharedString>,
     child: Option<AnyElement>,
 }
 
@@ -22,6 +23,11 @@ impl Field {
 
     pub fn description(mut self, desc: impl Into<SharedString>) -> Self {
         self.description = Some(desc.into());
+        self
+    }
+
+    pub fn error(mut self, error: impl Into<SharedString>) -> Self {
+        self.error = Some(error.into());
         self
     }
 
@@ -52,5 +58,14 @@ impl RenderOnce for Field {
                 this.child(div().text_xs().text_color(theme.muted_foreground).child(desc))
             })
             .children(self.child)
+            .when_some(self.error, |this, err| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.destructive)
+                        .child(err),
+                )
+            })
     }
 }

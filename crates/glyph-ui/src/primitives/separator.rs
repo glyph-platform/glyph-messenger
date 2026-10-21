@@ -1,5 +1,5 @@
 use gpui::prelude::FluentBuilder;
-use gpui::{App, IntoElement, RenderOnce, StyleRefinement, Styled, Window, div, px};
+use gpui::{App, IntoElement, Refineable, RenderOnce, StyleRefinement, Styled, Window, div, px};
 
 use crate::theme::ActiveTheme;
 
@@ -53,7 +53,7 @@ impl RenderOnce for Separator {
         let theme = cx.theme();
 
         let el = div().bg(theme.border).flex_shrink_0().map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         });
 

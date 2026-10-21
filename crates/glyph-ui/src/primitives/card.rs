@@ -1,6 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window, div,
+    AnyElement, App, IntoElement, ParentElement, Refineable, RenderOnce, StyleRefinement, Styled,
+    Window, div,
 };
 
 use crate::theme::ActiveTheme;
@@ -48,7 +49,7 @@ impl RenderOnce for Card {
             .border_color(theme.border)
             .rounded(theme.radius_xl)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -94,7 +95,7 @@ impl RenderOnce for CardHeader {
             .gap_1()
             .p_4()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -140,7 +141,7 @@ impl RenderOnce for CardTitle {
             .text_base()
             .text_color(theme.foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -185,7 +186,7 @@ impl RenderOnce for CardDescription {
             .text_sm()
             .text_color(theme.muted_foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -229,7 +230,7 @@ impl RenderOnce for CardContent {
             .p_4()
             .pt_0()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -275,7 +276,7 @@ impl RenderOnce for CardFooter {
             .p_4()
             .pt_0()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)

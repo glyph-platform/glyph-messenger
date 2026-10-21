@@ -1,11 +1,13 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    Refineable, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, px,
 };
 use std::rc::Rc;
 
 use crate::icon::{Icon, IconSize};
+use crate::primitives::traits::{Disableable, Selectable, Sizable, Size};
 use crate::theme::ActiveTheme;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub enum ButtonVariant {
     Secondary,
     Destructive,
     Danger,
+    Warning,
+    Success,
     Outline,
     Ghost,
     Link,
@@ -52,6 +56,14 @@ pub trait ButtonVariants: Sized {
 
     fn danger(self) -> Self {
         self.with_variant(ButtonVariant::Danger)
+    }
+
+    fn warning(self) -> Self {
+        self.with_variant(ButtonVariant::Warning)
+    }
+
+    fn success(self) -> Self {
+        self.with_variant(ButtonVariant::Success)
     }
 
     fn outline(self) -> Self {
@@ -122,6 +134,16 @@ impl Button {
         self
     }
 
+    pub fn warning(mut self) -> Self {
+        self.variant = ButtonVariant::Warning;
+        self
+    }
+
+    pub fn success(mut self) -> Self {
+        self.variant = ButtonVariant::Success;
+        self
+    }
+
     pub fn outline(mut self) -> Self {
         self.variant = ButtonVariant::Outline;
         self
@@ -181,6 +203,10 @@ impl Button {
         self.size(ButtonSize::Small)
     }
 
+    pub fn medium(self) -> Self {
+        self.size(ButtonSize::Default)
+    }
+
     pub fn large(self) -> Self {
         self.size(ButtonSize::Large)
     }
@@ -216,6 +242,33 @@ impl Button {
 impl ButtonVariants for Button {
     fn with_variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
+        self
+    }
+}
+
+impl Sizable for Button {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.size = match size.into() {
+            Size::XSmall => ButtonSize::XSmall,
+            Size::Small => ButtonSize::Small,
+            Size::Medium => ButtonSize::Default,
+            Size::Large => ButtonSize::Large,
+            Size::Custom(_) => ButtonSize::Default,
+        };
+        self
+    }
+}
+
+impl Selectable for Button {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+}
+
+impl Disableable for Button {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -302,6 +355,13 @@ impl RenderOnce for Button {
                 .bg(theme.destructive)
                 .text_color(theme.destructive_foreground)
                 .hover(|s| s.opacity(0.9)),
+            ButtonVariant::Warning => {
+                el.bg(theme.warning).text_color(theme.background).hover(|s| s.opacity(0.9))
+            }
+            ButtonVariant::Success => el
+                .bg(theme.chart_bullish)
+                .text_color(theme.primary_foreground)
+                .hover(|s| s.opacity(0.9)),
             ButtonVariant::Outline => el
                 .border_1()
                 .border_color(theme.border)
@@ -330,7 +390,7 @@ impl RenderOnce for Button {
 
         // Custom styling refinements
         el = el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         });
 
@@ -355,5 +415,52 @@ impl RenderOnce for Button {
 
         // Other children
         el.children(self.children)
+    }
+}
+
+/// Group of adjacent buttons sharing a single visual container.
+#[derive(IntoElement)]
+pub struct ButtonGroup {
+    id: ElementId,
+    style: StyleRefinement,
+    children: Vec<AnyElement>,
+}
+
+impl ButtonGroup {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self { id: id.into(), style: StyleRefinement::default(), children: Vec::new() }
+    }
+}
+
+impl ParentElement for ButtonGroup {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl Styled for ButtonGroup {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for ButtonGroup {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted.opacity(0.35))
+            .p_0p5()
+            .gap_1()
+            .map(|mut el| {
+                el.style().refine(&self.style);
+                el
+            })
+            .children(self.children)
     }
 }

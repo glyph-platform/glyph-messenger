@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window, div,
+    AnyElement, App, IntoElement, ParentElement, Refineable, RenderOnce, StyleRefinement, Styled,
+    Window, div,
 };
 
 pub use crate::chat::bubble::MessageAlignment;
@@ -145,7 +146,7 @@ impl RenderOnce for Message {
             .when(is_end, |this| this.justify_end())
             .when(!is_end, |this| this.justify_start())
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(avatar_left)

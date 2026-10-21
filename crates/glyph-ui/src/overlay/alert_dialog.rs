@@ -94,6 +94,25 @@ impl AlertDialog {
         self
     }
 
+    pub fn confirm(self) -> Self {
+        self.show_cancel(true)
+    }
+
+    pub fn ok_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.button_props.ok_text = Some(text.into());
+        self
+    }
+
+    pub fn ok_variant(mut self, variant: ButtonVariant) -> Self {
+        self.button_props.ok_variant = Some(variant);
+        self
+    }
+
+    pub fn cancel_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.button_props.cancel_text = Some(text.into());
+        self
+    }
+
     pub fn on_ok<F>(mut self, callback: F) -> Self
     where
         F: Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool

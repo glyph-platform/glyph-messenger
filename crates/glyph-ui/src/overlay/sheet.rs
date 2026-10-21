@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, Pixels, RenderOnce, StyleRefinement, Styled,
-    Window, div, px,
+    AnyElement, App, IntoElement, ParentElement, Pixels, Refineable, RenderOnce, StyleRefinement,
+    Styled, Window, div, px,
 };
 
 use crate::theme::ActiveTheme;
@@ -86,7 +86,7 @@ impl RenderOnce for Sheet {
         };
 
         el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         })
         .children(self.children)
@@ -131,7 +131,7 @@ impl RenderOnce for SheetHeader {
             .flex_col()
             .gap_1p5()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -177,7 +177,7 @@ impl RenderOnce for SheetTitle {
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -222,7 +222,7 @@ impl RenderOnce for SheetDescription {
             .text_sm()
             .text_color(theme.muted_foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -268,7 +268,7 @@ impl RenderOnce for SheetContent {
             .flex_1()
             .py_2()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -315,7 +315,7 @@ impl RenderOnce for SheetFooter {
             .gap_2()
             .pt_2()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)

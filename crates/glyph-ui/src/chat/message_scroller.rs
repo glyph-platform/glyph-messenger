@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FollowMode, Hsla, IntoElement, ListAlignment,
-    ListState, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div, list,
-    px,
+    ListState, ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window, div, list, px,
 };
 
 const LIST_OVERDRAW: gpui::Pixels = px(400.);
@@ -173,7 +173,7 @@ impl RenderOnce for MessageScroller {
         div()
             .id(self.id)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .size_full()

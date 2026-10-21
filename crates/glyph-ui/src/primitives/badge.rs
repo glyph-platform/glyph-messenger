@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled,
-    Window, div, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce,
+    StyleRefinement, Styled, Window, div, px,
 };
 
 use crate::theme::ActiveTheme;
@@ -12,6 +12,8 @@ pub enum BadgeVariant {
     Default,
     Secondary,
     Destructive,
+    Warning,
+    Success,
     Outline,
 }
 
@@ -56,6 +58,14 @@ impl Badge {
         self.variant(BadgeVariant::Destructive)
     }
 
+    pub fn warning(self) -> Self {
+        self.variant(BadgeVariant::Warning)
+    }
+
+    pub fn success(self) -> Self {
+        self.variant(BadgeVariant::Success)
+    }
+
     pub fn outline(self) -> Self {
         self.variant(BadgeVariant::Outline)
     }
@@ -98,7 +108,7 @@ impl RenderOnce for Badge {
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             });
 
@@ -109,6 +119,10 @@ impl RenderOnce for Badge {
             }
             BadgeVariant::Destructive => {
                 el.bg(theme.destructive).text_color(theme.destructive_foreground)
+            }
+            BadgeVariant::Warning => el.bg(theme.warning).text_color(theme.background),
+            BadgeVariant::Success => {
+                el.bg(theme.chart_bullish).text_color(theme.primary_foreground)
             }
             BadgeVariant::Outline => {
                 el.border_1().border_color(theme.border).text_color(theme.foreground)

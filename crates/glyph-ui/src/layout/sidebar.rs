@@ -1,7 +1,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    Refineable, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, px,
 };
 use std::rc::Rc;
 
@@ -61,7 +62,7 @@ impl RenderOnce for Sidebar {
             .border_color(theme.sidebar_border)
             .flex_shrink_0()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -106,7 +107,7 @@ impl RenderOnce for SidebarHeader {
             .flex_col()
             .p_3()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -155,7 +156,7 @@ impl RenderOnce for SidebarContent {
             .px_2()
             .py_1()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -200,7 +201,7 @@ impl RenderOnce for SidebarFooter {
             .flex_col()
             .p_3()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -246,7 +247,7 @@ impl RenderOnce for SidebarGroup {
             .py_2()
             .gap_1()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -373,7 +374,7 @@ impl RenderOnce for SidebarMenuButton {
         }
 
         el = el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         });
 

@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::icon::{Icon, IconName};
+use crate::primitives::button::Button;
 use crate::primitives::separator::Separator;
 use crate::primitives::switch::Switch;
 use crate::theme::ActiveTheme;
@@ -43,7 +44,9 @@ pub enum SettingFieldKind {
         set: Rc<dyn Fn(SharedString, &mut App)>,
     },
     Number {
-        render_fn: Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>,
+        options: NumberFieldOptions,
+        get: Rc<dyn Fn(&App) -> f64>,
+        set: Rc<dyn Fn(f64, &mut App)>,
     },
     Input {
         get: Rc<dyn Fn(&App) -> SharedString>,
@@ -92,26 +95,15 @@ impl SettingField {
         Self::dropdown(options, get, set)
     }
 
-    pub fn number_input<G, S>(_options: NumberFieldOptions, get: G, set: S) -> Self
+    pub fn number_input<G, S>(options: NumberFieldOptions, get: G, set: S) -> Self
     where
         G: Fn(&App) -> f64 + 'static,
         S: Fn(f64, &mut App) + 'static,
     {
-        let get = Rc::new(get);
-        let _set = Rc::new(set);
-        let render_fn = Rc::new(move |_window: &mut Window, cx: &mut App| {
-            let val = get(cx);
-            div()
-                .px_3()
-                .py_1p5()
-                .rounded(cx.theme().radius)
-                .bg(cx.theme().muted)
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(format!("{val}"))
-                .into_any_element()
-        });
-        Self { kind: SettingFieldKind::Number { render_fn }, default_value: None }
+        Self {
+            kind: SettingFieldKind::Number { options, get: Rc::new(get), set: Rc::new(set) },
+            default_value: None,
+        }
     }
 
     pub fn input<G, S>(get: G, set: S) -> Self
@@ -263,6 +255,7 @@ pub struct Settings {
     sidebar_width: Pixels,
     selected_index: SelectIndex,
     pages: Vec<SettingPage>,
+    on_select_page: Option<Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>>,
 }
 
 impl Settings {
@@ -272,7 +265,16 @@ impl Settings {
             sidebar_width: px(220.),
             selected_index: SelectIndex::default(),
             pages: Vec::new(),
+            on_select_page: None,
         }
+    }
+
+    pub fn on_select_page<F>(mut self, on_select: F) -> Self
+    where
+        F: Fn(usize, &mut Window, &mut App) + 'static,
+    {
+        self.on_select_page = Some(Rc::new(on_select));
+        self
     }
 
     pub fn sidebar_width(mut self, width: Pixels) -> Self {
@@ -297,10 +299,12 @@ impl RenderOnce for Settings {
         let selected_page_ix = self.selected_index.page_ix.min(self.pages.len().saturating_sub(1));
 
         // Sidebar navigation items
+        let on_select_page = self.on_select_page.clone();
         let nav_items = self.pages.iter().enumerate().map(|(ix, p)| {
             let is_selected = ix == selected_page_ix;
             let title = p.title.clone();
             let icon = p.icon;
+            let on_select = on_select_page.clone();
 
             div()
                 .id(format!("settings-nav-{}", ix))
@@ -320,6 +324,11 @@ impl RenderOnce for Settings {
                 .when(!is_selected, |this| {
                     this.text_color(theme.muted_foreground)
                         .hover(|s| s.bg(theme.accent.opacity(0.5)).text_color(theme.foreground))
+                })
+                .when_some(on_select, |this, cb| {
+                    this.on_click(move |_, window, cx| {
+                        (cb)(ix, window, cx);
+                    })
                 })
                 .when_some(icon, |this, ic| {
                     this.child(Icon::new(ic).small().text_color(if is_selected {
@@ -442,36 +451,167 @@ impl RenderOnce for Settings {
                                                     SettingFieldKind::Dropdown {
                                                         options,
                                                         get,
-                                                        set: _,
+                                                        set,
                                                     } => {
                                                         let val = get(cx);
-                                                        let label = options
-                                                            .iter()
-                                                            .find(|(k, _)| k == &val)
-                                                            .map(|(_, l)| l.clone())
-                                                            .unwrap_or(val);
-                                                        div()
-                                                            .px_3()
-                                                            .py_1p5()
-                                                            .rounded(theme.radius)
-                                                            .bg(theme.muted)
-                                                            .text_sm()
-                                                            .text_color(theme.foreground)
-                                                            .child(label)
-                                                            .into_any_element()
+                                                        let set = set.clone();
+                                                        let options = options.clone();
+
+                                                        if options.len() <= 4 {
+                                                            let set = set.clone();
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .p_0p5()
+                                                                .rounded(theme.radius)
+                                                                .bg(theme.muted)
+                                                                .children(options.into_iter().enumerate().map(|(o_ix, (k, l))| {
+                                                                    let is_active = k == val;
+                                                                    let set = set.clone();
+                                                                    let k_clone = k.clone();
+                                                                    div()
+                                                                        .id(format!("seg-opt-{}-{}-{}", g_ix, i_ix, o_ix))
+                                                                        .px_2p5()
+                                                                        .py_1()
+                                                                        .rounded(theme.radius_sm)
+                                                                        .cursor_pointer()
+                                                                        .text_xs()
+                                                                        .font_weight(if is_active {
+                                                                            gpui::FontWeight::SEMIBOLD
+                                                                        } else {
+                                                                            gpui::FontWeight::NORMAL
+                                                                        })
+                                                                        .when(is_active, |this| {
+                                                                            this.bg(theme.card)
+                                                                                .text_color(theme.foreground)
+                                                                                .shadow_sm()
+                                                                        })
+                                                                        .when(!is_active, |this| {
+                                                                            this.text_color(theme.muted_foreground)
+                                                                                .hover(|s| s.text_color(theme.foreground))
+                                                                        })
+                                                                        .on_click(move |_, _window, cx| {
+                                                                            set(k_clone.clone(), cx);
+                                                                        })
+                                                                        .child(l)
+                                                                }))
+                                                                .into_any_element()
+                                                        } else {
+                                                            let label = options
+                                                                .iter()
+                                                                .find(|(k, _)| k == &val)
+                                                                .map(|(_, l)| l.clone())
+                                                                .unwrap_or_else(|| val.clone());
+                                                            let curr_idx = options.iter().position(|(k, _)| k == &val).unwrap_or(0);
+                                                            let next_idx = (curr_idx + 1) % options.len();
+                                                            let next_key = options[next_idx].0.clone();
+                                                            let set = set.clone();
+
+                                                            div()
+                                                                .id(format!("dropdown-{}-{}", g_ix, i_ix))
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_2()
+                                                                .px_3()
+                                                                .py_1p5()
+                                                                .rounded(theme.radius)
+                                                                .bg(theme.muted)
+                                                                .border_1()
+                                                                .border_color(theme.border)
+                                                                .cursor_pointer()
+                                                                .text_sm()
+                                                                .text_color(theme.foreground)
+                                                                .hover(|s| s.bg(theme.accent).border_color(theme.ring))
+                                                                .on_click(move |_, _window, cx| {
+                                                                    set(next_key.clone(), cx);
+                                                                })
+                                                                .child(div().child(label))
+                                                                .child(
+                                                                    Icon::new(IconName::ChevronDown)
+                                                                        .xsmall()
+                                                                        .text_color(theme.muted_foreground),
+                                                                )
+                                                                .into_any_element()
+                                                        }
                                                     }
-                                                    SettingFieldKind::Number { render_fn } => {
-                                                        render_fn(window, cx)
+                                                    SettingFieldKind::Number {
+                                                        options,
+                                                        get,
+                                                        set,
+                                                    } => {
+                                                        let val = get(cx);
+                                                        let min = options.min;
+                                                        let max = options.max;
+                                                        let step = options.step;
+
+                                                        let set_dec = set.clone();
+                                                        let set_inc = set.clone();
+
+                                                        let dec_val = (val - step).max(min);
+                                                        let inc_val = (val + step).min(max);
+
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(
+                                                                Button::new(format!(
+                                                                    "num-dec-{g_ix}-{i_ix}"
+                                                                ))
+                                                                .ghost()
+                                                                .xsmall()
+                                                                .icon(IconName::Minus)
+                                                                .disabled(val <= min)
+                                                                .on_click(move |_, _window, cx| {
+                                                                    set_dec(dec_val, cx);
+                                                                }),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .min_w(px(36.))
+                                                                    .text_center()
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                                    .text_sm()
+                                                                    .text_color(theme.foreground)
+                                                                    .child(format!("{val}")),
+                                                            )
+                                                            .child(
+                                                                Button::new(format!(
+                                                                    "num-inc-{g_ix}-{i_ix}"
+                                                                ))
+                                                                .ghost()
+                                                                .xsmall()
+                                                                .icon(IconName::Plus)
+                                                                .disabled(val >= max)
+                                                                .on_click(move |_, _window, cx| {
+                                                                    set_inc(inc_val, cx);
+                                                                }),
+                                                            )
+                                                            .into_any_element()
                                                     }
                                                     SettingFieldKind::Input { get, set: _ } => {
                                                         let val = get(cx);
+                                                        let is_empty = val.trim().is_empty();
                                                         div()
                                                             .px_3()
                                                             .py_1p5()
+                                                            .min_w(px(120.))
                                                             .rounded(theme.radius)
-                                                            .bg(theme.input)
+                                                            .bg(theme.muted)
+                                                            .border_1()
+                                                            .border_color(theme.border)
                                                             .text_sm()
-                                                            .child(val)
+                                                            .text_color(if is_empty {
+                                                                theme.muted_foreground
+                                                            } else {
+                                                                theme.foreground
+                                                            })
+                                                            .child(if is_empty {
+                                                                SharedString::from("Не задано")
+                                                            } else {
+                                                                val
+                                                            })
                                                             .into_any_element()
                                                     }
                                                     SettingFieldKind::Custom(f) => f(window, cx),

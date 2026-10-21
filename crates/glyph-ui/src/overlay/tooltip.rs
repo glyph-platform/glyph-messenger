@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, div, px,
+    AnyElement, AnyView, App, AppContext, Context, IntoElement, ParentElement, Refineable, Render,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px,
 };
 
 use crate::theme::ActiveTheme;
@@ -61,7 +61,7 @@ impl Render for Tooltip {
         }
 
         el.map(|mut el| {
-            *el.style() = self.style.clone();
+            el.style().refine(&self.style);
             el
         })
     }
@@ -88,7 +88,7 @@ impl RenderOnce for Tooltip {
         }
 
         el.map(|mut el| {
-            *el.style() = self.style.clone();
+            el.style().refine(&self.style);
             el
         })
         .children(self.children)

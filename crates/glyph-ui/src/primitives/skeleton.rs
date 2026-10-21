@@ -1,5 +1,7 @@
 use gpui::prelude::FluentBuilder;
-use gpui::{App, IntoElement, Pixels, RenderOnce, StyleRefinement, Styled, Window, div, px};
+use gpui::{
+    App, IntoElement, Pixels, Refineable, RenderOnce, StyleRefinement, Styled, Window, div, px,
+};
 
 use crate::theme::ActiveTheme;
 
@@ -76,7 +78,7 @@ impl RenderOnce for Skeleton {
         }
 
         el.map(|mut el| {
-            *el.style() = self.style;
+            el.style().refine(&self.style);
             el
         })
     }

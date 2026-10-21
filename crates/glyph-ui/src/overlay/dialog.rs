@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, Pixels, RenderOnce, StyleRefinement, Styled,
-    Window, div, px,
+    AnyElement, App, IntoElement, ParentElement, Pixels, Refineable, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, div, px,
 };
 
 use crate::theme::ActiveTheme;
@@ -21,6 +21,16 @@ impl Dialog {
 
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.children.push(DialogTitle::new().child(title.into()).into_any_element());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.children.push(DialogDescription::new().child(description.into()).into_any_element());
         self
     }
 
@@ -66,7 +76,7 @@ impl RenderOnce for Dialog {
             .text_color(theme.foreground)
             .shadow_lg()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -111,7 +121,7 @@ impl RenderOnce for DialogHeader {
             .flex_col()
             .gap_1p5()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -157,7 +167,7 @@ impl RenderOnce for DialogTitle {
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -202,7 +212,7 @@ impl RenderOnce for DialogDescription {
             .text_sm()
             .text_color(theme.muted_foreground)
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -247,7 +257,7 @@ impl RenderOnce for DialogContent {
             .flex_col()
             .py_2()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
@@ -294,7 +304,7 @@ impl RenderOnce for DialogFooter {
             .gap_2()
             .pt_2()
             .map(|mut el| {
-                *el.style() = self.style;
+                el.style().refine(&self.style);
                 el
             })
             .children(self.children)
