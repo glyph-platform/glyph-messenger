@@ -42,6 +42,7 @@ pub enum SettingFieldKind {
         options: Vec<(SharedString, SharedString)>,
         get: Rc<dyn Fn(&App) -> SharedString>,
         set: Rc<dyn Fn(SharedString, &mut App)>,
+        scrollable: bool,
     },
     Number {
         options: NumberFieldOptions,
@@ -78,7 +79,12 @@ impl SettingField {
         S: Fn(SharedString, &mut App) + 'static,
     {
         Self {
-            kind: SettingFieldKind::Dropdown { options, get: Rc::new(get), set: Rc::new(set) },
+            kind: SettingFieldKind::Dropdown {
+                options,
+                get: Rc::new(get),
+                set: Rc::new(set),
+                scrollable: false,
+            },
             default_value: None,
         }
     }
@@ -92,7 +98,15 @@ impl SettingField {
         G: Fn(&App) -> SharedString + 'static,
         S: Fn(SharedString, &mut App) + 'static,
     {
-        Self::dropdown(options, get, set)
+        Self {
+            kind: SettingFieldKind::Dropdown {
+                options,
+                get: Rc::new(get),
+                set: Rc::new(set),
+                scrollable: true,
+            },
+            default_value: None,
+        }
     }
 
     pub fn number_input<G, S>(options: NumberFieldOptions, get: G, set: S) -> Self
@@ -452,12 +466,14 @@ impl RenderOnce for Settings {
                                                         options,
                                                         get,
                                                         set,
+                                                        scrollable,
                                                     } => {
                                                         let val = get(cx);
                                                         let set = set.clone();
                                                         let options = options.clone();
+                                                        let scrollable = *scrollable;
 
-                                                        if options.len() <= 4 {
+                                                        if !scrollable && options.len() <= 4 {
                                                             let set = set.clone();
                                                             div()
                                                                 .flex()
@@ -503,35 +519,31 @@ impl RenderOnce for Settings {
                                                                 .find(|(k, _)| k == &val)
                                                                 .map(|(_, l)| l.clone())
                                                                 .unwrap_or_else(|| val.clone());
-                                                            let curr_idx = options.iter().position(|(k, _)| k == &val).unwrap_or(0);
-                                                            let next_idx = (curr_idx + 1) % options.len();
-                                                            let next_key = options[next_idx].0.clone();
-                                                            let set = set.clone();
 
-                                                            div()
-                                                                .id(format!("dropdown-{}-{}", g_ix, i_ix))
-                                                                .flex()
-                                                                .items_center()
-                                                                .gap_2()
-                                                                .px_3()
-                                                                .py_1p5()
-                                                                .rounded(theme.radius)
-                                                                .bg(theme.muted)
-                                                                .border_1()
-                                                                .border_color(theme.border)
-                                                                .cursor_pointer()
-                                                                .text_sm()
-                                                                .text_color(theme.foreground)
-                                                                .hover(|s| s.bg(theme.accent).border_color(theme.ring))
-                                                                .on_click(move |_, _window, cx| {
-                                                                    set(next_key.clone(), cx);
+                                                            let options_for_menu = options.clone();
+                                                            let val_for_menu = val.clone();
+                                                            let set_for_menu = set.clone();
+
+                                                            Button::new(format!("dropdown-{}-{}", g_ix, i_ix))
+                                                                .outline()
+                                                                .label(label)
+                                                                .dropdown_caret(true)
+                                                                .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+                                                                    let mut menu = menu.scrollable(scrollable).min_w(px(200.));
+                                                                    for (k, l) in options_for_menu.iter() {
+                                                                        let is_checked = k == &val_for_menu;
+                                                                        let set = set_for_menu.clone();
+                                                                        let k_clone = k.clone();
+                                                                        menu = menu.item(
+                                                                            crate::overlay::menu::PopupMenuItem::new(l.clone())
+                                                                                .checked(is_checked)
+                                                                                .on_click(move |_, _, cx| {
+                                                                                    set(k_clone.clone(), cx);
+                                                                                }),
+                                                                        );
+                                                                    }
+                                                                    menu
                                                                 })
-                                                                .child(div().child(label))
-                                                                .child(
-                                                                    Icon::new(IconName::ChevronDown)
-                                                                        .xsmall()
-                                                                        .text_color(theme.muted_foreground),
-                                                                )
                                                                 .into_any_element()
                                                         }
                                                     }

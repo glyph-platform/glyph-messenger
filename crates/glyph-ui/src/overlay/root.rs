@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, ElementId, FocusHandle, IntoElement, ParentElement, Render,
-    SharedString, Styled, WeakFocusHandle, Window, div, px,
+    AnyElement, AnyView, App, Context, ElementId, FocusHandle, IntoElement, ParentElement, Pixels, Point,
+    Render, SharedString, Styled, WeakFocusHandle, Window, div, px,
 };
 
 use crate::overlay::alert_dialog::AlertDialog;
@@ -87,10 +87,16 @@ pub struct ActiveSheetItem {
     pub builder: Rc<dyn Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static>,
 }
 
+pub struct ActiveContextMenuItem {
+    pub position: Point<Pixels>,
+    pub builder: Rc<dyn Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static>,
+}
+
 pub struct Root {
     view: AnyView,
     pub active_dialogs: Vec<ActiveDialogItem>,
     pub active_sheet: Option<ActiveSheetItem>,
+    pub active_context_menu: Option<ActiveContextMenuItem>,
     pub notifications: Vec<(Notification, std::time::Instant)>,
 }
 
@@ -100,6 +106,7 @@ impl Root {
             view: view.into(),
             active_dialogs: Vec::new(),
             active_sheet: None,
+            active_context_menu: None,
             notifications: Vec::new(),
         }
     }
@@ -223,6 +230,52 @@ impl Root {
                 .into_any_element(),
         )
     }
+    fn render_context_menu_layer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let active = self.active_context_menu.as_ref()?;
+        let builder = active.builder.clone();
+        let mut position = active.position;
+
+        let viewport_size = window.viewport_size();
+        let estimated_width = px(220.);
+        let estimated_height = px(260.);
+
+        if position.x + estimated_width > viewport_size.width {
+            position.x = (viewport_size.width - estimated_width - px(8.)).max(px(8.));
+        }
+        if position.y + estimated_height > viewport_size.height {
+            position.y = (viewport_size.height - estimated_height - px(8.)).max(px(8.));
+        }
+
+        let menu = builder(crate::overlay::menu::Menu::new(), window, cx);
+
+        let close_fn = Rc::new(move |window: &mut Window, cx: &mut App| {
+            window.close_context_menu(cx);
+        });
+
+        let close_backdrop = close_fn.clone();
+        let close_backdrop_right = close_fn.clone();
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    close_backdrop(window, cx);
+                })
+                .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                    close_backdrop_right(window, cx);
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top(position.y)
+                        .left(position.x)
+                        .occlude()
+                        .child(menu.render(close_fn, window, cx)),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for Root {
@@ -231,6 +284,7 @@ impl Render for Root {
         let sheet = self.render_sheet_layer(window, cx);
         let dialogs = self.render_dialog_layer(window, cx);
         let notifications = self.render_notification_layer(cx);
+        let context_menu = self.render_context_menu_layer(window, cx);
 
         div()
             .size_full()
@@ -240,6 +294,7 @@ impl Render for Root {
             .children(sheet)
             .children(dialogs)
             .children(notifications)
+            .children(context_menu)
     }
 }
 
@@ -261,6 +316,12 @@ pub trait WindowExt: Sized {
         F: Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static;
     fn close_sheet(&mut self, cx: &mut App);
     fn has_active_sheet(&mut self, cx: &mut App) -> bool;
+
+    fn open_context_menu<F>(&mut self, cx: &mut App, position: Point<Pixels>, build: F)
+    where
+        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static;
+    fn close_context_menu(&mut self, cx: &mut App);
+    fn has_active_context_menu(&mut self, cx: &mut App) -> bool;
 
     fn has_focused_input(&mut self, cx: &mut App) -> bool;
     fn remove_notification<T: Sized + 'static>(&mut self, cx: &mut App);
@@ -409,6 +470,37 @@ impl WindowExt for Window {
 
     fn has_active_sheet(&mut self, cx: &mut App) -> bool {
         self.root::<Root>().flatten().map(|r| r.read(cx).active_sheet.is_some()).unwrap_or(false)
+    }
+
+    fn open_context_menu<F>(&mut self, cx: &mut App, position: Point<Pixels>, build: F)
+    where
+        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static,
+    {
+        if let Some(root) = self.root::<Root>().flatten() {
+            root.update(cx, |this, cx| {
+                this.active_context_menu = Some(ActiveContextMenuItem {
+                    position,
+                    builder: Rc::new(build),
+                });
+                cx.notify();
+            });
+        }
+    }
+
+    fn close_context_menu(&mut self, cx: &mut App) {
+        if let Some(root) = self.root::<Root>().flatten() {
+            root.update(cx, |this, cx| {
+                this.active_context_menu = None;
+                cx.notify();
+            });
+        }
+    }
+
+    fn has_active_context_menu(&mut self, cx: &mut App) -> bool {
+        self.root::<Root>()
+            .flatten()
+            .map(|r| r.read(cx).active_context_menu.is_some())
+            .unwrap_or(false)
     }
 
     fn has_focused_input(&mut self, _cx: &mut App) -> bool {

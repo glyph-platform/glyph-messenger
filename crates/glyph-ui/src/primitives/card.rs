@@ -47,7 +47,7 @@ impl RenderOnce for Card {
             .text_color(theme.card_foreground)
             .border_1()
             .border_color(theme.border)
-            .rounded(theme.radius_xl)
+            .rounded(theme.radius_4xl)
             .map(|mut el| {
                 el.style().refine(&self.style);
                 el

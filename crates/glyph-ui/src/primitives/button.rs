@@ -90,10 +90,23 @@ pub struct Button {
     disabled: bool,
     selected: bool,
     loading: bool,
+    pill: bool,
+    dropdown_caret: bool,
     tooltip: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    dropdown_menu: Option<(
+        gpui::Anchor,
+        Rc<
+            dyn Fn(
+                    crate::overlay::menu::Menu,
+                    &mut Window,
+                    &mut App,
+                ) -> crate::overlay::menu::Menu
+                + 'static,
+        >,
+    )>,
 }
 
 impl Button {
@@ -107,11 +120,19 @@ impl Button {
             disabled: false,
             selected: false,
             loading: false,
+            pill: false,
+            dropdown_caret: false,
             tooltip: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
             on_click: None,
+            dropdown_menu: None,
         }
+    }
+
+    pub fn pill(mut self) -> Self {
+        self.pill = true;
+        self
     }
 
     pub fn primary(mut self) -> Self {
@@ -174,6 +195,11 @@ impl Button {
         self
     }
 
+    pub fn dropdown_caret(mut self, caret: bool) -> Self {
+        self.dropdown_caret = caret;
+        self
+    }
+
     pub fn dropdown_menu<F>(self, builder: F) -> Self
     where
         F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
@@ -182,11 +208,12 @@ impl Button {
         self.dropdown_menu_with_anchor(gpui::Anchor::TopLeft, builder)
     }
 
-    pub fn dropdown_menu_with_anchor<F>(self, _anchor: gpui::Anchor, _builder: F) -> Self
+    pub fn dropdown_menu_with_anchor<F>(mut self, anchor: gpui::Anchor, builder: F) -> Self
     where
         F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
             + 'static,
     {
+        self.dropdown_menu = Some((anchor, Rc::new(builder)));
         self
     }
 
@@ -286,16 +313,50 @@ impl ParentElement for Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some((anchor, builder)) = self.dropdown_menu.take() {
+            let button_id = self.id.clone();
+            let popover_id = ElementId::Name(format!("{}:popover", button_id).into());
+
+            return gpui_base::Popover::new(popover_id)
+                .anchor(anchor)
+                .offset(px(4.))
+                .trigger_with(move |is_open, _window, _cx| {
+                    let mut btn = self;
+                    if is_open {
+                        btn.selected = true;
+                    }
+                    btn.into_any_element()
+                })
+                .content(move |_state, window, cx| {
+                    let popover_entity = cx.entity().downgrade();
+                    let close_fn = Rc::new(move |window: &mut Window, cx: &mut App| {
+                        if let Some(popover) = popover_entity.upgrade() {
+                            popover.update(cx, |state, cx| {
+                                state.dismiss(window, cx);
+                            });
+                        }
+                    });
+
+                    let menu = builder(crate::overlay::menu::Menu::new(), window, cx);
+                    menu.render(close_fn, window, cx)
+                })
+                .into_any_element();
+        }
+
         let theme = cx.theme();
 
         let is_icon_only = self.icon.is_some() && self.label.is_none() && self.children.is_empty();
         let is_small = self.size == ButtonSize::Small;
 
-        let radius = match self.size {
-            ButtonSize::Small => theme.radius_sm,
-            ButtonSize::Large => theme.radius_lg,
-            _ => theme.radius,
+        let radius = if self.pill {
+            px(9999.)
+        } else {
+            match self.size {
+                ButtonSize::Small => theme.radius_sm,
+                ButtonSize::Large => theme.radius_lg,
+                _ => theme.radius,
+            }
         };
 
         let mut el = div()
@@ -406,6 +467,16 @@ impl RenderOnce for Button {
             el = el.child(label);
         }
 
+        // Dropdown caret
+        if self.dropdown_caret {
+            let icon_sz = if is_small { IconSize::Sm } else { IconSize::Md };
+            el = el.child(
+                Icon::new(crate::icon::IconName::ChevronDown)
+                    .size(icon_sz)
+                    .text_color(theme.muted_foreground),
+            );
+        }
+
         // Tooltip
         if let Some(tooltip) = self.tooltip {
             el = el.tooltip(move |window, cx| {
@@ -414,7 +485,7 @@ impl RenderOnce for Button {
         }
 
         // Other children
-        el.children(self.children)
+        el.children(self.children).into_any_element()
     }
 }
 

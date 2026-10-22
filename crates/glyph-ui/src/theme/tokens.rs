@@ -36,6 +36,13 @@ pub struct ThemeColors {
     pub chart_bullish: Hsla,
     pub success: Hsla,
 
+    // Chart scale tokens (from shadcn DS Manager)
+    pub chart_1: Hsla,
+    pub chart_2: Hsla,
+    pub chart_3: Hsla,
+    pub chart_4: Hsla,
+    pub chart_5: Hsla,
+
     // Borders, Inputs & Focus Rings
     pub border: Hsla,
     pub input: Hsla,
@@ -96,6 +103,12 @@ impl ThemeColors {
             chart_bullish: online,
             success: online,
 
+            chart_1: hsla(0.0, 0.0, 0.83, 1.0),
+            chart_2: hsla(0.0, 0.0, 0.45, 1.0),
+            chart_3: hsla(0.0, 0.0, 0.32, 1.0),
+            chart_4: hsla(0.0, 0.0, 0.25, 1.0),
+            chart_5: hsla(0.0, 0.0, 0.15, 1.0),
+
             border: hsla(0.0, 0.0, 0.898, 1.0),
             input: hsla(0.0, 0.0, 0.898, 1.0),
             ring: hsla(0.0, 0.0, 0.63, 1.0),
@@ -155,6 +168,12 @@ impl ThemeColors {
             chart_bullish: online,
             success: online,
 
+            chart_1: hsla(0.0, 0.0, 0.83, 1.0),
+            chart_2: hsla(0.0, 0.0, 0.45, 1.0),
+            chart_3: hsla(0.0, 0.0, 0.32, 1.0),
+            chart_4: hsla(0.0, 0.0, 0.25, 1.0),
+            chart_5: hsla(0.0, 0.0, 0.15, 1.0),
+
             border: hsla(0.0, 0.0, 1.0, 0.10),
             input: hsla(0.0, 0.0, 1.0, 0.15),
             ring: hsla(0.0, 0.0, 0.451, 1.0),
@@ -197,12 +216,75 @@ pub struct ThemeRadius {
     pub md: Pixels,
     pub lg: Pixels,
     pub xl: Pixels,
+    pub radius_2xl: Pixels,
+    pub radius_3xl: Pixels,
+    pub radius_4xl: Pixels,
     pub full: Pixels,
 }
 
 impl Default for ThemeRadius {
     fn default() -> Self {
-        Self { none: px(0.), sm: px(6.), md: px(8.), lg: px(10.), xl: px(14.), full: px(9999.) }
+        Self {
+            none: px(0.),
+            sm: px(4.),
+            md: px(8.),
+            lg: px(10.), // 0.625rem Luma base radius
+            xl: px(14.),
+            radius_2xl: px(18.),
+            radius_3xl: px(24.),
+            radius_4xl: px(32.),
+            full: px(9999.),
+        }
+    }
+}
+
+/// The 17 Accent Color themes supported by shadcn/ui DS Manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccentTheme {
+    #[default]
+    Neutral,
+    Amber,
+    Blue,
+    Cyan,
+    Emerald,
+    Fuchsia,
+    Green,
+    Indigo,
+    Lime,
+    Orange,
+    Pink,
+    Purple,
+    Red,
+    Rose,
+    Sky,
+    Teal,
+    Violet,
+    Yellow,
+}
+
+impl AccentTheme {
+    /// Returns the primary accent color for this theme.
+    pub fn color(&self) -> Hsla {
+        match self {
+            Self::Neutral => hsla(0.0, 0.0, 0.09, 1.0),
+            Self::Amber => hsla(38.0 / 360.0, 0.92, 0.50, 1.0),
+            Self::Blue => hsla(217.0 / 360.0, 0.91, 0.60, 1.0),
+            Self::Cyan => hsla(189.0 / 360.0, 0.94, 0.43, 1.0),
+            Self::Emerald => hsla(160.0 / 360.0, 0.84, 0.39, 1.0),
+            Self::Fuchsia => hsla(292.0 / 360.0, 0.84, 0.61, 1.0),
+            Self::Green => hsla(142.0 / 360.0, 0.71, 0.45, 1.0),
+            Self::Indigo => hsla(239.0 / 360.0, 0.84, 0.67, 1.0),
+            Self::Lime => hsla(84.0 / 360.0, 0.81, 0.44, 1.0),
+            Self::Orange => hsla(25.0 / 360.0, 0.95, 0.53, 1.0),
+            Self::Pink => hsla(330.0 / 360.0, 0.81, 0.60, 1.0),
+            Self::Purple => hsla(271.0 / 360.0, 0.91, 0.65, 1.0),
+            Self::Red => hsla(0.0, 0.84, 0.60, 1.0),
+            Self::Rose => hsla(350.0 / 360.0, 0.89, 0.60, 1.0),
+            Self::Sky => hsla(199.0 / 360.0, 0.89, 0.48, 1.0),
+            Self::Teal => hsla(173.0 / 360.0, 0.80, 0.40, 1.0),
+            Self::Violet => hsla(258.0 / 360.0, 0.90, 0.66, 1.0),
+            Self::Yellow => hsla(48.0 / 360.0, 0.96, 0.53, 1.0),
+        }
     }
 }
 
@@ -274,10 +356,14 @@ mod tests {
     fn test_luma_radius_scale() {
         let radius = ThemeRadius::default();
         assert_eq!(radius.none, px(0.));
-        assert_eq!(radius.sm, px(6.));
+        assert_eq!(radius.sm, px(4.));
         assert_eq!(radius.md, px(8.));
         assert_eq!(radius.lg, px(10.));
         assert_eq!(radius.xl, px(14.));
+        assert_eq!(radius.radius_2xl, px(18.));
+        assert_eq!(radius.radius_3xl, px(24.));
+        assert_eq!(radius.radius_4xl, px(32.));
+        assert_eq!(radius.full, px(9999.));
         assert_eq!(Pixels::from(radius), px(8.));
     }
 

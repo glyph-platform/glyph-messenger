@@ -1,9 +1,0 @@
-{
-  "name": "Glyph Shadcn Zinc Modernizer",
-  "id": "glyph-shadcn-zinc-modernizer",
-  "api": "1.0.0",
-  "main": "code.js",
-  "capabilities": [],
-  "enableProposedApi": false,
-  "editorType": ["figma"]
-}

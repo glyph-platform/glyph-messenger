@@ -2,7 +2,7 @@ pub mod tokens;
 
 use gpui::{App, Context, Global, Pixels, Window, px};
 use std::ops::Deref;
-pub use tokens::{ThemeColors, ThemeRadius, ThemeTokens};
+pub use tokens::{AccentTheme, ThemeColors, ThemeRadius, ThemeTokens};
 
 use crate::primitives::traits::ThemeMode;
 
@@ -24,6 +24,9 @@ pub struct Theme {
     pub radius_md: Pixels,
     pub radius_lg: Pixels,
     pub radius_xl: Pixels,
+    pub radius_2xl: Pixels,
+    pub radius_3xl: Pixels,
+    pub radius_4xl: Pixels,
     pub shadow: bool,
 }
 
@@ -59,6 +62,9 @@ impl Theme {
             radius_md: radius.md,
             radius_lg: radius.lg,
             radius_xl: radius.xl,
+            radius_2xl: radius.radius_2xl,
+            radius_3xl: radius.radius_3xl,
+            radius_4xl: radius.radius_4xl,
             shadow: true,
         }
     }
@@ -77,6 +83,9 @@ impl Theme {
             radius_md: radius.md,
             radius_lg: radius.lg,
             radius_xl: radius.xl,
+            radius_2xl: radius.radius_2xl,
+            radius_3xl: radius.radius_3xl,
+            radius_4xl: radius.radius_4xl,
             shadow: true,
         }
     }
@@ -206,12 +215,18 @@ mod tests {
         assert_eq!(light.radius, px(8.));
         assert_eq!(light.radius_lg, px(10.));
         assert_eq!(light.radius_xl, px(14.));
+        assert_eq!(light.radius_2xl, px(18.));
+        assert_eq!(light.radius_3xl, px(24.));
+        assert_eq!(light.radius_4xl, px(32.));
 
         let dark = Theme::luma_dark();
         assert_eq!(dark.appearance, ThemeAppearance::Dark);
         assert_eq!(dark.radius, px(8.));
         assert_eq!(dark.radius_lg, px(10.));
         assert_eq!(dark.radius_xl, px(14.));
+        assert_eq!(dark.radius_2xl, px(18.));
+        assert_eq!(dark.radius_3xl, px(24.));
+        assert_eq!(dark.radius_4xl, px(32.));
     }
 
     #[test]

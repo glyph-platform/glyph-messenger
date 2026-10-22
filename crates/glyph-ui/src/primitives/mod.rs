@@ -4,6 +4,8 @@ pub mod button;
 pub mod card;
 pub mod checkbox;
 pub mod empty;
+pub mod metric;
+pub mod progress;
 pub mod separator;
 pub mod skeleton;
 pub mod switch;
@@ -15,6 +17,8 @@ pub use button::{Button, ButtonGroup, ButtonSize, ButtonVariant, ButtonVariants}
 pub use card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle};
 pub use checkbox::Checkbox;
 pub use empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
+pub use metric::MetricBox;
+pub use progress::Progress;
 pub use separator::{Orientation, Separator};
 pub use skeleton::Skeleton;
 pub use switch::Switch;
