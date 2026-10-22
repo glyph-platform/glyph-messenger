@@ -7,10 +7,13 @@ rust-version.workspace = true
 description = "Modern shadcn/ui design system for GPUI on top of gpui-base and gpui-fast"
 
 [dependencies]
-gpui = { package = "gpui-fast", version = "0.1.10" }
-gpui-fast-platform = "0.1.10"
+gpui.workspace = true
+gpui-fast-platform.workspace = true
 gpui-base = { version = "0.8.0", default-features = false, features = ["gpui-fast"] }
 gpui-kit-assets = { version = "0.8.0", default-features = false, features = ["gpui-fast"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 anyhow.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-fast-platform = { version = "0.1.10", features = ["wayland"] }

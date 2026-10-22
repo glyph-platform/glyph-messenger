@@ -21,7 +21,7 @@ glyph-protocol.workspace = true
 glyph-sync.workspace = true
 glyph-ui.workspace = true
 gpui-transit.workspace = true
-gpui = { package = "gpui-fast", version = "0.1.10" }
+gpui.workspace = true
 parking_lot.workspace = true
 image = { version = "0.25", default-features = false }
 iroh.workspace = true

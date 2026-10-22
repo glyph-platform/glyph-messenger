@@ -16,6 +16,7 @@ static INIT_FFMPEG: Once = Once::new();
 pub fn ensure_ffmpeg_init() {
     INIT_FFMPEG.call_once(|| {
         let _ = ffmpeg_next::init();
+        ffmpeg_next::device::register_all();
     });
 }
 
@@ -523,22 +524,249 @@ pub type H264Decoder = VideoDecoder;
 pub type Av1Encoder = VideoEncoder;
 pub type Av1Decoder = VideoDecoder;
 
-/// Cross-platform Camera Capture source with synthetic test pattern fallback.
+#[cfg(target_os = "windows")]
+pub fn list_camera_devices() -> Vec<String> {
+    use windows::Win32::Media::DirectShow::*;
+    use windows::Win32::System::Com::StructuredStorage::IPropertyBag;
+    use windows::Win32::System::Com::*;
+    use windows::core::*;
+
+    const CLSID_SYSTEM_DEVICE_ENUM: GUID = GUID::from_u128(0x62be5d10_60eb_11d0_bd3b_00a0c911ce86);
+    const CLSID_VIDEO_INPUT_DEVICE_CATEGORY: GUID = GUID::from_u128(0x860bb310_5d01_11d0_bd3b_00a0c911ce86);
+
+    let mut devices = Vec::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if let Ok(dev_enum) = CoCreateInstance::<_, ICreateDevEnum>(&CLSID_SYSTEM_DEVICE_ENUM, None, CLSCTX_INPROC_SERVER) {
+            let mut p_enum = None;
+            if dev_enum.CreateClassEnumerator(&CLSID_VIDEO_INPUT_DEVICE_CATEGORY, &mut p_enum, 0).is_ok() {
+                if let Some(enum_moniker) = p_enum {
+                    let mut moniker = [None; 1];
+                    let mut fetched = 0;
+                    while enum_moniker.Next(&mut moniker, Some(&mut fetched)).is_ok() && fetched > 0 {
+                        if let Some(m) = &moniker[0] {
+                            if let Ok(bag) = m.BindToStorage::<_, _, IPropertyBag>(None, None) {
+                                let mut var = VARIANT::default();
+                                if bag.Read(w!("FriendlyName"), &mut var, None).is_ok() {
+                                    let s = var.to_string();
+                                    if !s.is_empty() {
+                                        devices.push(s);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    devices
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_camera_devices() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut devices = Vec::new();
+        for i in 0..10 {
+            let p = format!("/dev/video{i}");
+            if std::path::Path::new(&p).exists() {
+                devices.push(p);
+            }
+        }
+        devices
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        vec!["default".to_string()]
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        Vec::new()
+    }
+}
+
+struct FfmpegDeviceCapture {
+    input_ctx: ffmpeg_next::format::context::Input,
+    stream_index: usize,
+    decoder: ffmpeg_next::codec::decoder::Video,
+    scaler: Option<SwsContext>,
+    target_width: usize,
+    target_height: usize,
+}
+
+impl FfmpegDeviceCapture {
+    pub fn open(target_width: usize, target_height: usize) -> Option<Self> {
+        ensure_ffmpeg_init();
+
+        let (fmt_name, path) = {
+            #[cfg(target_os = "windows")]
+            {
+                let cameras = list_camera_devices();
+                if let Some(first) = cameras.first() {
+                    ("dshow", format!("video={first}"))
+                } else {
+                    return None;
+                }
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let cameras = list_camera_devices();
+                if let Some(first) = cameras.first() {
+                    ("v4l2", first.clone())
+                } else {
+                    return None;
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                ("avfoundation", "default".to_string())
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+            {
+                return None;
+            }
+        };
+
+        let ifmt = ffmpeg_next::device::input::video().find(|f| f.name() == fmt_name)?;
+        let mut opts = ffmpeg_next::Dictionary::new();
+        opts.set("framerate", "30");
+        opts.set("rtbufsize", "100M");
+
+        let input_ctx = match ffmpeg_next::format::open_with(&path, &ifmt, opts) {
+            Ok(ffmpeg_next::format::context::Context::Input(ctx)) => ctx,
+            Ok(ffmpeg_next::format::context::Context::Output(_)) => return None,
+            Err(e) => {
+                debug!(%path, err = %e, "unable to open hardware camera, will use fallback");
+                return None;
+            }
+        };
+
+        let stream_index = input_ctx.streams().best(ffmpeg_next::media::Type::Video)?.index();
+        let stream = input_ctx.stream(stream_index)?;
+        let context_decoder = ffmpeg_next::codec::context::Context::from_parameters(stream.parameters()).ok()?;
+        let decoder = context_decoder.decoder().video().ok()?;
+
+        Some(Self {
+            input_ctx,
+            stream_index,
+            decoder,
+            scaler: None,
+            target_width,
+            target_height,
+        })
+    }
+
+    pub fn read_frame(&mut self) -> Option<Vec<u8>> {
+        let stream_idx = self.stream_index;
+        let decoder = &mut self.decoder;
+        let scaler_opt = &mut self.scaler;
+        let target_w = self.target_width;
+        let target_h = self.target_height;
+
+        for (stream, packet) in self.input_ctx.packets() {
+            if stream.index() == stream_idx {
+                if decoder.send_packet(&packet).is_ok() {
+                    let mut frame = VideoFrame::empty();
+                    if decoder.receive_frame(&mut frame).is_ok() {
+                        let src_w = frame.width();
+                        let src_h = frame.height();
+                        let src_fmt = frame.format();
+                        if src_w == 0 || src_h == 0 {
+                            continue;
+                        }
+
+                        let need_new_scaler = match scaler_opt.as_ref() {
+                            Some(s) => {
+                                s.input().width != src_w
+                                    || s.input().height != src_h
+                                    || s.input().format != src_fmt
+                            }
+                            None => true,
+                        };
+
+                        if need_new_scaler {
+                            *scaler_opt = SwsContext::get(
+                                src_fmt,
+                                src_w,
+                                src_h,
+                                Pixel::RGBA,
+                                target_w as u32,
+                                target_h as u32,
+                                SwsFlags::BILINEAR,
+                            )
+                            .ok();
+                        }
+
+                        if let Some(scaler) = scaler_opt.as_mut() {
+                            let mut rgba_frame = VideoFrame::empty();
+                            if scaler.run(&frame, &mut rgba_frame).is_ok() {
+                                let row_bytes = target_w * 4;
+                                let stride = rgba_frame.stride(0);
+                                let data = rgba_frame.data(0);
+                                let mut rgba = vec![0u8; target_w * target_h * 4];
+
+                                if stride == row_bytes {
+                                    rgba.copy_from_slice(&data[..target_w * target_h * 4]);
+                                } else {
+                                    for y in 0..target_h {
+                                        let src = &data[y * stride..y * stride + row_bytes];
+                                        let dst = &mut rgba[y * row_bytes..(y + 1) * row_bytes];
+                                        dst.copy_from_slice(src);
+                                    }
+                                }
+                                return Some(rgba);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Cross-platform Camera Capture source powered by FFmpeg avdevice (DirectShow / V4L2 / AVFoundation)
+/// with synthetic test pattern fallback when hardware camera is unavailable.
 pub struct CameraSource {
     width: usize,
     height: usize,
     synthetic_phase: u32,
+    device_capture: Option<FfmpegDeviceCapture>,
 }
 
 impl CameraSource {
     pub fn new(width: usize, height: usize) -> Self {
         info!(width, height, "initializing camera capture");
-        Self { width, height, synthetic_phase: 0 }
+        let device_capture = FfmpegDeviceCapture::open(width, height);
+        if device_capture.is_some() {
+            info!("hardware camera capture initialized via FFmpeg");
+        } else {
+            info!("no hardware camera available, using synthetic test pattern fallback");
+        }
+        Self {
+            width,
+            height,
+            synthetic_phase: 0,
+            device_capture,
+        }
     }
 
     /// Read next video frame as RGBA bytes.
-    /// Generates a live synthetic test pattern if physical webcam is unavailable or in tests.
+    /// Captures from hardware webcam via FFmpeg, falling back to synthetic pattern if unavailable.
     pub fn next_frame(&mut self) -> Vec<u8> {
+        if let Some(ref mut capture) = self.device_capture {
+            if let Some(frame) = capture.read_frame() {
+                return frame;
+            }
+        }
+        self.synthetic_frame()
+    }
+
+    /// Synthetic simulated test pattern when physical webcam is absent.
+    pub fn synthetic_frame(&mut self) -> Vec<u8> {
         self.synthetic_phase = self.synthetic_phase.wrapping_add(2);
         let mut buf = vec![0u8; self.width * self.height * 4];
         let p = self.synthetic_phase;
@@ -663,6 +891,13 @@ pub fn spawn_video_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ffmpeg_devices() {
+        ensure_ffmpeg_init();
+        let cameras = list_camera_devices();
+        println!("Detected cameras: {:?}", cameras);
+    }
 
     #[test]
     fn test_video_encoder_decoder_roundtrip() {
