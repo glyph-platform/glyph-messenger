@@ -56,10 +56,11 @@ openmls_basic_credential = "0.6"
 openmls_rust_crypto = "0.6"
 openmls_traits = "0.6"
 tls_codec = "0.5"
-maudio = { version = "0.1.15", features = ["engine", "vorbis"] }
+maudio = { version = "0.1.15", default-features = false, features = ["engine"] }
+maudio-sys = { version = "0.1.9", features = ["no-jack", "no-oss", "no-sndio", "no-audio4"] }
 parking_lot = "0.12"
 rand = "0.10"
-rfd = "0.15"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 redb = "2.6"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "fs", "signal"] }
