@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::button::Button;
 use glyph_ui::checkbox::Checkbox;
 use glyph_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 use gpui::{

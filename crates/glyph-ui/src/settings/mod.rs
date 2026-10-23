@@ -2,15 +2,21 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, AppContext, ElementId, Entity, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
+use crate::forms::{Input, InputEvent, InputState};
 use crate::icon::{Icon, IconName};
 use crate::primitives::button::Button;
 use crate::primitives::separator::Separator;
 use crate::primitives::switch::Switch;
 use crate::theme::ActiveTheme;
+
+struct SettingInputState {
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SelectIndex {
@@ -362,7 +368,7 @@ impl RenderOnce for Settings {
                 .flex_col()
                 .gap_6()
                 .p_6()
-                .max_w(px(720.))
+                .w_full()
                 // Page header
                 .child(
                     div()
@@ -410,6 +416,7 @@ impl RenderOnce for Settings {
                                 .children(group.items.iter().enumerate().map(|(i_ix, item)| {
                                     let is_last = i_ix + 1 == group.items.len();
                                     let label = item.label.clone();
+                                    let accessibility_label = label.clone();
                                     let desc = item.description.clone();
 
                                     div()
@@ -602,28 +609,50 @@ impl RenderOnce for Settings {
                                                             )
                                                             .into_any_element()
                                                     }
-                                                    SettingFieldKind::Input { get, set: _ } => {
+                                                    SettingFieldKind::Input { get, set } => {
                                                         let val = get(cx);
-                                                        let is_empty = val.trim().is_empty();
-                                                        div()
-                                                            .px_3()
-                                                            .py_1p5()
-                                                            .min_w(px(120.))
-                                                            .rounded(theme.radius)
-                                                            .bg(theme.muted)
-                                                            .border_1()
-                                                            .border_color(theme.border)
-                                                            .text_sm()
-                                                            .text_color(if is_empty {
-                                                                theme.muted_foreground
-                                                            } else {
-                                                                theme.foreground
-                                                            })
-                                                            .child(if is_empty {
-                                                                SharedString::from("Не задано")
-                                                            } else {
-                                                                val
-                                                            })
+                                                        let setter = set.clone();
+                                                        let input_state = window.use_keyed_state(
+                                                            format!(
+                                                                "settings-input-{}-{}-{}",
+                                                                selected_page_ix, g_ix, i_ix
+                                                            ),
+                                                            cx,
+                                                            {
+                                                                let initial_value = val.clone();
+                                                                move |window, cx| {
+                                                                    let input = cx.new(|cx| {
+                                                                        InputState::new(window, cx)
+                                                                            .default_value(initial_value)
+                                                                    });
+                                                                    let setter = setter.clone();
+                                                                    let subscription = cx.subscribe(
+                                                                        &input,
+                                                                        move |_, input, event: &InputEvent, cx| {
+                                                                            if matches!(event, InputEvent::Change) {
+                                                                                setter(input.read(cx).value(), cx);
+                                                                            }
+                                                                        },
+                                                                    );
+                                                                    SettingInputState {
+                                                                        input,
+                                                                        _subscription: subscription,
+                                                                    }
+                                                                }
+                                                            },
+                                                        );
+
+                                                        let input = input_state.read(cx).input.clone();
+                                                        input_state.update(cx, |state, cx| {
+                                                            if state.input.read(cx).value() != val {
+                                                                state.input.update(cx, |input, cx| {
+                                                                    input.set_value(val.clone(), window, cx);
+                                                                });
+                                                            }
+                                                        });
+
+                                                        Input::new(&input)
+                                                            .accessibility_label(accessibility_label)
                                                             .into_any_element()
                                                     }
                                                     SettingFieldKind::Custom(f) => f(window, cx),

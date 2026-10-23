@@ -4,12 +4,17 @@ use gpui::{Context, SharedString, Window};
 
 use crate::primitives::button::ButtonVariant;
 
+pub(super) type AlertDialogHandler = Rc<
+    dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
+        + 'static,
+>;
+
 #[derive(Clone, Default)]
 pub struct DialogButtonProps {
-    pub show_cancel: bool,
-    pub ok_text: Option<SharedString>,
-    pub ok_variant: Option<ButtonVariant>,
-    pub cancel_text: Option<SharedString>,
+    pub(super) show_cancel: bool,
+    pub(super) ok_text: Option<SharedString>,
+    pub(super) ok_variant: Option<ButtonVariant>,
+    pub(super) cancel_text: Option<SharedString>,
 }
 
 impl DialogButtonProps {
@@ -35,21 +40,11 @@ impl DialogButtonProps {
 }
 
 pub struct AlertDialog {
-    pub title: Option<SharedString>,
-    pub description: Option<SharedString>,
-    pub button_props: DialogButtonProps,
-    pub on_ok: Option<
-        Rc<
-            dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
-                + 'static,
-        >,
-    >,
-    pub on_cancel: Option<
-        Rc<
-            dyn Fn(&mut AlertDialog, &mut Window, &mut Context<crate::overlay::root::Root>) -> bool
-                + 'static,
-        >,
-    >,
+    pub(super) title: Option<SharedString>,
+    pub(super) description: Option<SharedString>,
+    pub(super) button_props: DialogButtonProps,
+    pub(super) on_ok: Option<AlertDialogHandler>,
+    pub(super) on_cancel: Option<AlertDialogHandler>,
 }
 
 impl Default for AlertDialog {

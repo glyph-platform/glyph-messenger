@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Refineable,
-    RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 pub use gpui_base::input::{InputEvent, InputState};
 
@@ -17,6 +17,7 @@ pub struct Input {
     disabled: bool,
     cleanable: bool,
     is_small: bool,
+    accessibility_label: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -29,6 +30,7 @@ impl Input {
             disabled: false,
             cleanable: false,
             is_small: false,
+            accessibility_label: None,
             style: StyleRefinement::default(),
         }
     }
@@ -57,6 +59,11 @@ impl Input {
         self.is_small = true;
         self
     }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
 }
 
 impl Disableable for Input {
@@ -74,6 +81,11 @@ impl Styled for Input {
 
 impl RenderOnce for Input {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.state.update(cx, |state, cx| {
+            if state.presentation().is_disabled() != self.disabled {
+                state.set_disabled(self.disabled, cx);
+            }
+        });
         let theme = cx.theme();
         let is_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
 
@@ -144,9 +156,18 @@ impl RenderOnce for Input {
             el = el.child(suffix);
         }
 
-        el.map(|mut el| {
+        let el = el.map(|mut el| {
             el.style().refine(&self.style);
             el
-        })
+        });
+
+        let mut control = gpui_base::input::InputBase::new(("glyph-input", self.state.entity_id()))
+            .track_focus(&self.state.read(cx).focus_handle(cx))
+            .disabled(self.disabled)
+            .child(el);
+        if let Some(label) = self.accessibility_label {
+            control = control.accessibility_label(label);
+        }
+        control
     }
 }

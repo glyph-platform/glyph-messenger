@@ -1,6 +1,13 @@
 pub mod audio_fields;
 pub mod builder;
 pub mod ffmpeg_panel;
+pub mod page_appearance;
+pub mod page_audio;
+pub mod page_data;
+pub mod page_ffmpeg;
+pub mod page_server;
+pub mod page_updates;
+pub mod relay_table;
 pub mod updater_field;
 
 #[allow(dead_code)]
@@ -22,8 +29,8 @@ pub use audio_fields::{CameraPreviewView, MicMeterView};
 pub use builder::settings_ui;
 
 use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use glyph_ui::button::Button;
+use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::mvi::Intent;

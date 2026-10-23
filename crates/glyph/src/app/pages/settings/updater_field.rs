@@ -1,6 +1,6 @@
 ﻿use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use glyph_ui::button::Button;
+use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use crate::updater::{self, UpdateStatus, UpdaterState};

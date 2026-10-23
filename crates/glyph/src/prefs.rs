@@ -149,10 +149,21 @@ pub struct Preferences {
     pub ffmpeg_filters: FfmpegFilterPipeline,
     #[serde(default)]
     pub custom_relays: String,
+    /// Configurable fallback relays saved in settings.json.
+    /// Notice: The primary relay (`HARDCODED_PRIMARY_RELAY`) is permanently hardcoded in the binary
+    /// and is never saved in the config file.
+    #[serde(alias = "relay_servers", default = "default_fallback_relays")]
+    pub fallback_relays: Vec<String>,
     #[serde(alias = "server_url", default)]
     pub server_ticket: String,
     #[serde(skip)]
     pub startup_server_ticket: String,
+    #[serde(skip)]
+    pub startup_relay_servers: Vec<String>,
+}
+
+pub fn default_fallback_relays() -> Vec<String> {
+    glyph_net::relay::DEFAULT_FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()
 }
 
 impl Default for Preferences {
@@ -175,8 +186,10 @@ impl Default for Preferences {
             video_quality: VideoQualityMode::Auto,
             ffmpeg_filters: FfmpegFilterPipeline::default(),
             custom_relays: String::new(),
+            fallback_relays: default_fallback_relays(),
             server_ticket: String::new(),
             startup_server_ticket: String::new(),
+            startup_relay_servers: Vec::new(),
         }
     }
 }
@@ -198,10 +211,38 @@ impl Preferences {
     }
 
     pub fn load() -> Self {
-        match std::fs::read_to_string(Self::path()) {
+        let mut prefs: Self = match std::fs::read_to_string(Self::path()) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
             Err(_) => Self::default(),
+        };
+        // Ensure hardcoded primary relay is NEVER kept in fallback_relays config
+        prefs.fallback_relays.retain(|r| {
+            let t = r.trim().trim_end_matches('/');
+            t != glyph_net::relay::PRIMARY_RELAY
+                && t != "ретранслятор.мснжер.рф"
+                && t != "https://xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+                && t != "xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+        });
+        if prefs.fallback_relays.is_empty() {
+            prefs.fallback_relays = default_fallback_relays();
         }
+        if !prefs.custom_relays.trim().is_empty() {
+            for part in prefs.custom_relays.split(|c| c == ',' || c == ';' || c == '\n' || c == ' ')
+            {
+                let trimmed = part.trim();
+                let trim_slash = trimmed.trim_end_matches('/');
+                if !trimmed.is_empty()
+                    && trim_slash != glyph_net::relay::PRIMARY_RELAY
+                    && trim_slash != "ретранслятор.мснжер.рф"
+                    && trim_slash != "https://xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+                    && trim_slash != "xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+                    && !prefs.fallback_relays.iter().any(|r| r.trim_end_matches('/') == trim_slash)
+                {
+                    prefs.fallback_relays.push(trimmed.to_string());
+                }
+            }
+        }
+        prefs
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -224,9 +265,104 @@ impl Preferences {
     pub fn init(cx: &mut App) {
         let mut prefs = Self::load();
         prefs.startup_server_ticket = prefs.server_ticket.clone();
+        prefs.startup_relay_servers = prefs.relay_servers();
         prefs.apply(None, cx);
         cx.set_global(prefs);
         cx.set_global(AudioDevicesState::default());
+    }
+
+    /// Returns all relay servers. Index 0 is permanently HARDCODED in code to `HARDCODED_PRIMARY_RELAY`,
+    /// followed by the user-ordered fallback relays from config.
+    pub fn relay_servers(&self) -> Vec<String> {
+        let mut all = vec![glyph_net::relay::PRIMARY_RELAY.to_string()];
+        for r in &self.fallback_relays {
+            let t = r.trim().trim_end_matches('/');
+            if t != glyph_net::relay::PRIMARY_RELAY
+                && t != "ретранслятор.мснжер.рф"
+                && t != "https://xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+                && t != "xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+            {
+                all.push(r.clone());
+            }
+        }
+        all
+    }
+
+    /// Moves a relay server from index `from` to index `to`.
+    /// Note: Index 0 is permanently hardcoded and cannot be moved or displaced.
+    pub fn move_relay(&mut self, from: usize, to: usize) {
+        if from == 0 || to == 0 {
+            return;
+        }
+        let fb_from = from - 1;
+        let fb_to = to - 1;
+        if fb_from >= self.fallback_relays.len()
+            || fb_to >= self.fallback_relays.len()
+            || fb_from == fb_to
+        {
+            return;
+        }
+        let item = self.fallback_relays.remove(fb_from);
+        self.fallback_relays.insert(fb_to, item);
+        self.sync_custom_relays_field();
+    }
+
+    pub fn move_relay_up(&mut self, ix: usize) {
+        if ix > 1 {
+            self.move_relay(ix, ix - 1);
+        }
+    }
+
+    pub fn move_relay_down(&mut self, ix: usize) {
+        let len = self.relay_servers().len();
+        if ix > 0 && ix + 1 < len {
+            self.move_relay(ix, ix + 1);
+        }
+    }
+
+    pub fn add_relay(&mut self, url: String) -> bool {
+        let normalized = if let Some(n) = glyph_net::relay::normalize_relay_url(&url) {
+            n
+        } else {
+            return false;
+        };
+        let norm_trim = normalized.trim_end_matches('/');
+        if norm_trim == glyph_net::relay::PRIMARY_RELAY
+            || norm_trim == "https://xn--80ajthghbeggf9m.xn--e1abrerc.xn--p1ai"
+        {
+            // Primary relay is already hardcoded permanently at index 0
+            return false;
+        }
+        if !self.fallback_relays.iter().any(|r| r.trim_end_matches('/') == norm_trim) {
+            self.fallback_relays.push(normalized);
+            self.sync_custom_relays_field();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn remove_relay(&mut self, ix: usize) -> bool {
+        if ix == 0 {
+            // Cannot remove the hardcoded primary relay
+            return false;
+        }
+        let fb_ix = ix - 1;
+        if fb_ix >= self.fallback_relays.len() {
+            return false;
+        }
+        self.fallback_relays.remove(fb_ix);
+        self.sync_custom_relays_field();
+        true
+    }
+
+    pub fn reset_relays_to_default(&mut self) {
+        self.fallback_relays = default_fallback_relays();
+        self.sync_custom_relays_field();
+    }
+
+    fn sync_custom_relays_field(&mut self) {
+        self.custom_relays = self.fallback_relays.join(", ");
     }
 
     pub fn apply(&self, window: Option<&mut Window>, cx: &mut App) {
@@ -945,12 +1081,53 @@ mod tests {
             video_quality: VideoQualityMode::Sd480p,
             ffmpeg_filters: FfmpegFilterPipeline::default(),
             custom_relays: "https://relay.test".into(),
+            fallback_relays: default_fallback_relays(),
             server_ticket: "glyph1:test".into(),
             startup_server_ticket: String::new(),
+            startup_relay_servers: Vec::new(),
         };
         let raw = serde_json::to_string(&prefs).unwrap();
         let parsed: Preferences = serde_json::from_str(&raw).unwrap();
         assert_eq!(prefs, parsed);
+    }
+
+    #[test]
+    fn test_relay_priority_and_pinning() {
+        let mut prefs = Preferences::default();
+        let servers = prefs.relay_servers();
+        // Hardcoded server is ALWAYS #1 in relay_servers()
+        assert_eq!(servers[0], "https://ретранслятор.мснжер.рф");
+
+        // Hardcoded server is NOT in fallback_relays (not stored in config file)
+        assert!(!prefs.fallback_relays.iter().any(|r| r.contains("ретранслятор.мснжер.рф")));
+
+        // Attempting to move index 0 down must fail / do nothing
+        prefs.move_relay(0, 2);
+        assert_eq!(prefs.relay_servers()[0], "https://ретранслятор.мснжер.рф");
+
+        // Attempting to move index 2 to index 0 must fail / do nothing
+        prefs.move_relay(2, 0);
+        assert_eq!(prefs.relay_servers()[0], "https://ретранслятор.мснжер.рф");
+
+        // Attempting to move index 1 up must do nothing (cannot overtake #1)
+        prefs.move_relay_up(1);
+        assert_eq!(prefs.relay_servers()[0], "https://ретранслятор.мснжер.рф");
+
+        // Attempting to remove index 0 must fail
+        assert!(!prefs.remove_relay(0));
+        assert_eq!(prefs.relay_servers()[0], "https://ретранслятор.мснжер.рф");
+
+        // Moving index 3 to index 1 must succeed
+        let target_item = prefs.relay_servers()[3].clone();
+        prefs.move_relay(3, 1);
+        assert_eq!(prefs.relay_servers()[0], "https://ретранслятор.мснжер.рф");
+        assert_eq!(prefs.relay_servers()[1], target_item);
+
+        // Adding custom relay
+        assert!(prefs.add_relay("https://custom-node.example.org".to_string()));
+        let list = prefs.relay_servers();
+        assert_eq!(list[0], "https://ретранслятор.мснжер.рф");
+        assert!(list.contains(&"https://custom-node.example.org".to_string()));
     }
 
     #[test]

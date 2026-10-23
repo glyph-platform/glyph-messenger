@@ -43,6 +43,10 @@ impl Sheet {
         self.size = Some(size);
         self
     }
+
+    pub(crate) fn side_value(&self) -> SheetSide {
+        self.side
+    }
 }
 
 impl Default for Sheet {

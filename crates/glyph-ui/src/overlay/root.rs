@@ -1,17 +1,21 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, ElementId, FocusHandle, IntoElement, ParentElement, Pixels, Point,
-    Render, SharedString, Styled, WeakFocusHandle, Window, div, px,
+    AnyElement, AnyView, App, ClickEvent, Context, ElementId, FocusHandle, IntoElement,
+    ParentElement, Pixels, Point, Render, SharedString, Styled, WeakFocusHandle, Window, div, px,
 };
+use gpui_base::{Dialog as DialogHost, Sheet as SheetHost};
 
 use crate::overlay::alert_dialog::AlertDialog;
 use crate::overlay::dialog::Dialog;
 use crate::overlay::sheet::Sheet;
 use crate::primitives::button::{Button, ButtonVariant, ButtonVariants};
 use crate::theme::ActiveTheme;
+
+type DialogDecision = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum NotificationKind {
@@ -24,10 +28,10 @@ pub enum NotificationKind {
 
 #[derive(Clone, Debug)]
 pub struct Notification {
-    pub id: Option<ElementId>,
-    pub title: Option<SharedString>,
-    pub message: SharedString,
-    pub kind: NotificationKind,
+    id: Option<ElementId>,
+    title: Option<SharedString>,
+    message: SharedString,
+    kind: NotificationKind,
 }
 
 impl Notification {
@@ -37,6 +41,11 @@ impl Notification {
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
         self
     }
 
@@ -75,29 +84,35 @@ impl<T: Into<SharedString>> From<T> for Notification {
     }
 }
 
-pub struct ActiveDialogItem {
-    pub focus_handle: FocusHandle,
-    pub previous_focused: Option<WeakFocusHandle>,
-    pub builder: Rc<dyn Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static>,
+struct ActiveDialogItem {
+    focus_handle: FocusHandle,
+    previous_focused: Option<WeakFocusHandle>,
+    builder: Rc<dyn Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static>,
+    on_ok: DialogDecision,
+    on_cancel: DialogDecision,
 }
 
-pub struct ActiveSheetItem {
-    pub focus_handle: FocusHandle,
-    pub previous_focused: Option<WeakFocusHandle>,
-    pub builder: Rc<dyn Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static>,
+struct ActiveSheetItem {
+    focus_handle: FocusHandle,
+    previous_focused: Option<WeakFocusHandle>,
+    builder: Rc<dyn Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static>,
 }
 
-pub struct ActiveContextMenuItem {
-    pub position: Point<Pixels>,
-    pub builder: Rc<dyn Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static>,
+struct ActiveContextMenuItem {
+    position: Point<Pixels>,
+    builder: Rc<
+        dyn Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
+            + 'static,
+    >,
 }
 
 pub struct Root {
     view: AnyView,
-    pub active_dialogs: Vec<ActiveDialogItem>,
-    pub active_sheet: Option<ActiveSheetItem>,
-    pub active_context_menu: Option<ActiveContextMenuItem>,
-    pub notifications: Vec<(Notification, std::time::Instant)>,
+    active_dialogs: Vec<ActiveDialogItem>,
+    active_sheet: Option<ActiveSheetItem>,
+    active_context_menu: Option<ActiveContextMenuItem>,
+    notifications: Vec<(Notification, std::time::Instant)>,
+    next_notification_id: u64,
 }
 
 impl Root {
@@ -108,6 +123,7 @@ impl Root {
             active_sheet: None,
             active_context_menu: None,
             notifications: Vec::new(),
+            next_notification_id: 0,
         }
     }
 
@@ -115,41 +131,61 @@ impl Root {
         &self.view
     }
 
-    fn render_dialog_layer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        if self.active_dialogs.is_empty() {
-            return None;
-        }
-
-        let builders: Vec<_> =
-            self.active_dialogs.iter().map(|item| item.builder.clone()).collect();
-        let dialog_elements: Vec<AnyElement> = builders
-            .into_iter()
-            .map(|builder| {
-                let d = Dialog::new();
-                let configured = builder(d, window, cx);
-                configured.into_any_element()
-            })
-            .collect();
+    fn render_dialog_layer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let item = self.active_dialogs.last()?;
+        let configured = (item.builder)(Dialog::new(), window, cx);
+        let on_ok = item.on_ok.clone();
+        let on_cancel = item.on_cancel.clone();
+        let theme = cx.theme().clone();
 
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .children(dialog_elements)
+            DialogHost::new(cx)
+                .focus_handle(item.focus_handle.clone())
+                .backdrop(div().absolute().inset_0().bg(theme.background.opacity(0.56)).occlude())
+                .popup(configured)
+                .on_ok(move |event, window, cx| on_ok(event, window, cx))
+                .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
+                .request_close(|_, window, cx| window.close_dialog(cx))
                 .into_any_element(),
         )
     }
 
-    fn render_sheet_layer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let active_sheet = self.active_sheet.as_ref().map(|item| item.builder.clone())?;
+    fn render_sheet_layer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let item = self.active_sheet.as_ref()?;
+        let configured = (item.builder)(Sheet::new(), window, cx);
+        let side = configured.side_value();
+        let theme = cx.theme().clone();
+        let surface = match side {
+            crate::overlay::sheet::SheetSide::Right => {
+                div().size_full().flex().justify_end().child(configured)
+            }
+            crate::overlay::sheet::SheetSide::Left => {
+                div().size_full().flex().justify_start().child(configured)
+            }
+            crate::overlay::sheet::SheetSide::Top => {
+                div().size_full().flex().flex_col().justify_start().child(configured)
+            }
+            crate::overlay::sheet::SheetSide::Bottom => {
+                div().size_full().flex().flex_col().justify_end().child(configured)
+            }
+        };
 
-        let sheet = Sheet::new();
-        let configured = active_sheet(sheet, window, cx);
-
-        Some(div().absolute().inset_0().child(configured).into_any_element())
+        Some(
+            SheetHost::new(cx)
+                .focus_handle(item.focus_handle.clone())
+                .overlay(div().absolute().inset_0().bg(theme.background.opacity(0.48)).occlude())
+                .surface(surface)
+                .request_close(|window, cx| window.close_sheet(cx))
+                .into_any_element(),
+        )
     }
 
     fn render_notification_layer(&self, cx: &App) -> Option<AnyElement> {
@@ -319,22 +355,92 @@ pub trait WindowExt: Sized {
 
     fn open_context_menu<F>(&mut self, cx: &mut App, position: Point<Pixels>, build: F)
     where
-        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static;
+        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
+            + 'static;
     fn close_context_menu(&mut self, cx: &mut App);
     fn has_active_context_menu(&mut self, cx: &mut App) -> bool;
 
     fn has_focused_input(&mut self, cx: &mut App) -> bool;
-    fn remove_notification<T: Sized + 'static>(&mut self, cx: &mut App);
+    fn remove_notification(&mut self, id: impl Into<ElementId>, cx: &mut App);
     fn clear_notifications(&mut self, cx: &mut App);
+}
+
+fn push_dialog<F>(
+    window: &mut Window,
+    cx: &mut App,
+    build: F,
+    on_ok: DialogDecision,
+    on_cancel: DialogDecision,
+) where
+    F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+{
+    if let Some(root) = window.root::<Root>().flatten() {
+        let previous = window.focused(cx).map(|handle| handle.downgrade());
+        root.update(cx, |this, cx| {
+            let focus_handle = cx.focus_handle();
+            this.active_dialogs.push(ActiveDialogItem {
+                focus_handle: focus_handle.clone(),
+                previous_focused: previous,
+                builder: Rc::new(build),
+                on_ok,
+                on_cancel,
+            });
+            cx.notify();
+            cx.on_next_frame(window, move |_, window, cx| focus_handle.focus(window, cx));
+        });
+    }
+}
+
+fn alert_decision(
+    callback: Option<crate::overlay::alert_dialog::AlertDialogHandler>,
+    alert: Rc<RefCell<AlertDialog>>,
+) -> DialogDecision {
+    let Some(callback) = callback else {
+        return Rc::new(|_, _, _| true);
+    };
+
+    Rc::new(move |_, window, cx| {
+        let Some(root) = window.root::<Root>().flatten() else {
+            return true;
+        };
+        root.update(cx, |_, root_cx| {
+            let mut alert = alert.borrow_mut();
+            callback(&mut alert, window, root_cx)
+        })
+    })
 }
 
 impl WindowExt for Window {
     fn push_notification(&mut self, note: impl Into<Notification>, cx: &mut App) {
-        let note = note.into();
+        let mut note = note.into();
         if let Some(root) = self.root::<Root>().flatten() {
             root.update(cx, |this, cx| {
-                this.notifications.push((note, std::time::Instant::now()));
+                if note.id.is_none() {
+                    note.id =
+                        Some(format!("glyph-notification-{}", this.next_notification_id).into());
+                    this.next_notification_id = this.next_notification_id.wrapping_add(1);
+                }
+                let id = note.id.clone().expect("notification id was assigned");
+                let created_at = std::time::Instant::now();
+                this.notifications.retain(|(existing, _)| existing.id.as_ref() != Some(&id));
+                this.notifications.push((note, created_at));
                 cx.notify();
+
+                cx.spawn(async move |root, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    if let Some(root) = root.upgrade() {
+                        root.update(cx, |this, cx| {
+                            let count = this.notifications.len();
+                            this.notifications.retain(|(notification, timestamp)| {
+                                notification.id.as_ref() != Some(&id) || *timestamp != created_at
+                            });
+                            if this.notifications.len() != count {
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
             });
         }
     }
@@ -343,41 +449,42 @@ impl WindowExt for Window {
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
     {
-        if let Some(root) = self.root::<Root>().flatten() {
-            let previous = self.focused(cx).map(|h| h.downgrade());
-            root.update(cx, |this, cx| {
-                let focus_handle = cx.focus_handle();
-                this.active_dialogs.push(ActiveDialogItem {
-                    focus_handle,
-                    previous_focused: previous,
-                    builder: Rc::new(build),
-                });
-                cx.notify();
-            });
-        }
+        push_dialog(self, cx, build, Rc::new(|_, _, _| true), Rc::new(|_, _, _| true));
     }
 
     fn close_dialog(&mut self, cx: &mut App) {
         if let Some(root) = self.root::<Root>().flatten() {
-            root.update(cx, |this, cx| {
-                if let Some(item) = this.active_dialogs.pop() {
-                    if let Some(_prev) = item.previous_focused.and_then(|h| h.upgrade()) {
-                        cx.defer(move |_cx| {
-                            // Focus restored
-                        });
-                    }
-                }
+            let focus_to_restore = root.update(cx, |this, cx| {
+                let previous = this
+                    .active_dialogs
+                    .pop()
+                    .and_then(|item| item.previous_focused.and_then(|handle| handle.upgrade()));
+                let focus = previous
+                    .or_else(|| this.active_dialogs.last().map(|item| item.focus_handle.clone()));
                 cx.notify();
+                focus
             });
+            if let Some(focus) = focus_to_restore {
+                focus.focus(self, cx);
+            }
         }
     }
 
     fn close_all_dialogs(&mut self, cx: &mut App) {
         if let Some(root) = self.root::<Root>().flatten() {
-            root.update(cx, |this, cx| {
+            let focus_to_restore = root.update(cx, |this, cx| {
+                let previous = this
+                    .active_dialogs
+                    .first()
+                    .and_then(|item| item.previous_focused.clone())
+                    .and_then(|handle| handle.upgrade());
                 this.active_dialogs.clear();
                 cx.notify();
+                previous
             });
+            if let Some(focus) = focus_to_restore {
+                focus.focus(self, cx);
+            }
         }
     }
 
@@ -399,46 +506,67 @@ impl WindowExt for Window {
         let cancel_text = alert.button_props.cancel_text.clone().unwrap_or_else(|| "Cancel".into());
         let show_cancel = alert.button_props.show_cancel;
         let ok_variant = alert.button_props.ok_variant.unwrap_or(ButtonVariant::Default);
+        let alert = Rc::new(RefCell::new(alert));
+        let on_ok_callback = alert.borrow().on_ok.clone();
+        let on_cancel_callback = alert.borrow().on_cancel.clone();
+        let on_ok = alert_decision(on_ok_callback, alert.clone());
+        let on_cancel = alert_decision(on_cancel_callback, alert);
 
-        self.open_dialog(cx, move |dialog, _, _| {
-            let d_title = title.clone();
-            let d_desc = desc.clone();
-            let d_ok_text = ok_text.clone();
-            let d_cancel_text = cancel_text.clone();
+        let button_on_ok = on_ok.clone();
+        let button_on_cancel = on_cancel.clone();
+        push_dialog(
+            self,
+            cx,
+            move |dialog, _, _| {
+                let d_title = title.clone();
+                let d_desc = desc.clone();
+                let d_ok_text = ok_text.clone();
+                let d_cancel_text = cancel_text.clone();
+                let button_on_ok = button_on_ok.clone();
+                let button_on_cancel = button_on_cancel.clone();
 
-            dialog.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(d_title))
-                    .when_some(d_desc, |this, d| this.child(div().text_sm().child(d)))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .when(show_cancel, |this| {
-                                this.child(
-                                    Button::new("alert-cancel")
-                                        .with_variant(ButtonVariant::Outline)
-                                        .label(d_cancel_text)
-                                        .on_click(|_, window, cx| {
-                                            window.close_dialog(cx);
+                dialog.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(d_title),
+                        )
+                        .when_some(d_desc, |this, d| this.child(div().text_sm().child(d)))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .when(show_cancel, |this| {
+                                    this.child(
+                                        Button::new("alert-cancel")
+                                            .with_variant(ButtonVariant::Outline)
+                                            .label(d_cancel_text)
+                                            .on_click(move |event, window, cx| {
+                                                if button_on_cancel(event, window, cx) {
+                                                    window.close_dialog(cx);
+                                                }
+                                            }),
+                                    )
+                                })
+                                .child(
+                                    Button::new("alert-ok")
+                                        .with_variant(ok_variant)
+                                        .label(d_ok_text)
+                                        .on_click(move |event, window, cx| {
+                                            if button_on_ok(event, window, cx) {
+                                                window.close_dialog(cx);
+                                            }
                                         }),
-                                )
-                            })
-                            .child(
-                                Button::new("alert-ok")
-                                    .with_variant(ok_variant)
-                                    .label(d_ok_text)
-                                    .on_click(|_, window, cx| {
-                                        window.close_dialog(cx);
-                                    }),
-                            ),
-                    ),
-            )
-        });
+                                ),
+                        ),
+                )
+            },
+            on_ok,
+            on_cancel,
+        );
     }
 
     fn open_sheet<F>(&mut self, cx: &mut App, build: F)
@@ -450,21 +578,29 @@ impl WindowExt for Window {
             root.update(cx, |this, cx| {
                 let focus_handle = cx.focus_handle();
                 this.active_sheet = Some(ActiveSheetItem {
-                    focus_handle,
+                    focus_handle: focus_handle.clone(),
                     previous_focused: previous,
                     builder: Rc::new(build),
                 });
                 cx.notify();
+                cx.on_next_frame(self, move |_, window, cx| focus_handle.focus(window, cx));
             });
         }
     }
 
     fn close_sheet(&mut self, cx: &mut App) {
         if let Some(root) = self.root::<Root>().flatten() {
-            root.update(cx, |this, cx| {
-                this.active_sheet = None;
+            let focus_to_restore = root.update(cx, |this, cx| {
+                let previous = this
+                    .active_sheet
+                    .take()
+                    .and_then(|item| item.previous_focused.and_then(|handle| handle.upgrade()));
                 cx.notify();
+                previous
             });
+            if let Some(focus) = focus_to_restore {
+                focus.focus(self, cx);
+            }
         }
     }
 
@@ -474,14 +610,13 @@ impl WindowExt for Window {
 
     fn open_context_menu<F>(&mut self, cx: &mut App, position: Point<Pixels>, build: F)
     where
-        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu + 'static,
+        F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
+            + 'static,
     {
         if let Some(root) = self.root::<Root>().flatten() {
             root.update(cx, |this, cx| {
-                this.active_context_menu = Some(ActiveContextMenuItem {
-                    position,
-                    builder: Rc::new(build),
-                });
+                this.active_context_menu =
+                    Some(ActiveContextMenuItem { position, builder: Rc::new(build) });
                 cx.notify();
             });
         }
@@ -507,7 +642,19 @@ impl WindowExt for Window {
         false
     }
 
-    fn remove_notification<T: Sized + 'static>(&mut self, _cx: &mut App) {}
+    fn remove_notification(&mut self, id: impl Into<ElementId>, cx: &mut App) {
+        let id = id.into();
+        if let Some(root) = self.root::<Root>().flatten() {
+            root.update(cx, |this, cx| {
+                let count = this.notifications.len();
+                this.notifications
+                    .retain(|(notification, _)| notification.id.as_ref() != Some(&id));
+                if this.notifications.len() != count {
+                    cx.notify();
+                }
+            });
+        }
+    }
 
     fn clear_notifications(&mut self, cx: &mut App) {
         if let Some(root) = self.root::<Root>().flatten() {

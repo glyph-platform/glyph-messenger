@@ -1,8 +1,8 @@
 use glyph_core::AppCommand;
 use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::button::Button;
 use glyph_ui::switch::Switch;
-use glyph_ui::{ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use glyph_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use tokio::sync::mpsc;
 
