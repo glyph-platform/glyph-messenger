@@ -20,6 +20,172 @@ pub struct WasapiStreamFormat {
     pub sample_type: WasapiSampleType,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureSampleEncoding {
+    Float32,
+    Float64,
+    PcmUnsigned8,
+    PcmSigned,
+}
+
+/// Fully described capture format for safely decoding the device mix format.
+/// `bytes_per_sample` is the per-channel container size; `valid_bits` describes
+/// the significant bits within that container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasapiCaptureFormat {
+    pub channels: u16,
+    pub sample_rate: u32,
+    pub block_align: usize,
+    pub bytes_per_sample: usize,
+    pub valid_bits: u16,
+    pub channel_mask: u32,
+    pub encoding: CaptureSampleEncoding,
+}
+
+impl WasapiCaptureFormat {
+    pub fn float32(sample_rate: u32, channels: u16) -> Self {
+        Self {
+            channels,
+            sample_rate,
+            block_align: channels as usize * std::mem::size_of::<f32>(),
+            bytes_per_sample: std::mem::size_of::<f32>(),
+            valid_bits: 32,
+            channel_mask: match channels {
+                1 => 0x04,
+                2 => 0x03,
+                _ => 0,
+            },
+            encoding: CaptureSampleEncoding::Float32,
+        }
+    }
+
+    /// Decode one little-endian device sample to normalized f32.
+    pub fn decode_sample(&self, bytes: &[u8]) -> Option<f32> {
+        let sample = match self.encoding {
+            CaptureSampleEncoding::Float32 => {
+                let raw: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
+                f32::from_le_bytes(raw)
+            }
+            CaptureSampleEncoding::Float64 => {
+                let raw: [u8; 8] = bytes.get(..8)?.try_into().ok()?;
+                f64::from_le_bytes(raw) as f32
+            }
+            CaptureSampleEncoding::PcmUnsigned8 => {
+                let shift = 8u16.saturating_sub(self.valid_bits);
+                let raw = *bytes.first()? as u16;
+                let value = (raw >> shift) as i32;
+                let midpoint = 1i32.checked_shl(self.valid_bits.saturating_sub(1) as u32)?;
+                (value - midpoint) as f32 / midpoint as f32
+            }
+            CaptureSampleEncoding::PcmSigned => {
+                let raw = match self.bytes_per_sample {
+                    2 => {
+                        let raw: [u8; 2] = bytes.get(..2)?.try_into().ok()?;
+                        i16::from_le_bytes(raw) as i32
+                    }
+                    3 => {
+                        let raw = bytes.get(..3)?;
+                        let value =
+                            (raw[0] as i32) | ((raw[1] as i32) << 8) | ((raw[2] as i32) << 16);
+                        if (value & 0x0080_0000) != 0 { value | !0x00ff_ffff } else { value }
+                    }
+                    4 => {
+                        let raw: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
+                        i32::from_le_bytes(raw)
+                    }
+                    _ => return None,
+                };
+                let container_bits = (self.bytes_per_sample * 8) as u16;
+                let shift = container_bits.checked_sub(self.valid_bits)?;
+                let value = raw >> shift;
+                let scale = (1u64 << self.valid_bits.saturating_sub(1)) as f32;
+                value as f32 / scale
+            }
+        };
+
+        Some(if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 })
+    }
+}
+
+/// Parses PCM or IEEE-float formats used by WASAPI's shared-mode mix format.
+/// Unlike the legacy WAVEFORMATEX-only parser, this preserves container size,
+/// valid bits, block alignment, and the channel mask for safe capture decoding.
+pub unsafe fn parse_capture_waveformatex(ptr: *const WAVEFORMATEX) -> Option<WasapiCaptureFormat> {
+    if ptr.is_null() {
+        return None;
+    }
+
+    let format = unsafe { &*ptr };
+    let channels = format.nChannels;
+    let sample_rate = format.nSamplesPerSec;
+    let block_align = format.nBlockAlign as usize;
+    let bits_per_sample = format.wBitsPerSample;
+    if channels == 0 || sample_rate == 0 || block_align == 0 || bits_per_sample == 0 {
+        return None;
+    }
+
+    let mut valid_bits = bits_per_sample;
+    let mut channel_mask = 0;
+    let is_extensible = format.wFormatTag == 0xFFFE;
+    let sub_format = match format.wFormatTag {
+        1 => KSDATAFORMAT_SUBTYPE_PCM,
+        3 => KSDATAFORMAT_SUBTYPE_IEEE_FLOAT,
+        0xFFFE => {
+            if format.cbSize < 22 {
+                return None;
+            }
+            let extensible = unsafe { &*(ptr as *const WAVEFORMATEXTENSIBLE) };
+            let extensible_valid_bits = unsafe {
+                std::ptr::addr_of!(extensible.Samples.wValidBitsPerSample).read_unaligned()
+            };
+            valid_bits =
+                if extensible_valid_bits == 0 { bits_per_sample } else { extensible_valid_bits };
+            channel_mask = extensible.dwChannelMask;
+            extensible.SubFormat
+        }
+        _ => return None,
+    };
+
+    let bytes_per_sample = block_align.checked_div(channels as usize)?;
+    if bytes_per_sample == 0 || bytes_per_sample * channels as usize != block_align {
+        return None;
+    }
+    let container_bits = u16::try_from(bytes_per_sample.checked_mul(8)?).ok()?;
+    if bits_per_sample > container_bits
+        || (is_extensible && bits_per_sample != container_bits)
+        || valid_bits > container_bits
+        || valid_bits == 0
+    {
+        return None;
+    }
+
+    let encoding = if sub_format == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {
+        match container_bits {
+            32 if valid_bits == 32 => CaptureSampleEncoding::Float32,
+            64 if valid_bits == 64 => CaptureSampleEncoding::Float64,
+            _ => return None,
+        }
+    } else if sub_format == KSDATAFORMAT_SUBTYPE_PCM {
+        match container_bits {
+            8 => CaptureSampleEncoding::PcmUnsigned8,
+            16 | 24 | 32 => CaptureSampleEncoding::PcmSigned,
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+
+    Some(WasapiCaptureFormat {
+        channels,
+        sample_rate,
+        block_align,
+        bytes_per_sample,
+        valid_bits,
+        channel_mask,
+        encoding,
+    })
+}
+
 /// Create standard 32-bit IEEE float PCM WAVEFORMATEXTENSIBLE for WASAPI audio streams.
 pub fn create_float_wave_format(sample_rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
     create_float_wave_format_with_mask(sample_rate, channels, None)
@@ -185,6 +351,69 @@ impl LinearResampler {
 
         self.phase = phase - input_len as f64;
         self.last_sample = *input.last().unwrap_or(&0.0);
+    }
+}
+
+/// Linear resampler for interleaved audio. Each channel keeps an independent
+/// interpolation history so rate conversion never treats adjacent channels as
+/// neighboring time samples.
+#[derive(Debug, Clone)]
+pub struct InterleavedLinearResampler {
+    channels: usize,
+    phase: f64,
+    last_frame: Vec<f32>,
+    has_last_frame: bool,
+}
+
+impl InterleavedLinearResampler {
+    pub fn new(channels: usize) -> Self {
+        let channels = channels.max(1);
+        Self { channels, phase: 0.0, last_frame: vec![0.0; channels], has_last_frame: false }
+    }
+
+    pub fn resample(&mut self, input: &[f32], in_rate: u32, out_rate: u32, output: &mut Vec<f32>) {
+        let frame_count = input.len() / self.channels;
+        if frame_count == 0 || in_rate == 0 || out_rate == 0 {
+            return;
+        }
+        if in_rate == out_rate {
+            output.extend_from_slice(&input[..frame_count * self.channels]);
+            self.last_frame.copy_from_slice(
+                &input[(frame_count - 1) * self.channels..frame_count * self.channels],
+            );
+            self.has_last_frame = true;
+            return;
+        }
+
+        let ratio = in_rate as f64 / out_rate as f64;
+        let mut phase = self.phase;
+        while phase < frame_count as f64 {
+            let index = phase.floor() as usize;
+            let fraction = (phase - index as f64) as f32;
+            for channel in 0..self.channels {
+                let value = if index == 0 && phase < 1.0 {
+                    if self.has_last_frame {
+                        self.last_frame[channel]
+                            + fraction * (input[channel] - self.last_frame[channel])
+                    } else {
+                        input[channel]
+                    }
+                } else {
+                    let first = input[index * self.channels + channel];
+                    let second_index = (index + 1).min(frame_count - 1);
+                    let second = input[second_index * self.channels + channel];
+                    first + fraction * (second - first)
+                };
+                output.push(value);
+            }
+            phase += ratio;
+        }
+
+        self.phase = phase - frame_count as f64;
+        self.last_frame.copy_from_slice(
+            &input[(frame_count - 1) * self.channels..frame_count * self.channels],
+        );
+        self.has_last_frame = true;
     }
 }
 

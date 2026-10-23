@@ -73,8 +73,11 @@ pub fn list_wasapi_devices(data_flow: EDataFlow) -> Result<Vec<AudioDeviceInfo>>
         for i in 0..count {
             if let Ok(device) = collection.Item(i) {
                 let name = get_device_friendly_name(&device);
-                if !devices.iter().any(|d: &AudioDeviceInfo| d.id == name) {
-                    devices.push(AudioDeviceInfo { id: name.clone(), name });
+                let id = get_device_id(&device);
+                let stable_id = if id.is_empty() { name.clone() } else { id };
+                if !devices.iter().any(|d: &AudioDeviceInfo| d.id.eq_ignore_ascii_case(&stable_id))
+                {
+                    devices.push(AudioDeviceInfo { id: stable_id, name });
                 }
             }
         }
@@ -104,17 +107,27 @@ pub fn find_wasapi_device(data_flow: EDataFlow, device_name: Option<&str>) -> Re
         if let Some(target_name) = target {
             if let Ok(collection) = enumerator.EnumAudioEndpoints(data_flow, DEVICE_STATE_ACTIVE) {
                 let count = collection.GetCount().unwrap_or(0);
+                // Prefer the stable endpoint ID. Keep friendly-name matching as a
+                // compatibility path for settings saved by older versions.
+                for i in 0..count {
+                    if let Ok(device) = collection.Item(i) {
+                        if get_device_id(&device).eq_ignore_ascii_case(target_name) {
+                            debug!(target = %target_name, "found matching WASAPI endpoint ID");
+                            return Ok(device);
+                        }
+                    }
+                }
                 for i in 0..count {
                     if let Ok(device) = collection.Item(i) {
                         let name = get_device_friendly_name(&device);
                         if name.eq_ignore_ascii_case(target_name) {
-                            debug!(target = %target_name, "found exact matching WASAPI audio device");
+                            debug!(target = %target_name, "found legacy friendly-name WASAPI audio device");
                             return Ok(device);
                         }
                     }
                 }
             }
-            warn!(requested = %target_name, "Audio device not found by name, falling back to eCommunications default");
+            warn!(requested = %target_name, "Audio endpoint not found, falling back to eCommunications default");
         }
 
         // Default: try eCommunications first (voip headset), then eConsole (multimedia)

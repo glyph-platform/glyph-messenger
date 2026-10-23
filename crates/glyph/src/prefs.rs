@@ -346,9 +346,46 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
                 .await;
 
             let _ = cx.update(|_window, cx| {
-                let saved_prefs = Preferences::global(cx);
                 let mut inputs = inputs;
                 let mut outputs = outputs;
+
+                // WASAPI used friendly names as saved IDs before endpoint IDs
+                // were introduced. Migrate those values to the first matching
+                // endpoint while retaining the displayed friendly name.
+                let saved_input = Preferences::global(cx).audio_input_device.clone();
+                let saved_output = Preferences::global(cx).audio_output_device.clone();
+                let migrate_input = if saved_input != "default"
+                    && !inputs.iter().any(|(id, _)| id.as_ref() == saved_input)
+                {
+                    inputs
+                        .iter()
+                        .find(|(_, name)| name.as_ref() == saved_input)
+                        .map(|(id, _)| id.to_string())
+                } else {
+                    None
+                };
+                let migrate_output = if saved_output != "default"
+                    && !outputs.iter().any(|(id, _)| id.as_ref() == saved_output)
+                {
+                    outputs
+                        .iter()
+                        .find(|(_, name)| name.as_ref() == saved_output)
+                        .map(|(id, _)| id.to_string())
+                } else {
+                    None
+                };
+                if migrate_input.is_some() || migrate_output.is_some() {
+                    Preferences::update(cx, |prefs| {
+                        if let Some(id) = migrate_input {
+                            prefs.audio_input_device = id;
+                        }
+                        if let Some(id) = migrate_output {
+                            prefs.audio_output_device = id;
+                        }
+                    });
+                }
+
+                let saved_prefs = Preferences::global(cx);
 
                 if saved_prefs.audio_input_device != "default"
                     && !inputs.iter().any(|(k, _)| k.as_ref() == saved_prefs.audio_input_device)
