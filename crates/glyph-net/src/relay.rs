@@ -12,8 +12,14 @@ use tracing::{debug, info, warn};
 use crate::addr::ticket_from_endpoint;
 use crate::events::NetEvent;
 
-/// Default public relays operated by Number 0 (n0) across multiple regions.
-pub const DEFAULT_RELAYS: &[&str] = &[
+/// Primary immutable community relay hardcoded into the application.
+pub const PRIMARY_RELAY: &str = "https://ретранслятор.мснжер.рф";
+
+/// Backward compatibility alias.
+// pub const PRIMARY_DEFAULT_RELAY: &str = HARDCODED_PRIMARY_RELAY;
+
+/// Default public fallback relays operated by Number 0 (n0) across multiple regions.
+pub const DEFAULT_FALLBACK_RELAYS: &[&str] = &[
     "https://euc1-1.relay.n0.iroh.link.",
     "https://use1-1.relay.n0.iroh.link.",
     "https://usw1-1.relay.n0.iroh.link.",
@@ -22,21 +28,64 @@ pub const DEFAULT_RELAYS: &[&str] = &[
     "https://use1-1.staging-relay.n0.iroh.link.",
 ];
 
+/// Default public relays. The primary community relay is hardcoded first,
+/// followed by Number 0 (n0) multi-region public fallback relays.
+pub const DEFAULT_RELAYS: &[&str] = &[
+    PRIMARY_RELAY,
+    "https://euc1-1.relay.n0.iroh.link.",
+    "https://use1-1.relay.n0.iroh.link.",
+    "https://usw1-1.relay.n0.iroh.link.",
+    "https://aps1-1.relay.n0.iroh.link.",
+    "https://euc1-1.staging-relay.n0.iroh.link.",
+    "https://use1-1.staging-relay.n0.iroh.link.",
+];
+
+/// Normalizes a relay URL string (adding https:// if scheme is missing) and validates that it parses as a RelayUrl.
+pub fn normalize_relay_url(url: &str) -> Option<String> {
+    let trimmed = url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        format!("https://{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    if with_scheme.parse::<RelayUrl>().is_ok() { Some(with_scheme) } else { None }
+}
+
 /// Returns the list of built-in fallback relay URLs.
+pub fn default_fallback_relays() -> Vec<RelayUrl> {
+    DEFAULT_FALLBACK_RELAYS.iter().filter_map(|s| s.parse().ok()).collect()
+}
+
+/// Returns the list of all default relay URLs including the hardcoded primary relay.
 pub fn default_relays() -> Vec<RelayUrl> {
     DEFAULT_RELAYS.iter().filter_map(|s| s.parse().ok()).collect()
 }
 
-/// Parses custom relay URLs from parameters and environment variables, merging them
-/// with the built-in default relay pool. User-specified relays take precedence.
+/// Parses custom fallback relay URLs from parameters and environment variables, merging them
+/// with the built-in default relay pool. The primary community relay (`HARDCODED_PRIMARY_RELAY`)
+/// is permanently hardcoded at index 0 and can never be displaced by config.
 pub fn build_relay_candidates(custom_relays: &[String]) -> Vec<RelayUrl> {
     let mut result = Vec::new();
 
-    // 1. Explicit user/configured relays
+    // 1. PRIMARY COMMUNITY RELAY IS ALWAYS #1
+    if let Ok(primary_url) = PRIMARY_RELAY.parse::<RelayUrl>() {
+        result.push(primary_url);
+    }
+
+    // 2. Explicit user/configured fallback relays
     for r in custom_relays {
         let trimmed = r.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
-            if let Ok(url) = trimmed.parse::<RelayUrl>() {
+            let normalized = if !trimmed.starts_with("http://") && !trimmed.starts_with("https://")
+            {
+                format!("https://{trimmed}")
+            } else {
+                trimmed.to_string()
+            };
+            if let Ok(url) = normalized.parse::<RelayUrl>() {
                 if !result.contains(&url) {
                     result.push(url);
                 }
@@ -46,13 +95,19 @@ pub fn build_relay_candidates(custom_relays: &[String]) -> Vec<RelayUrl> {
         }
     }
 
-    // 2. Environment variable GLYPH_RELAYS or GLYPH_RELAY_URL (comma/semicolon/newline separated)
+    // 3. Environment variable GLYPH_RELAYS or GLYPH_RELAY_URL (comma/semicolon/newline separated)
     if let Ok(env_val) = std::env::var("GLYPH_RELAYS").or_else(|_| std::env::var("GLYPH_RELAY_URL"))
     {
         for part in env_val.split(|c| c == ',' || c == ';' || c == '\n' || c == ' ') {
             let trimmed = part.trim().trim_end_matches('/');
             if !trimmed.is_empty() {
-                if let Ok(url) = trimmed.parse::<RelayUrl>() {
+                let normalized =
+                    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+                        format!("https://{trimmed}")
+                    } else {
+                        trimmed.to_string()
+                    };
+                if let Ok(url) = normalized.parse::<RelayUrl>() {
                     if !result.contains(&url) {
                         result.push(url);
                     }
@@ -61,8 +116,8 @@ pub fn build_relay_candidates(custom_relays: &[String]) -> Vec<RelayUrl> {
         }
     }
 
-    // 3. Default fallback relays
-    for def in default_relays() {
+    // 4. Default fallback relays
+    for def in default_fallback_relays() {
         if !result.contains(&def) {
             result.push(def);
         }
@@ -263,10 +318,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_russian_relay_url() {
+        let raw = PRIMARY_RELAY;
+        let parsed = raw.parse::<RelayUrl>();
+        assert!(parsed.is_ok(), "Failed to parse: {:?}", parsed.err());
+        let u = parsed.unwrap();
+        println!("Parsed russian relay: {}", u);
+    }
+
+    #[test]
     fn test_default_relays_parse() {
         let defaults = default_relays();
         assert!(!defaults.is_empty());
         assert_eq!(defaults.len(), DEFAULT_RELAYS.len());
+        assert_eq!(defaults[0], PRIMARY_RELAY.parse::<RelayUrl>().unwrap());
     }
 
     #[test]
@@ -276,7 +341,10 @@ mod tests {
             "https://euc1-1.relay.n0.iroh.link.".to_string(), // duplicate with default
         ];
         let candidates = build_relay_candidates(&custom);
-        assert_eq!(candidates[0].to_string(), "https://my-relay.example.com/");
+        // Primary community relay is ALWAYS #1
+        assert_eq!(candidates[0], PRIMARY_RELAY.parse::<RelayUrl>().unwrap());
+        // User custom relay follows with high priority
+        assert_eq!(candidates[1].to_string(), "https://my-relay.example.com/");
         // Count total unique
         let my_relay_count =
             candidates.iter().filter(|c| c.to_string().contains("my-relay.example.com")).count();

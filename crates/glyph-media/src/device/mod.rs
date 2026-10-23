@@ -10,8 +10,10 @@ pub use backends::default_backend;
 pub use context::{find_input_device, find_output_device, list_input_devices, list_output_devices};
 pub use diagnostics::{check_mic_capture, start_mic_test};
 pub use session::{
-    AudioRingBuffer, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, CallAudioBuffers, Consumer, HeapCons,
-    HeapProd, Producer, create_call_audio_buffers, run_audio_session,
+    AudioRingBuffer, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE, CallAudioBuffers,
+    CallAudioBuffersWithSystem, Consumer, HeapCons, HeapProd, Producer,
+    create_call_audio_buffers, create_call_audio_buffers_with_system_audio, run_audio_session,
+    run_audio_session_with_system_audio,
 };
 pub use sound::{play_audio_bytes, play_audio_file, play_decoded_samples, play_test_sound};
 pub use traits::{AudioBackend, AudioStream, StreamConfig};

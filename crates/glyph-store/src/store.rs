@@ -779,6 +779,7 @@ fn encode_chat(c: &ChatRecord) -> Vec<u8> {
         glyph_protocol::ChatType::CloudDirect => 0,
         glyph_protocol::ChatType::CloudGroup => 1,
         glyph_protocol::ChatType::P2PSecret => 2,
+        glyph_protocol::ChatType::P2PGroup => 3,
     });
     buf.extend_from_slice(&c.last_seq_id.to_le_bytes());
     buf
@@ -812,6 +813,7 @@ fn decode_chat(bytes: &[u8]) -> Result<ChatRecord> {
             0 => glyph_protocol::ChatType::CloudDirect,
             1 => glyph_protocol::ChatType::CloudGroup,
             2 => glyph_protocol::ChatType::P2PSecret,
+            3 => glyph_protocol::ChatType::P2PGroup,
             _ => glyph_protocol::ChatType::CloudDirect,
         }
     } else {

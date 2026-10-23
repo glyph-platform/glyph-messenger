@@ -43,6 +43,15 @@ impl AudioBackend for WasapiBackend {
         Ok(Box::new(stream))
     }
 
+    fn create_system_audio_capture_stream(
+        &self,
+        config: StreamConfig,
+        callback: Box<dyn FnMut(&[f32]) + Send + 'static>,
+    ) -> Result<Box<dyn AudioStream>> {
+        let stream = WasapiCaptureStream::new_loopback(config, callback)?;
+        Ok(Box::new(stream))
+    }
+
     fn create_playback_stream(
         &self,
         config: StreamConfig,

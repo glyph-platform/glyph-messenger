@@ -1,4 +1,4 @@
-﻿use glyph_core::{AppCommand, CallPhase};
+use glyph_core::{AppCommand, CallPhase};
 use glyph_ui::IconName;
 use glyph_ui::button::{Button, ButtonVariants};
 use glyph_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
@@ -27,6 +27,51 @@ impl CallView {
             CallPhase::Active { muted, .. } => *muted,
             _ => false,
         };
+        let participant_label =
+            format!("{} · Участников: {}", model.peer_name, phase.participants().len().max(1) + 1,);
+        let mut other_videos = model
+            .remote_videos
+            .iter()
+            .filter(|(peer, _)| Some(**peer) != phase.peer())
+            .collect::<Vec<_>>();
+        other_videos.sort_by_key(|(peer, _)| **peer);
+        let remote_gallery = h_flex()
+            .absolute()
+            .bottom(px(12.))
+            .left(px(12.))
+            .right(px(12.))
+            .gap_2()
+            .children(other_videos.into_iter().map(|(peer, frame)| {
+                div()
+                    .relative()
+                    .w(px(144.))
+                    .h(px(88.))
+                    .flex_shrink_0()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .overflow_hidden()
+                    .child(img(ImageSource::Render(frame.clone())).size_full())
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(4.))
+                            .left(px(4.))
+                            .px_1()
+                            .rounded_sm()
+                            .bg(cx.theme().background.opacity(0.85))
+                            .text_xs()
+                            .child(peer.fmt_short()),
+                    )
+            }))
+            .into_any_element();
+        let shared_media_panel = model
+            .shared_media
+            .as_ref()
+            .map(|sync| self.render_shared_media_controls(sync, &phase, cx))
+            .unwrap_or_else(|| div().into_any_element());
+        let shared_media_video = model.shared_media_video.clone();
 
         let status_label = if let Some(msg) = &model.ended_message {
             msg.clone()
@@ -121,7 +166,14 @@ impl CallView {
             .border_1()
             .border_color(cx.theme().border)
             .overflow_hidden()
-            .child(if let Some(remote_img) = &model.remote_video {
+            .child(if let Some(media_img) = &shared_media_video {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(img(ImageSource::Render(media_img.clone())).size_full())
+            } else if let Some(remote_img) = &model.remote_video {
                 div()
                     .size_full()
                     .flex()
@@ -222,7 +274,7 @@ impl CallView {
                             .text_xs()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child(model.peer_name),
+                            .child(participant_label),
                     )
                     .when(model.remote_is_screen_sharing, |el| {
                         el.child(div().text_xs().text_color(cx.theme().muted_foreground).child("·"))
@@ -278,6 +330,44 @@ impl CallView {
                             })
                     }),
             )
+            .child(remote_gallery)
+            .child(if shared_media_video.is_some() {
+                if let Some(camera_img) = &model.remote_video {
+                    div()
+                        .absolute()
+                        .bottom(px(18.))
+                        .right(px(18.))
+                        .w(px(208.))
+                        .h(px(132.))
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .overflow_hidden()
+                        .shadow_xl()
+                        .child(img(ImageSource::Render(camera_img.clone())).size_full())
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(6.))
+                                .left(px(6.))
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(cx.theme().background.opacity(0.86))
+                                .text_xs()
+                                .child(if model.remote_is_screen_sharing {
+                                    "Экран".to_string()
+                                } else {
+                                    model.peer_name.clone()
+                                }),
+                        )
+                } else {
+                    div()
+                }
+            } else {
+                div()
+            })
             .child(pip_box);
 
         // Video bottom controls
@@ -326,8 +416,11 @@ impl CallView {
         } else if is_active {
             let cmd_mute = model.commands.clone();
             let cmd_hangup = model.commands.clone();
+            let cmd_camera = model.commands.clone();
             let state_entity = self.model.clone();
             let cam_enabled = model.local_camera_enabled;
+            let overlay_enabled = model.screen_camera_overlay_enabled;
+            let camera_position = model.screen_camera_position;
             h_flex()
                 .gap_4()
                 .items_center()
@@ -355,12 +448,90 @@ impl CallView {
                             "Вкл. камеру"
                         })
                         .on_click(move |_, _, cx| {
+                            let next = !cam_enabled;
                             state_entity.update(cx, |m, cx| {
-                                m.local_camera_enabled = !m.local_camera_enabled;
+                                m.local_camera_enabled = next;
                                 cx.notify();
                             });
+                            let _ =
+                                cmd_camera.try_send(AppCommand::SetCameraEnabled { enabled: next });
                         }),
                 )
+                .when(model.is_screen_sharing, |el| {
+                    let cmd = model.commands.clone();
+                    let state = self.model.clone();
+                    el.child(
+                        Button::new("screen-camera-overlay")
+                            .outline()
+                            .icon(IconName::PictureInPicture)
+                            .label(if overlay_enabled {
+                                "Камера поверх экрана"
+                            } else {
+                                "Добавить камеру"
+                            })
+                            .tooltip("Встроить камеру в трансляцию экрана")
+                            .on_click(move |_, _, cx| {
+                                let enabled = !overlay_enabled;
+                                state.update(cx, |m, cx| {
+                                    m.screen_camera_overlay_enabled = enabled;
+                                    if enabled {
+                                        m.local_camera_enabled = true;
+                                    }
+                                    cx.notify();
+                                });
+                                let _ = cmd.try_send(AppCommand::SetScreenShareCameraOverlay {
+                                    enabled,
+                                    position: camera_position,
+                                });
+                            }),
+                    )
+                })
+                .when(model.is_screen_sharing && cfg!(target_os = "windows"), |el| {
+                    let cmd = model.commands.clone();
+                    let state = self.model.clone();
+                    let enabled = model.system_audio_share_enabled;
+                    el.child(
+                        Button::new("system-audio-share")
+                            .outline()
+                            .icon(if enabled { IconName::Volume2 } else { IconName::VolumeX })
+                            .label(if enabled {
+                                "Звук системы в эфире"
+                            } else {
+                                "Добавить звук системы"
+                            })
+                            .tooltip("Передавать звук с устройства вместе с экраном")
+                            .on_click(move |_, _, cx| {
+                                let enabled = !enabled;
+                                state.update(cx, |m, cx| {
+                                    m.system_audio_share_enabled = enabled;
+                                    cx.notify();
+                                });
+                                let _ = cmd.try_send(AppCommand::SetSystemAudioShare { enabled });
+                            }),
+                    )
+                })
+                .when(model.is_screen_sharing && overlay_enabled, |el| {
+                    let cmd = model.commands.clone();
+                    let state = self.model.clone();
+                    el.child(
+                        Button::new("screen-camera-position")
+                            .outline()
+                            .icon(IconName::Move)
+                            .label(camera_position.label())
+                            .tooltip("Переместить камеру в другой угол")
+                            .on_click(move |_, _, cx| {
+                                let position = camera_position.next();
+                                state.update(cx, |m, cx| {
+                                    m.screen_camera_position = position;
+                                    cx.notify();
+                                });
+                                let _ = cmd.try_send(AppCommand::SetScreenShareCameraOverlay {
+                                    enabled: true,
+                                    position,
+                                });
+                            }),
+                    )
+                })
                 .child({
                     let cmd_screen = model.commands.clone();
                     let state_entity = self.model.clone();
@@ -382,8 +553,15 @@ impl CallView {
                             let next = !is_sharing;
                             state_entity.update(cx, |m, cx| {
                                 m.is_screen_sharing = next;
+                                if !next {
+                                    m.system_audio_share_enabled = false;
+                                }
                                 cx.notify();
                             });
+                            if !next {
+                                let _ = cmd_screen
+                                    .try_send(AppCommand::SetSystemAudioShare { enabled: false });
+                            }
                             let _ =
                                 cmd_screen.try_send(AppCommand::SetScreenShare { enabled: next });
                         })
@@ -431,6 +609,7 @@ impl CallView {
             .p_4()
             .gap_4()
             .child(main_video_stage)
+            .child(shared_media_panel)
             .child(
                 h_flex().w_full().justify_center().child(
                     h_flex()

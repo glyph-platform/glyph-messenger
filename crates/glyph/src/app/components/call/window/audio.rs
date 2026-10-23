@@ -21,6 +21,7 @@ impl CallView {
         let is_outgoing = matches!(phase, CallPhase::Outgoing { .. });
         let is_incoming = matches!(phase, CallPhase::Incoming { .. });
         let is_ended = model.ended_message.is_some() || phase.is_idle();
+        let participant_count = phase.participants().len().max(1) + 1;
 
         let muted = match &phase {
             CallPhase::Active { muted, .. } => *muted,
@@ -46,7 +47,7 @@ impl CallView {
                 .text_sm()
                 .font_medium()
                 .text_color(cx.theme().chart_bullish)
-                .child("В разговоре · E2E защита")
+                .child(format!("В разговоре · Участников: {participant_count} · E2E защита"))
         } else if is_outgoing {
             div()
                 .px_3()

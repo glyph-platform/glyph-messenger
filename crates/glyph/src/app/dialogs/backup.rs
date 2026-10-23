@@ -588,7 +588,7 @@ pub fn parse_store_backup(file: &BackupFile) -> StoreBackupData {
                     kind,
                     chat_type: match kind {
                         ChatKind::Direct => glyph_core::ChatType::CloudDirect,
-                        ChatKind::Group => glyph_core::ChatType::CloudGroup,
+                        ChatKind::Group => glyph_core::ChatType::P2PGroup,
                     },
                     title: c.title.clone(),
                     peer,

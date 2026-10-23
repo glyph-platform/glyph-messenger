@@ -238,12 +238,38 @@ impl Node {
         self.cmd_tx.send(NetCommand::HangupCall).await.map_err(|_| NetError::Closed)
     }
 
+    pub async fn hangup_peer(&self, peer: EndpointId) -> Result<()> {
+        self.cmd_tx.send(NetCommand::HangupPeer { peer }).await.map_err(|_| NetError::Closed)
+    }
+
     pub async fn mute_call(&self, muted: bool) -> Result<()> {
         self.cmd_tx.send(NetCommand::MuteCall { muted }).await.map_err(|_| NetError::Closed)
     }
 
     pub async fn set_screen_share(&self, enabled: bool) -> Result<()> {
         self.cmd_tx.send(NetCommand::SetScreenShare { enabled }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn set_system_audio_share(&self, enabled: bool) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::SetSystemAudioShare { enabled })
+            .await
+            .map_err(|_| NetError::Closed)
+    }
+
+    pub async fn set_camera_enabled(&self, enabled: bool) -> Result<()> {
+        self.cmd_tx.send(NetCommand::SetCameraEnabled { enabled }).await.map_err(|_| NetError::Closed)
+    }
+
+    pub async fn set_screen_share_camera_overlay(
+        &self,
+        enabled: bool,
+        position: glyph_media::ScreenCameraPosition,
+    ) -> Result<()> {
+        self.cmd_tx
+            .send(NetCommand::SetScreenShareCameraOverlay { enabled, position })
+            .await
+            .map_err(|_| NetError::Closed)
     }
 
     pub async fn set_audio_devices(
@@ -398,11 +424,23 @@ async fn command_loop(
             NetCommand::HangupCall => {
                 calls.hangup().await;
             }
+            NetCommand::HangupPeer { peer } => {
+                calls.hangup_peer(peer).await;
+            }
             NetCommand::MuteCall { muted } => {
                 calls.set_muted(muted).await;
             }
             NetCommand::SetScreenShare { enabled } => {
                 calls.set_screen_sharing(enabled).await;
+            }
+            NetCommand::SetSystemAudioShare { enabled } => {
+                calls.set_system_audio_enabled(enabled).await;
+            }
+            NetCommand::SetCameraEnabled { enabled } => {
+                calls.set_camera_enabled(enabled).await;
+            }
+            NetCommand::SetScreenShareCameraOverlay { enabled, position } => {
+                calls.set_screen_share_camera_overlay(enabled, position).await;
             }
             NetCommand::SetAudioDevices { input, output } => {
                 calls.set_audio_devices(input, output);

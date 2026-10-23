@@ -227,7 +227,7 @@ impl ChatRoomFeature {
                     .flex_shrink_0()
                     .gap_1()
                     .items_center()
-                    .when(is_direct, |el| {
+                    .when(is_direct || active_chat.kind == ChatKind::Group, |el| {
                         let disp_call = dispatcher.clone();
                         let disp_video = dispatcher.clone();
                         el.child(

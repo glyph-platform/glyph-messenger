@@ -14,6 +14,7 @@ pub enum ChatType {
     CloudDirect,
     CloudGroup,
     P2PSecret,
+    P2PGroup,
 }
 
 impl ChatType {
@@ -30,6 +31,7 @@ impl ChatType {
             Self::CloudDirect => "cloud_direct",
             Self::CloudGroup => "cloud_group",
             Self::P2PSecret => "p2p_secret",
+            Self::P2PGroup => "p2p_group",
         }
     }
 }
@@ -120,6 +122,39 @@ pub enum ReceiptKind {
 pub enum CallMedia {
     Audio,
     AudioVideo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum CallMediaAction {
+    Load,
+    Play,
+    Pause,
+    Seek,
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct CallMediaSync {
+    pub call_id: CallId,
+    pub blob_hash: BlobHash,
+    pub name: String,
+    pub action: CallMediaAction,
+    pub position_ms: u64,
+    pub starts_at_ms: u64,
+}
+
+impl CallMediaSync {
+    pub fn new(
+        call_id: CallId,
+        blob_hash: BlobHash,
+        name: String,
+        action: CallMediaAction,
+        position_ms: u64,
+        starts_at_ms: u64,
+    ) -> Self {
+        Self { call_id, blob_hash, name, action, position_ms, starts_at_ms }
+    }
 }
 
 #[derive(
@@ -576,6 +611,7 @@ pub enum Payload {
     CallHangup {
         call_id: CallId,
     },
+    CallMediaSync(CallMediaSync),
     MlsKeyPackage {
         package: Vec<u8>,
     },
@@ -616,6 +652,7 @@ impl Payload {
             Self::CallAccept { .. } => "call_accept",
             Self::CallReject { .. } => "call_reject",
             Self::CallHangup { .. } => "call_hangup",
+            Self::CallMediaSync(_) => "call_media_sync",
             Self::MlsKeyPackage { .. } => "mls_key_package",
             Self::Mls { .. } => "mls",
             Self::SyncRequest(_) => "sync_request",

@@ -532,18 +532,27 @@ pub fn list_camera_devices() -> Vec<String> {
     use windows::core::*;
 
     const CLSID_SYSTEM_DEVICE_ENUM: GUID = GUID::from_u128(0x62be5d10_60eb_11d0_bd3b_00a0c911ce86);
-    const CLSID_VIDEO_INPUT_DEVICE_CATEGORY: GUID = GUID::from_u128(0x860bb310_5d01_11d0_bd3b_00a0c911ce86);
+    const CLSID_VIDEO_INPUT_DEVICE_CATEGORY: GUID =
+        GUID::from_u128(0x860bb310_5d01_11d0_bd3b_00a0c911ce86);
 
     let mut devices = Vec::new();
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        if let Ok(dev_enum) = CoCreateInstance::<_, ICreateDevEnum>(&CLSID_SYSTEM_DEVICE_ENUM, None, CLSCTX_INPROC_SERVER) {
+        if let Ok(dev_enum) = CoCreateInstance::<_, ICreateDevEnum>(
+            &CLSID_SYSTEM_DEVICE_ENUM,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) {
             let mut p_enum = None;
-            if dev_enum.CreateClassEnumerator(&CLSID_VIDEO_INPUT_DEVICE_CATEGORY, &mut p_enum, 0).is_ok() {
+            if dev_enum
+                .CreateClassEnumerator(&CLSID_VIDEO_INPUT_DEVICE_CATEGORY, &mut p_enum, 0)
+                .is_ok()
+            {
                 if let Some(enum_moniker) = p_enum {
                     let mut moniker = [None; 1];
                     let mut fetched = 0;
-                    while enum_moniker.Next(&mut moniker, Some(&mut fetched)).is_ok() && fetched > 0 {
+                    while enum_moniker.Next(&mut moniker, Some(&mut fetched)).is_ok() && fetched > 0
+                    {
                         if let Some(m) = &moniker[0] {
                             if let Ok(bag) = m.BindToStorage::<_, _, IPropertyBag>(None, None) {
                                 let mut var = VARIANT::default();
@@ -646,17 +655,11 @@ impl FfmpegDeviceCapture {
 
         let stream_index = input_ctx.streams().best(ffmpeg_next::media::Type::Video)?.index();
         let stream = input_ctx.stream(stream_index)?;
-        let context_decoder = ffmpeg_next::codec::context::Context::from_parameters(stream.parameters()).ok()?;
+        let context_decoder =
+            ffmpeg_next::codec::context::Context::from_parameters(stream.parameters()).ok()?;
         let decoder = context_decoder.decoder().video().ok()?;
 
-        Some(Self {
-            input_ctx,
-            stream_index,
-            decoder,
-            scaler: None,
-            target_width,
-            target_height,
-        })
+        Some(Self { input_ctx, stream_index, decoder, scaler: None, target_width, target_height })
     }
 
     pub fn read_frame(&mut self) -> Option<Vec<u8>> {
@@ -746,12 +749,7 @@ impl CameraSource {
         } else {
             info!("no hardware camera available, using synthetic test pattern fallback");
         }
-        Self {
-            width,
-            height,
-            synthetic_phase: 0,
-            device_capture,
-        }
+        Self { width, height, synthetic_phase: 0, device_capture }
     }
 
     /// Read next video frame as RGBA bytes.
@@ -794,6 +792,90 @@ pub enum VideoSourceType {
     Screen,
 }
 
+/// Corner used for the camera picture-in-picture when sharing the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreenCameraPosition {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+impl ScreenCameraPosition {
+    pub fn next(self) -> Self {
+        match self {
+            Self::TopLeft => Self::TopRight,
+            Self::TopRight => Self::BottomRight,
+            Self::BottomRight => Self::BottomLeft,
+            Self::BottomLeft => Self::TopLeft,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "Сверху слева",
+            Self::TopRight => "Сверху справа",
+            Self::BottomLeft => "Снизу слева",
+            Self::BottomRight => "Снизу справа",
+        }
+    }
+}
+
+/// Composite a quarter-size camera frame over a screen frame, with a small opaque border.
+pub fn composite_camera_overlay(
+    screen: &mut [u8],
+    camera: &[u8],
+    width: usize,
+    height: usize,
+    position: ScreenCameraPosition,
+) {
+    if screen.len() < width.saturating_mul(height).saturating_mul(4)
+        || camera.len() < width.saturating_mul(height).saturating_mul(4)
+        || width < 8
+        || height < 8
+    {
+        return;
+    }
+
+    let overlay_w = (width / 4).max(1);
+    let overlay_h = (height / 4).max(1);
+    let margin_x = (width / 40).max(4);
+    let margin_y = (height / 40).max(4);
+    let x0 = match position {
+        ScreenCameraPosition::TopLeft | ScreenCameraPosition::BottomLeft => margin_x,
+        ScreenCameraPosition::TopRight | ScreenCameraPosition::BottomRight => {
+            width.saturating_sub(overlay_w + margin_x)
+        }
+    };
+    let y0 = match position {
+        ScreenCameraPosition::TopLeft | ScreenCameraPosition::TopRight => margin_y,
+        ScreenCameraPosition::BottomLeft | ScreenCameraPosition::BottomRight => {
+            height.saturating_sub(overlay_h + margin_y)
+        }
+    };
+
+    let border = 2usize;
+    for y in 0..overlay_h {
+        for x in 0..overlay_w {
+            let target_x = x0 + x;
+            let target_y = y0 + y;
+            if target_x >= width || target_y >= height {
+                continue;
+            }
+            let target = (target_y * width + target_x) * 4;
+            if x < border || y < border || x + border >= overlay_w || y + border >= overlay_h {
+                screen[target..target + 4].copy_from_slice(&[245, 245, 245, 255]);
+                continue;
+            }
+            let source_x = x * width / overlay_w;
+            let source_y = y * height / overlay_h;
+            let source = (source_y * width + source_x) * 4;
+            screen[target..target + 4].copy_from_slice(&camera[source..source + 4]);
+        }
+    }
+}
+
 impl VideoSourceType {
     pub fn is_screen(self) -> bool {
         matches!(self, Self::Screen)
@@ -814,12 +896,16 @@ pub fn spawn_video_pipeline(
     height: usize,
     source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
     active: Arc<AtomicBool>,
+    camera_enabled: Arc<AtomicBool>,
+    camera_overlay: Arc<AtomicBool>,
+    camera_position: Arc<parking_lot::RwLock<ScreenCameraPosition>>,
 ) -> (
-    tokio::sync::mpsc::Receiver<EncodedVideoPacket>,
+    tokio::sync::broadcast::Sender<EncodedVideoPacket>,
     Arc<AtomicBool>,
     Arc<parking_lot::RwLock<String>>,
 ) {
-    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let (tx, _) = tokio::sync::broadcast::channel(16);
+    let capture_tx = tx.clone();
     let pli_signal = Arc::new(AtomicBool::new(false));
     let pli_signal_clone = pli_signal.clone();
     let active_encoder = Arc::new(parking_lot::RwLock::new(String::new()));
@@ -862,14 +948,27 @@ pub fn spawn_video_pipeline(
 
             let rgba = match current_source {
                 VideoSourceType::Camera => camera.next_frame(),
-                VideoSourceType::Screen => screen.next_frame(),
+                VideoSourceType::Screen => {
+                    let mut frame = screen.next_frame();
+                    if camera_overlay.load(Ordering::Relaxed)
+                        && camera_enabled.load(Ordering::Relaxed)
+                    {
+                        let camera_frame = camera.next_frame();
+                        composite_camera_overlay(
+                            &mut frame,
+                            &camera_frame,
+                            width,
+                            height,
+                            *camera_position.read(),
+                        );
+                    }
+                    frame
+                }
             };
 
             match encoder.encode_rgba(&rgba) {
                 Ok(Some(packet)) => {
-                    if tx.blocking_send(packet).is_err() {
-                        break;
-                    }
+                    let _ = capture_tx.send(packet);
                 }
                 Ok(None) => {}
                 Err(err) => {
@@ -885,7 +984,7 @@ pub fn spawn_video_pipeline(
         debug!("video capture pipeline terminated");
     });
 
-    (rx, pli_signal, active_encoder)
+    (tx, pli_signal, active_encoder)
 }
 
 #[cfg(test)]

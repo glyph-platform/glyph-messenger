@@ -6,29 +6,24 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use std::collections::HashMap;
 
-use bytes::{BufMut, BytesMut};
-use glyph_protocol::{
-    AudioChannelsMode, CALL_ALPN, CallMedia, CallMediaStats, EndpointId, MediaConfig,
-};
+use glyph_protocol::{CALL_ALPN, CallMedia, EndpointId, MediaConfig};
 use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use tokio::sync::Mutex;
-use tokio::time::interval;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::addr::{PeerBook, glyph_id};
 use crate::error::{NetError, Result};
 use crate::events::NetEvent;
-use crate::framing::{read_frame, write_frame};
-use crate::media::{
-    AudioDecoder, AudioEncoder, AudioFilterProcessor, Consumer, JitterBuffer, JitterOutput,
-    Producer, VideoDecoder, VideoSourceType, detect_hardware_encoder_name, spawn_video_pipeline,
-};
+use crate::framing::write_frame;
+use crate::media::{ScreenCameraPosition, VideoSourceType, spawn_video_pipeline};
+
+mod media;
+use self::media::pump_media;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const FRAME_SAMPLES: usize = 960; // 20 ms at 48 kHz
@@ -47,7 +42,15 @@ struct CallInner {
     endpoint: Endpoint,
     events: async_channel::Sender<NetEvent>,
     video_tx: async_channel::Sender<crate::events::VideoFrame>,
-    session: Mutex<Option<LiveCall>>,
+    sessions: Mutex<HashMap<EndpointId, LiveCall>>,
+    source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
+    video_active: Arc<AtomicBool>,
+    video_capable: Arc<AtomicBool>,
+    camera_enabled: Arc<AtomicBool>,
+    camera_overlay: Arc<AtomicBool>,
+    camera_position: Arc<parking_lot::RwLock<ScreenCameraPosition>>,
+    system_audio_enabled: Arc<AtomicBool>,
+    video_pipeline: Mutex<Option<VideoPipeline>>,
     muted: Arc<AtomicBool>,
     audio_devices: Arc<parking_lot::RwLock<(Option<String>, Option<String>)>>,
     media_config: Arc<parking_lot::RwLock<MediaConfig>>,
@@ -57,11 +60,15 @@ struct CallInner {
 }
 
 struct LiveCall {
-    peer: EndpointId,
     stop: Arc<AtomicBool>,
-    source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
-    video_active: Arc<AtomicBool>,
     screen_share_tx: tokio::sync::mpsc::Sender<bool>,
+}
+
+struct VideoPipeline {
+    stop: Arc<AtomicBool>,
+    sender: tokio::sync::broadcast::Sender<crate::media::EncodedVideoPacket>,
+    pli_signal: Arc<AtomicBool>,
+    active_encoder_label: Arc<parking_lot::RwLock<String>>,
 }
 
 impl std::fmt::Debug for CallProtocol {
@@ -83,7 +90,17 @@ impl CallProtocol {
                 endpoint,
                 events,
                 video_tx,
-                session: Mutex::new(None),
+                sessions: Mutex::new(HashMap::new()),
+                source_type: Arc::new(parking_lot::RwLock::new(VideoSourceType::Camera)),
+                video_active: Arc::new(AtomicBool::new(false)),
+                video_capable: Arc::new(AtomicBool::new(false)),
+                camera_enabled: Arc::new(AtomicBool::new(false)),
+                camera_overlay: Arc::new(AtomicBool::new(false)),
+                camera_position: Arc::new(
+                    parking_lot::RwLock::new(ScreenCameraPosition::default()),
+                ),
+                system_audio_enabled: Arc::new(AtomicBool::new(false)),
+                video_pipeline: Mutex::new(None),
                 muted: Arc::new(AtomicBool::new(false)),
                 audio_devices: Arc::new(parking_lot::RwLock::new((None, None))),
                 media_config: Arc::new(parking_lot::RwLock::new(MediaConfig::default())),
@@ -116,27 +133,118 @@ impl CallProtocol {
     }
 
     pub async fn set_screen_sharing(&self, enabled: bool) {
-        if let Some(live) = self.inner.session.lock().await.as_ref() {
-            if enabled {
-                *live.source_type.write() = VideoSourceType::Screen;
-                live.video_active.store(true, Ordering::Relaxed);
-            } else {
-                *live.source_type.write() = VideoSourceType::Camera;
-                let is_video = self.inner.active_media.read().get(&live.peer).copied()
-                    == Some(CallMedia::AudioVideo);
-                if !is_video {
-                    live.video_active.store(false, Ordering::Relaxed);
-                }
-            }
-            let _ = live.screen_share_tx.send(enabled).await;
+        if enabled {
+            *self.inner.source_type.write() = VideoSourceType::Screen;
+            self.inner.video_active.store(true, Ordering::Relaxed);
+        } else {
+            *self.inner.source_type.write() = VideoSourceType::Camera;
+            self.inner.system_audio_enabled.store(false, Ordering::Relaxed);
+            self.inner.video_active.store(
+                self.inner.video_capable.load(Ordering::Relaxed)
+                    && self.inner.camera_enabled.load(Ordering::Relaxed),
+                Ordering::Relaxed,
+            );
         }
+        let screen_share_txs = {
+            let sessions = self.inner.sessions.lock().await;
+            sessions.values().map(|live| live.screen_share_tx.clone()).collect::<Vec<_>>()
+        };
+        for tx in screen_share_txs {
+            let _ = tx.send(enabled).await;
+        }
+    }
+
+    pub async fn set_system_audio_enabled(&self, enabled: bool) {
+        self.inner
+            .system_audio_enabled
+            .store(enabled && self.inner.source_type.read().is_screen(), Ordering::Relaxed);
+    }
+
+    pub async fn set_camera_enabled(&self, enabled: bool) {
+        self.inner.camera_enabled.store(enabled, Ordering::Relaxed);
+        if !self.inner.source_type.read().is_screen() {
+            self.inner.video_active.store(
+                enabled && self.inner.video_capable.load(Ordering::Relaxed),
+                Ordering::Relaxed,
+            );
+        }
+    }
+
+    pub async fn set_screen_share_camera_overlay(
+        &self,
+        enabled: bool,
+        position: ScreenCameraPosition,
+    ) {
+        if enabled {
+            self.inner.camera_enabled.store(true, Ordering::Relaxed);
+        }
+        self.inner.camera_overlay.store(enabled, Ordering::Relaxed);
+        *self.inner.camera_position.write() = position;
     }
 
     pub async fn hangup(&self) {
         self.inner.active_media.write().clear();
-        if let Some(live) = self.inner.session.lock().await.take() {
+        let sessions = std::mem::take(&mut *self.inner.sessions.lock().await);
+        for live in sessions.into_values() {
             live.stop.store(true, Ordering::Relaxed);
         }
+        self.stop_video_pipeline().await;
+    }
+
+    pub async fn hangup_peer(&self, peer: EndpointId) {
+        self.inner.active_media.write().remove(&peer);
+        let is_idle = {
+            let mut sessions = self.inner.sessions.lock().await;
+            if let Some(live) = sessions.remove(&peer) {
+                live.stop.store(true, Ordering::Relaxed);
+            }
+            sessions.is_empty()
+        };
+        if is_idle {
+            self.stop_video_pipeline().await;
+        }
+    }
+
+    async fn stop_video_pipeline(&self) {
+        self.inner.video_active.store(false, Ordering::Relaxed);
+        self.inner.video_capable.store(false, Ordering::Relaxed);
+        self.inner.camera_enabled.store(false, Ordering::Relaxed);
+        self.inner.system_audio_enabled.store(false, Ordering::Relaxed);
+        if let Some(pipeline) = self.inner.video_pipeline.lock().await.take() {
+            pipeline.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    async fn ensure_video_pipeline(
+        &self,
+        video_config: &MediaConfig,
+    ) -> (
+        tokio::sync::broadcast::Receiver<crate::media::EncodedVideoPacket>,
+        Arc<AtomicBool>,
+        Arc<parking_lot::RwLock<String>>,
+    ) {
+        let mut slot = self.inner.video_pipeline.lock().await;
+        if slot.is_none() {
+            let (width, height) = video_config.video_quality.dimensions();
+            let stop = Arc::new(AtomicBool::new(false));
+            let (sender, pli_signal, active_encoder_label) = spawn_video_pipeline(
+                stop.clone(),
+                width,
+                height,
+                self.inner.source_type.clone(),
+                self.inner.video_active.clone(),
+                self.inner.camera_enabled.clone(),
+                self.inner.camera_overlay.clone(),
+                self.inner.camera_position.clone(),
+            );
+            *slot = Some(VideoPipeline { stop, sender, pli_signal, active_encoder_label });
+        }
+        let pipeline = slot.as_ref().expect("video pipeline initialized");
+        (
+            pipeline.sender.subscribe(),
+            pipeline.pli_signal.clone(),
+            pipeline.active_encoder_label.clone(),
+        )
     }
 
     /// Caller side: dial the callee after they accepted.
@@ -202,29 +310,33 @@ impl CallProtocol {
         let (screen_share_tx, screen_share_rx) = tokio::sync::mpsc::channel(8);
         let media = self.inner.active_media.read().get(&peer).copied().unwrap_or(CallMedia::Audio);
         let video_enabled = matches!(media, CallMedia::AudioVideo);
-        let source_type = Arc::new(parking_lot::RwLock::new(VideoSourceType::Camera));
-        let video_active = Arc::new(AtomicBool::new(video_enabled));
-
+        let is_first_session = self.inner.sessions.lock().await.is_empty();
+        if is_first_session {
+            *self.inner.source_type.write() = VideoSourceType::Camera;
+            self.inner.video_capable.store(video_enabled, Ordering::Relaxed);
+            self.inner.camera_enabled.store(video_enabled, Ordering::Relaxed);
+            self.inner.camera_overlay.store(false, Ordering::Relaxed);
+            self.inner.video_active.store(video_enabled, Ordering::Relaxed);
+        }
+        let media_config = self.inner.media_config.read().clone();
+        let (video_rx, pli_signal, active_encoder_label) =
+            self.ensure_video_pipeline(&media_config).await;
         {
-            let mut slot = self.inner.session.lock().await;
-            if let Some(existing) = slot.take() {
+            let mut sessions = self.inner.sessions.lock().await;
+            if let Some(existing) = sessions.remove(&peer) {
                 existing.stop.store(true, Ordering::Relaxed);
             }
-            *slot = Some(LiveCall {
-                peer,
-                stop: stop.clone(),
-                source_type: source_type.clone(),
-                video_active: video_active.clone(),
-                screen_share_tx,
-            });
+            sessions.insert(peer, LiveCall { stop: stop.clone(), screen_share_tx });
         }
         let muted = self.inner.muted.clone();
         muted.store(false, Ordering::Relaxed);
         let events = self.inner.events.clone();
         let session = self.inner.clone();
+        let live_media_config = self.inner.media_config.clone();
+        let source_type = self.inner.source_type.clone();
+        let video_active = self.inner.video_active.clone();
+        let system_audio_enabled = self.inner.system_audio_enabled.clone();
         let (in_dev, out_dev) = self.inner.audio_devices.read().clone();
-        let media_config = self.inner.media_config.clone();
-
         let video_tx = self.inner.video_tx.clone();
 
         let conn_pump = conn.clone();
@@ -242,9 +354,13 @@ impl CallProtocol {
                 video_tx,
                 in_dev,
                 out_dev,
-                media_config,
+                live_media_config,
                 source_type,
                 video_active,
+                system_audio_enabled,
+                video_rx,
+                pli_signal,
+                active_encoder_label,
                 screen_share_rx,
             )
             .await
@@ -254,9 +370,18 @@ impl CallProtocol {
                 info!(%peer, "call media ended cleanly");
             }
             stop.store(true, Ordering::Relaxed);
-            let mut slot = session.session.lock().await;
-            if slot.as_ref().map(|s| s.peer) == Some(peer) {
-                *slot = None;
+            let should_stop_video = {
+                let mut sessions = session.sessions.lock().await;
+                sessions.remove(&peer);
+                sessions.is_empty()
+            };
+            if should_stop_video {
+                session.video_active.store(false, Ordering::Relaxed);
+                session.video_capable.store(false, Ordering::Relaxed);
+                session.camera_enabled.store(false, Ordering::Relaxed);
+                if let Some(pipeline) = session.video_pipeline.lock().await.take() {
+                    pipeline.stop.store(true, Ordering::Relaxed);
+                }
             }
             conn.close(0u32.into(), b"hangup");
             let _ = events.send(NetEvent::CallEnded { peer }).await;
@@ -277,428 +402,4 @@ impl ProtocolHandler for CallProtocol {
             .map_err(|e| AcceptError::from(std::io::Error::other(e.to_string())))?;
         Ok(())
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn pump_media(
-    peer: EndpointId,
-    conn: Connection,
-    mut send: SendStream,
-    mut recv: RecvStream,
-    stop: Arc<AtomicBool>,
-    muted: Arc<AtomicBool>,
-    events: async_channel::Sender<NetEvent>,
-    video_tx: async_channel::Sender<crate::events::VideoFrame>,
-    in_device: Option<String>,
-    out_device: Option<String>,
-    media_config: Arc<parking_lot::RwLock<MediaConfig>>,
-    source_type: Arc<parking_lot::RwLock<VideoSourceType>>,
-    video_active: Arc<AtomicBool>,
-    mut screen_share_rx: tokio::sync::mpsc::Receiver<bool>,
-) -> Result<()> {
-    let media_cfg = media_config.read().clone();
-    let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
-    let opus_channels =
-        if is_stereo { glyph_media::Channels::Stereo } else { glyph_media::Channels::Mono };
-    let channels_u16: u16 = if is_stereo { 2 } else { 1 };
-    let frame_samples = FRAME_SAMPLES * (channels_u16 as usize);
-    let target_bitrate = media_cfg.audio_quality.bitrate_bps(channels_u16);
-
-    let (mut capture_cons, mut playback_prod, _audio) =
-        spawn_audio(stop.clone(), muted, in_device, out_device, channels_u16);
-    let mut audio_enc = AudioEncoder::with_config(opus_channels, target_bitrate).ok();
-    let mut audio_dec = AudioDecoder::with_channels(opus_channels).ok();
-    let mut video_dec =
-        if video_active.load(Ordering::Relaxed) { VideoDecoder::new().ok() } else { None };
-    let mut filter_proc = AudioFilterProcessor::with_channels(
-        media_cfg.ffmpeg_filters.clone(),
-        SAMPLE_RATE as f32,
-        channels_u16,
-    );
-
-    let mut audio_jitter: JitterBuffer<Vec<u8>> = JitterBuffer::new(Duration::from_millis(40), 50);
-
-    let (video_w, video_h) = media_cfg.video_quality.dimensions();
-    let (video_rx_stream, pli_signal, active_encoder_label) = spawn_video_pipeline(
-        stop.clone(),
-        video_w,
-        video_h,
-        source_type.clone(),
-        video_active.clone(),
-    );
-    let mut video_rx = Some(video_rx_stream);
-
-    let mut audio_ticker = interval(Duration::from_millis(20));
-    audio_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut stats_ticker = interval(Duration::from_millis(1000));
-    stats_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut audio_seq = 0u16;
-    let mut audio_timestamp = 0u32;
-    let mut has_started_audio = false;
-    let mut consecutive_empty = 0usize;
-
-    let mut sec_audio_tx_bytes: u32 = 0;
-    let mut sec_audio_tx_packets: u32 = 0;
-    let mut sec_audio_rx_bytes: u32 = 0;
-    let mut sec_audio_rx_packets: u32 = 0;
-    let mut sec_audio_rx_loss: u32 = 0;
-    let mut sec_video_tx_bytes: u32 = 0;
-    let mut sec_video_tx_frames: u32 = 0;
-    let mut sec_video_rx_bytes: u32 = 0;
-    let mut sec_video_rx_frames: u32 = 0;
-    let mut last_rx_w: u32 = 0;
-    let mut last_rx_h: u32 = 0;
-
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-
-        tokio::select! {
-            // Periodic 1-second call statistics emission
-            _ = stats_ticker.tick() => {
-                let total_rx = sec_audio_rx_packets + sec_audio_rx_loss;
-                let loss_pct = if total_rx > 0 {
-                    (sec_audio_rx_loss as f32 / total_rx as f32) * 100.0
-                } else {
-                    0.0
-                };
-
-                let is_sharing_screen = source_type.read().is_screen();
-                let is_vid_active = video_active.load(Ordering::Relaxed);
-                let enc_name = if is_vid_active {
-                    let name = active_encoder_label.read().clone();
-                    let base = if name.is_empty() {
-                        detect_hardware_encoder_name()
-                    } else {
-                        name
-                    };
-                    if is_sharing_screen {
-                        format!("{base} (Экран)")
-                    } else {
-                        base
-                    }
-                } else {
-                    "Disabled".to_string()
-                };
-
-                let stats = CallMediaStats {
-                    audio_tx_bitrate_kbps: (sec_audio_tx_bytes * 8) / 1000,
-                    audio_tx_channels: channels_u16 as u8,
-                    audio_tx_sample_rate: SAMPLE_RATE,
-                    audio_tx_packets_per_sec: sec_audio_tx_packets,
-                    audio_rx_bitrate_kbps: (sec_audio_rx_bytes * 8) / 1000,
-                    audio_rx_channels: channels_u16 as u8,
-                    audio_rx_packets_per_sec: sec_audio_rx_packets,
-                    audio_rx_loss_percent: loss_pct,
-                    audio_jitter_ms: audio_jitter.jitter_ms(),
-                    video_tx_enabled: is_vid_active && sec_video_tx_frames > 0,
-                    video_tx_width: if is_vid_active { video_w as u32 } else { 0 },
-                    video_tx_height: if is_vid_active { video_h as u32 } else { 0 },
-                    video_tx_fps: sec_video_tx_frames,
-                    video_tx_bitrate_kbps: (sec_video_tx_bytes * 8) / 1000,
-                    video_tx_encoder: enc_name,
-                    video_rx_enabled: sec_video_rx_frames > 0,
-                    video_rx_width: last_rx_w,
-                    video_rx_height: last_rx_h,
-                    video_rx_fps: sec_video_rx_frames,
-                    video_rx_bitrate_kbps: (sec_video_rx_bytes * 8) / 1000,
-                };
-                let _ = events.send(NetEvent::CallStats { peer, stats }).await;
-
-                sec_audio_tx_bytes = 0;
-                sec_audio_tx_packets = 0;
-                sec_audio_rx_bytes = 0;
-                sec_audio_rx_packets = 0;
-                sec_audio_rx_loss = 0;
-                sec_video_tx_bytes = 0;
-                sec_video_tx_frames = 0;
-                sec_video_rx_bytes = 0;
-                sec_video_rx_frames = 0;
-
-                // Sync dynamic audio bitrate and ffmpeg filters if modified during call
-                let live_cfg = media_config.read().clone();
-                let live_bitrate = live_cfg.audio_quality.bitrate_bps(channels_u16);
-                if let Some(enc) = audio_enc.as_mut() {
-                    if enc.bitrate_bps() != live_bitrate {
-                        let _ = enc.set_bitrate(live_bitrate);
-                    }
-                    // Adapt In-Band FEC budget to observed network packet loss
-                    let loss_int = loss_pct.round().clamp(0.0, 100.0) as u8;
-                    let _ = enc.set_packet_loss_perc(loss_int.max(10));
-                }
-                if filter_proc.pipeline() != &live_cfg.ffmpeg_filters {
-                    filter_proc.update_pipeline(live_cfg.ffmpeg_filters);
-                }
-            }
-
-            // Screen share toggle signal from local UI
-            Some(is_sharing) = screen_share_rx.recv() => {
-                let state_pkt = vec![TAG_SCREEN_SHARE_STATE, if is_sharing { 1 } else { 0 }];
-                let _ = write_frame(&mut send, &state_pkt).await;
-                pli_signal.store(true, Ordering::Relaxed);
-            }
-
-            // Audio transmit tick (every 20ms)
-            _ = audio_ticker.tick() => {
-                let target_samples = frame_samples;
-                let mut raw_pcm = vec![0.0f32; target_samples];
-                let read = capture_cons.pop_slice(&mut raw_pcm);
-                if read < target_samples {
-                    raw_pcm[read..].fill(0.0);
-                }
-
-                let pcm = filter_proc.process(&raw_pcm);
-
-                if let Some(enc) = audio_enc.as_mut() {
-                    let mut opus_buf = [0u8; 1275];
-                    if let Ok(encoded_len) = enc.encode_to_slice(&pcm, &mut opus_buf) {
-                        let mut dgram = BytesMut::with_capacity(7 + encoded_len);
-                        dgram.put_u8(TAG_AUDIO_OPUS);
-                        dgram.put_u16_le(audio_seq);
-                        dgram.put_u32_le(audio_timestamp);
-                        dgram.put_slice(&opus_buf[..encoded_len]);
-                        let dgram = dgram.freeze();
-
-                        audio_seq = audio_seq.wrapping_add(1);
-                        audio_timestamp = audio_timestamp.wrapping_add(FRAME_SAMPLES as u32);
-                        sec_audio_tx_bytes = sec_audio_tx_bytes.saturating_add(dgram.len() as u32);
-                        sec_audio_tx_packets = sec_audio_tx_packets.saturating_add(1);
-
-                        // QUIC Unreliable Datagram: zero Head-of-Line blocking!
-                        if conn.send_datagram(dgram).is_err() {
-                            // Fallback to reliable bi-stream if datagrams are unsupported or buffer is full
-                            let mut stream_pkt = Vec::with_capacity(5 + encoded_len);
-                            stream_pkt.push(TAG_AUDIO_OPUS);
-                            stream_pkt.extend_from_slice(&(audio_seq as u32).to_le_bytes());
-                            stream_pkt.extend_from_slice(&opus_buf[..encoded_len]);
-                            let _ = write_frame(&mut send, &stream_pkt).await;
-                        }
-                    }
-                }
-
-                // Audio playout from JitterBuffer
-                match audio_jitter.pop() {
-                    JitterOutput::Frame(packet) => {
-                        has_started_audio = true;
-                        consecutive_empty = 0;
-                        if let Some(dec) = audio_dec.as_mut()
-                            && let Ok(decoded_pcm) = dec.decode(&packet)
-                        {
-                            let _ = playback_prod.push_slice(decoded_pcm);
-                        }
-                    }
-                    JitterOutput::Fec(next_packet) => {
-                        consecutive_empty = 0;
-                        sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
-                        if let Some(dec) = audio_dec.as_mut()
-                            && let Ok(fec_pcm) = dec.decode_fec(&next_packet)
-                        {
-                            let _ = playback_prod.push_slice(fec_pcm);
-                        }
-                    }
-                    JitterOutput::Loss => {
-                        consecutive_empty = 0;
-                        sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
-                        if let Some(dec) = audio_dec.as_mut()
-                            && let Ok(plc_pcm) = dec.decode_loss()
-                        {
-                            let _ = playback_prod.push_slice(plc_pcm);
-                        }
-                    }
-                    JitterOutput::Empty => {
-                        if has_started_audio {
-                            consecutive_empty += 1;
-                            // For up to 3 consecutive missed frames (60ms), conceal loss with Opus PLC
-                            // so the playback buffer doesn't starve to silence
-                            if consecutive_empty <= 3 {
-                                sec_audio_rx_loss = sec_audio_rx_loss.saturating_add(1);
-                                if let Some(dec) = audio_dec.as_mut()
-                                    && let Ok(plc_pcm) = dec.decode_loss()
-                                {
-                                    let _ = playback_prod.push_slice(plc_pcm);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Inbound Unreliable Datagram from peer (Audio VoIP - Zero Head-of-Line blocking)
-            dgram = conn.read_datagram() => {
-                match dgram {
-                    Ok(bytes) => {
-                        if bytes.len() >= 7 && bytes[0] == TAG_AUDIO_OPUS {
-                            let seq = u16::from_le_bytes([bytes[1], bytes[2]]) as u32;
-                            let _ts = u32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
-                            let payload = bytes.slice(7..).to_vec();
-                            sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
-                            sec_audio_rx_packets = sec_audio_rx_packets.saturating_add(1);
-                            audio_jitter.push(seq, payload);
-                        }
-                    }
-                    Err(_) => {
-                        // Connection closed or datagram error
-                    }
-                }
-            }
-
-            // Video transmit (as soon as video encoder finishes a frame)
-            video_pkt = async {
-                if let Some(ref mut rx) = video_rx {
-                    rx.recv().await
-                } else {
-                    std::future::pending().await
-                }
-            } => {
-                match video_pkt {
-                    Some(pkt) => {
-                        let mut packet = Vec::with_capacity(1 + 4 + 1 + pkt.data.len());
-                        packet.push(TAG_VIDEO_FRAME);
-                        packet.extend_from_slice(&pkt.seq.to_le_bytes());
-                        packet.push(if pkt.is_keyframe { 1 } else { 0 });
-                        packet.extend_from_slice(&pkt.data);
-                        sec_video_tx_bytes = sec_video_tx_bytes.saturating_add(packet.len() as u32);
-                        sec_video_tx_frames = sec_video_tx_frames.saturating_add(1);
-                        if let Err(err) = write_frame(&mut send, &packet).await {
-                            debug!(%err, "video send error");
-                            break;
-                        }
-                    }
-                    None => {
-                        // Channel closed (encoder stopped/failed). Disarm branch to avoid 100% CPU spin.
-                        video_rx = None;
-                    }
-                }
-            }
-
-            // Inbound frame from peer on reliable bi-stream (Video & control signaling)
-            frame = read_frame(&mut recv) => {
-                match frame {
-                    Ok(bytes) => {
-                        if bytes.is_empty() {
-                            continue;
-                        }
-                        match bytes[0] {
-                            TAG_MEDIA_HELLO => {
-                                debug!(%peer, "received media hello handshake");
-                            }
-                            TAG_SCREEN_SHARE_STATE if bytes.len() >= 2 => {
-                                let active = bytes[1] == 1;
-                                let _ = events.send(NetEvent::ScreenShareChanged { peer, active }).await;
-                            }
-                            TAG_AUDIO_OPUS if bytes.len() >= 5 => {
-                                // Fallback stream-based audio support
-                                let seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-                                let payload = bytes[5..].to_vec();
-                                sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
-                                sec_audio_rx_packets = sec_audio_rx_packets.saturating_add(1);
-                                audio_jitter.push(seq, payload);
-                            }
-                            TAG_VIDEO_FRAME if bytes.len() >= 6 => {
-                                let _seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-                                let _is_keyframe = bytes[5] == 1;
-                                let video_data = &bytes[6..];
-                                sec_video_rx_bytes = sec_video_rx_bytes.saturating_add(bytes.len() as u32);
-                                sec_video_rx_frames = sec_video_rx_frames.saturating_add(1);
-                                if video_dec.is_none() {
-                                    video_dec = VideoDecoder::new().ok();
-                                }
-                                if let Some(dec) = video_dec.as_mut() {
-                                    match dec.decode(video_data) {
-                                        Ok(Some(video_frame)) => {
-                                            last_rx_w = video_frame.width;
-                                            last_rx_h = video_frame.height;
-                                            let _ = video_tx.try_send(crate::events::VideoFrame {
-                                                peer,
-                                                width: video_frame.width,
-                                                height: video_frame.height,
-                                                rgba: video_frame.rgba,
-                                            });
-                                        }
-                                        Ok(None) => {}
-                                        Err(err) => {
-                                            debug!(%err, "video decode error, requesting keyframe");
-                                            let pli_packet = vec![TAG_VIDEO_PLI];
-                                            let _ = write_frame(&mut send, &pli_packet).await;
-                                        }
-                                    }
-                                }
-                            }
-                            TAG_VIDEO_PLI => {
-                                debug!(%peer, "received PLI keyframe request");
-                                pli_signal.store(true, Ordering::Relaxed);
-                            }
-                            _ => {
-                                // Legacy raw PCM compatibility
-                                if bytes.len() >= 4 {
-                                    sec_audio_rx_bytes = sec_audio_rx_bytes.saturating_add(bytes.len() as u32);
-                                    sec_audio_rx_packets = sec_audio_rx_packets.saturating_add(1);
-                                    let mut pcm = Vec::with_capacity((bytes.len() - 4) / 2);
-                                    let mut i = 4;
-                                    while i + 1 < bytes.len() {
-                                        let sample = i16::from_le_bytes([bytes[i], bytes[i + 1]]);
-                                        pcm.push(sample as f32 / 32768.0);
-                                        i += 2;
-                                    }
-                                    let _ = playback_prod.push_slice(&pcm);
-                                }
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        debug!(%peer, %err, "call media recv stream ended");
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    stop.store(true, Ordering::Relaxed);
-    Ok(())
-}
-
-struct AudioGuard {
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for AudioGuard {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
-fn spawn_audio(
-    stop: Arc<AtomicBool>,
-    muted: Arc<AtomicBool>,
-    in_device: Option<String>,
-    out_device: Option<String>,
-    channels: u16,
-) -> (glyph_media::HeapCons<f32>, glyph_media::HeapProd<f32>, AudioGuard) {
-    let ((cap_prod, cap_cons), (play_prod, play_cons)) =
-        glyph_media::create_call_audio_buffers(channels);
-    let stop_thread = stop.clone();
-
-    std::thread::Builder::new()
-        .name("glyph-audio".into())
-        .spawn(move || {
-            if let Err(err) = crate::media::device::run_audio_session(
-                stop_thread.clone(),
-                muted,
-                in_device,
-                out_device,
-                channels,
-                cap_prod,
-                play_cons,
-            ) {
-                warn!(%err, "audio devices unavailable, call is silent");
-                while !stop_thread.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            }
-        })
-        .ok();
-
-    (cap_cons, play_prod, AudioGuard { stop })
 }

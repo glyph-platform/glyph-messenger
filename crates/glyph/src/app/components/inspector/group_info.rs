@@ -82,8 +82,9 @@ impl Render for GroupInfoView {
                                     .text_color(cx.theme().foreground)
                                     .child(match self.chat.chat_type {
                                         glyph_core::ChatType::CloudDirect => "Direct",
-                                        glyph_core::ChatType::CloudGroup => "MLS Group",
+                                        glyph_core::ChatType::CloudGroup => "MLS Cloud Group",
                                         glyph_core::ChatType::P2PSecret => "P2P Secret",
+                                        glyph_core::ChatType::P2PGroup => "MLS P2P Group",
                                     }),
                             )
                             .child(Badge::new().count(member_count)),

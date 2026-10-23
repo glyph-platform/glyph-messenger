@@ -1,10 +1,12 @@
 pub mod audio;
 pub mod helpers;
+pub mod shared_media;
 pub mod video;
 
 #[allow(unused_imports)]
 pub use helpers::*;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,17 +32,34 @@ pub struct CallViewModel {
     pub ended_message: Option<String>,
     pub commands: mpsc::Sender<AppCommand>,
     pub remote_video: Option<Arc<RenderImage>>,
+    pub remote_videos: HashMap<glyph_core::EndpointId, Arc<RenderImage>>,
+    pub shared_media_video: Option<Arc<RenderImage>>,
+    pub shared_media_error: Option<String>,
     pub stats: Option<glyph_protocol::CallMediaStats>,
+    pub shared_media: Option<glyph_protocol::CallMediaSync>,
     pub is_screen_sharing: bool,
+    pub system_audio_share_enabled: bool,
     pub remote_is_screen_sharing: bool,
+    pub screen_camera_overlay_enabled: bool,
+    pub screen_camera_position: glyph_net::media::ScreenCameraPosition,
 }
 
 impl CallViewModel {
-    pub fn update_remote_frame(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+    pub fn update_remote_frame(
+        &mut self,
+        peer: glyph_core::EndpointId,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) {
         if let Some(img) = RgbaImage::from_raw(width, height, rgba) {
             let frame = Frame::new(img);
             let render_img = RenderImage::new(vec![frame]);
-            self.remote_video = Some(Arc::new(render_img));
+            let render_img = Arc::new(render_img);
+            self.remote_videos.insert(peer, render_img.clone());
+            if self.phase.peer() == Some(peer) {
+                self.remote_video = Some(render_img);
+            }
         }
     }
 }
@@ -99,7 +118,11 @@ impl Render for CallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = self.model.read(cx);
         let has_screen_share = m.is_screen_sharing || m.remote_is_screen_sharing;
-        let is_video = m.phase.is_video() || m.remote_video.is_some() || has_screen_share;
+        let is_video = m.phase.is_video()
+            || m.remote_video.is_some()
+            || m.shared_media.is_some()
+            || m.shared_media_video.is_some()
+            || has_screen_share;
         let cmd = m.commands.clone();
         let phase = m.phase.clone();
 
@@ -171,6 +194,8 @@ pub fn open_call_window(
     let is_video = m.phase.is_video()
         || m.is_screen_sharing
         || m.remote_video.is_some()
+        || m.shared_media.is_some()
+        || m.shared_media_video.is_some()
         || m.remote_is_screen_sharing;
     let (width, height) = if is_video { (px(760.), px(540.)) } else { (px(440.), px(540.)) };
     let bounds = Bounds::centered(None, gpui::size(width, height), cx);

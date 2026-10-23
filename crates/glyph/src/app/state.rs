@@ -1,5 +1,6 @@
-﻿use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use glyph_core::{AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId};
@@ -7,7 +8,8 @@ use glyph_ui::Side;
 use glyph_ui::WindowExt;
 use glyph_ui::input::{InputEvent, InputState, TextareaState};
 use glyph_ui::message_scroller::MessageScrollerState;
-use gpui::{App, ClipboardItem, Context, Focusable, Pixels, Window, prelude::*, px};
+use gpui::{App, ClipboardItem, Context, Focusable, Pixels, RenderImage, Window, prelude::*, px};
+use image::{Frame, RgbaImage};
 use tokio::sync::mpsc;
 
 use crate::app::components::sidebar::SidebarTab;
@@ -19,6 +21,10 @@ use gpui_transit::MviComponent;
 /// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {
     pub(crate) store: Store,
+    shared_media_player: Option<([u8; 32], glyph_media::SharedMediaPlayer)>,
+    shared_media_load_generation: u64,
+    shared_media_loading_hash: Option<[u8; 32]>,
+    pending_shared_media_sync: Option<glyph_protocol::CallMediaSync>,
 }
 
 impl Deref for GlyphApp {
@@ -107,9 +113,16 @@ impl GlyphApp {
             ended_message: None,
             commands: commands.clone(),
             remote_video: None,
+            remote_videos: Default::default(),
+            shared_media_video: None,
+            shared_media_error: None,
             stats: None,
+            shared_media: None,
             is_screen_sharing: false,
+            system_audio_share_enabled: false,
             remote_is_screen_sharing: false,
+            screen_camera_overlay_enabled: false,
+            screen_camera_position: glyph_net::media::ScreenCameraPosition::default(),
         });
 
         let prefs = crate::prefs::Preferences::global(cx);
@@ -156,7 +169,13 @@ impl GlyphApp {
             subscriptions,
         );
 
-        let mut app = Self { store };
+        let mut app = Self {
+            store,
+            shared_media_player: None,
+            shared_media_load_generation: 0,
+            shared_media_loading_hash: None,
+            pending_shared_media_sync: None,
+        };
         app.sync_sidebar_state(cx);
         app
     }
@@ -202,11 +221,17 @@ impl GlyphApp {
                 }
                 let ok = this
                     .update(cx, |this, cx| {
-                        if let Some(active_peer) = this.store.state.call.peer()
-                            && active_peer == latest.peer
+                        let phase = this.store.state.call.clone();
+                        if phase.peer() == Some(latest.peer)
+                            || phase.participants().contains(&latest.peer)
                         {
                             this.store.call_model.update(cx, |m, cx| {
-                                m.update_remote_frame(latest.width, latest.height, latest.rgba);
+                                m.update_remote_frame(
+                                    latest.peer,
+                                    latest.width,
+                                    latest.height,
+                                    latest.rgba,
+                                );
                                 cx.notify();
                             });
                             cx.notify();
@@ -245,6 +270,10 @@ impl GlyphApp {
         let effects = self.store.process_intent(intent);
         self.execute_effects(effects, Some(window), cx);
 
+        if let Some(ev) = is_core_event.as_ref() {
+            self.handle_shared_media_event(ev, cx);
+        }
+
         if let Some(chat_id) = selected_chat {
             self.activate_chat_room(chat_id, window, cx);
         }
@@ -277,6 +306,10 @@ impl GlyphApp {
         let effects = self.store.process_intent(intent);
         self.execute_effects(effects, None, cx);
 
+        if let Some(ev) = is_core_event.as_ref() {
+            self.handle_shared_media_event(ev, cx);
+        }
+
         if let Some(ev) = is_core_event {
             self.sync_chat_room_event(&ev, cx);
         }
@@ -299,6 +332,14 @@ impl GlyphApp {
                     });
                 }
             }
+            AppEvent::CallMediaSync { sync, .. } => {
+                let sync = sync.clone();
+                self.store.call_model.update(cx, |m, cx| {
+                    m.shared_media = Some(sync);
+                    m.shared_media_error = None;
+                    cx.notify();
+                });
+            }
             AppEvent::ScreenShareChanged { peer, active } => {
                 if let Some(active_peer) = self.store.state.call.peer()
                     && active_peer == *peer
@@ -308,18 +349,18 @@ impl GlyphApp {
                         m.remote_is_screen_sharing = is_active;
                         if !is_active && !m.phase.is_video() && !m.is_screen_sharing {
                             m.remote_video = None;
+                            m.remote_videos.clear();
                         }
                         cx.notify();
                     });
                 }
             }
             AppEvent::VideoFrame { peer, width, height, rgba } => {
-                if let Some(active_peer) = self.store.state.call.peer()
-                    && active_peer == *peer
-                {
+                let phase = self.store.state.call.clone();
+                if phase.peer() == Some(*peer) || phase.participants().contains(peer) {
                     let (w, h, bytes) = (*width, *height, rgba.clone());
                     self.store.call_model.update(cx, |m, cx| {
-                        m.update_remote_frame(w, h, bytes);
+                        m.update_remote_frame(*peer, w, h, bytes);
                         cx.notify();
                     });
                 }
@@ -365,6 +406,153 @@ impl GlyphApp {
             },
             _ => {}
         }
+    }
+
+    fn handle_shared_media_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
+        match event {
+            AppEvent::CallMediaSync { sync, .. } => {
+                self.pending_shared_media_sync = Some(sync.clone());
+                if sync.action == glyph_protocol::CallMediaAction::Stop {
+                    self.shared_media_load_generation =
+                        self.shared_media_load_generation.wrapping_add(1);
+                    self.shared_media_loading_hash = None;
+                    self.shared_media_player = None;
+                    self.store.call_model.update(cx, |model, cx| {
+                        model.shared_media_video = None;
+                        model.shared_media_error = None;
+                        cx.notify();
+                    });
+                } else {
+                    self.open_or_control_shared_media(sync.clone(), cx);
+                }
+            }
+            AppEvent::MediaReady { hash, .. } => {
+                if let Some(sync) = self.pending_shared_media_sync.clone()
+                    && sync.blob_hash.0 == *hash
+                {
+                    self.open_or_control_shared_media(sync, cx);
+                }
+            }
+            AppEvent::Call(phase) if phase.is_idle() => {
+                self.shared_media_load_generation =
+                    self.shared_media_load_generation.wrapping_add(1);
+                self.shared_media_loading_hash = None;
+                self.pending_shared_media_sync = None;
+                self.shared_media_player = None;
+                self.store.call_model.update(cx, |model, cx| {
+                    model.shared_media_video = None;
+                    model.shared_media = None;
+                    model.shared_media_error = None;
+                    cx.notify();
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn open_or_control_shared_media(
+        &mut self,
+        sync: glyph_protocol::CallMediaSync,
+        cx: &mut Context<Self>,
+    ) {
+        let hash = sync.blob_hash.0;
+        if let Some((loaded_hash, player)) = self.shared_media_player.as_ref()
+            && *loaded_hash == hash
+        {
+            player.apply(sync.action, sync.starts_at_ms, sync.position_ms);
+            return;
+        }
+        if self.shared_media_loading_hash == Some(hash) {
+            return;
+        }
+        let Some(path) = self.store.state.media.get(&hash).cloned() else {
+            return;
+        };
+
+        self.shared_media_load_generation = self.shared_media_load_generation.wrapping_add(1);
+        let generation = self.shared_media_load_generation;
+        self.shared_media_loading_hash = Some(hash);
+        let output_device = crate::prefs::Preferences::global(cx).audio_output_device.clone();
+        cx.spawn(async move |this, cx| {
+            let opened = cx
+                .background_executor()
+                .spawn(
+                    async move { glyph_media::SharedMediaPlayer::open(path, Some(output_device)) },
+                )
+                .await;
+            let player = match opened {
+                Ok(player) => player,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.shared_media_load_generation == generation {
+                            this.shared_media_loading_hash = None;
+                            this.store.call_model.update(cx, |model, cx| {
+                                model.shared_media_error = Some(err.to_string());
+                                cx.notify();
+                            });
+                        }
+                    });
+                    return;
+                }
+            };
+            let mut video_frames = player.subscribe_video_frames();
+            let installed = this.update(cx, |this, cx| {
+                if this.shared_media_load_generation != generation {
+                    return false;
+                }
+                this.shared_media_loading_hash = None;
+                let pending = this
+                    .pending_shared_media_sync
+                    .as_ref()
+                    .filter(|pending| pending.blob_hash.0 == hash)
+                    .cloned();
+                if let Some(sync) = pending {
+                    player.apply(sync.action, sync.starts_at_ms, sync.position_ms);
+                }
+                this.shared_media_player = Some((hash, player));
+                this.store.call_model.update(cx, |model, cx| {
+                    model.shared_media_video = None;
+                    model.shared_media_error = None;
+                    cx.notify();
+                });
+                true
+            });
+            if !installed.unwrap_or(false) {
+                return;
+            }
+
+            loop {
+                let frame = match video_frames.recv().await {
+                    Ok(frame) => frame,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                let Some(img) = RgbaImage::from_raw(frame.width, frame.height, frame.rgba) else {
+                    continue;
+                };
+                let image = Arc::new(RenderImage::new(vec![Frame::new(img)]));
+                let current = this.update(cx, |this, cx| {
+                    let current = this
+                        .store
+                        .call_model
+                        .read(cx)
+                        .shared_media
+                        .as_ref()
+                        .is_some_and(|sync| sync.blob_hash.0 == hash);
+                    if current {
+                        this.store.call_model.update(cx, |model, cx| {
+                            model.shared_media_video = Some(image);
+                            cx.notify();
+                        });
+                    }
+                    current
+                });
+                if !current.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn execute_effects(
@@ -534,12 +722,19 @@ impl GlyphApp {
                             m.ended_message = None;
                             if !matches!(phase, CallPhase::Active { .. }) {
                                 m.is_screen_sharing = false;
+                                m.system_audio_share_enabled = false;
                                 m.remote_is_screen_sharing = false;
+                                if phase.is_idle() {
+                                    m.shared_media = None;
+                                }
                             } else if !was_active {
                                 m.elapsed_seconds = 0;
                                 m.remote_video = None;
+                                m.remote_videos.clear();
                                 m.is_screen_sharing = false;
+                                m.system_audio_share_enabled = false;
                                 m.remote_is_screen_sharing = false;
+                                m.shared_media = None;
                             }
                             cx.notify();
                         });
@@ -549,8 +744,11 @@ impl GlyphApp {
                             m.phase = CallPhase::Idle;
                             m.elapsed_seconds = 0;
                             m.remote_video = None;
+                            m.remote_videos.clear();
                             m.is_screen_sharing = false;
+                            m.system_audio_share_enabled = false;
                             m.remote_is_screen_sharing = false;
+                            m.shared_media = None;
                             cx.notify();
                         });
                     }
@@ -653,7 +851,7 @@ impl GlyphApp {
                             glyph_core::ChatRecord {
                                 id: *chat_id,
                                 title: "Группа".into(),
-                                chat_type: glyph_core::ChatType::CloudGroup,
+                                chat_type: glyph_core::ChatType::P2PGroup,
                                 kind: glyph_core::ChatKind::Group,
                                 peer: None,
                                 members: vec![],
@@ -1027,6 +1225,7 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::app::components::inspector::shared_media::SharedMediaItem;
         use crate::app::components::inspector::{
             GroupInfoView, InspectorHost, PeerProfileView, SharedMediaView,
         };
@@ -1037,6 +1236,29 @@ impl GlyphApp {
         let online_set = self.store.state.online.clone();
         let my_id = self.store.state.endpoint_id;
         let media_map = self.store.state.media.clone();
+        let shared_media_call_chat = match &self.store.state.call {
+            CallPhase::Active { chat_id, .. } => Some(*chat_id),
+            _ => None,
+        };
+        let shared_media_items = match &route {
+            InspectorRoute::SharedMedia(chat_id) => self
+                .store
+                .db
+                .messages(*chat_id, 500)
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|message| message.attachments)
+                .filter_map(|attachment| {
+                    media_map.get(&attachment.blob_hash.0).cloned().map(|path| SharedMediaItem {
+                        hash: attachment.blob_hash.0,
+                        name: attachment.name,
+                        path,
+                    })
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        let shared_media_commands = self.store.commands.clone();
 
         self.store.inspector_stack.push_and_focus_in(
             route,
@@ -1055,7 +1277,7 @@ impl GlyphApp {
                             glyph_core::ChatRecord {
                                 id: *chat_id,
                                 title: "Группа".into(),
-                                chat_type: glyph_core::ChatType::CloudGroup,
+                                chat_type: glyph_core::ChatType::P2PGroup,
                                 kind: glyph_core::ChatKind::Group,
                                 peer: None,
                                 members: vec![],
@@ -1071,8 +1293,14 @@ impl GlyphApp {
                     InspectorHost::group_info(child, cx)
                 }
                 InspectorRoute::SharedMedia(chat_id) => {
-                    let items: Vec<std::path::PathBuf> = media_map.values().cloned().collect();
-                    let child = cx.new(|cx| SharedMediaView::new(*chat_id, items, cx));
+                    let child = cx.new(|cx| {
+                        SharedMediaView::new(
+                            shared_media_call_chat == Some(*chat_id),
+                            shared_media_items,
+                            shared_media_commands,
+                            cx,
+                        )
+                    });
                     InspectorHost::shared_media(child, cx)
                 }
             },

@@ -49,7 +49,20 @@ impl Session {
             let mut list = Vec::new();
             if let Ok(raw) = std::fs::read_to_string(data_dir.join("settings.json")) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if let Some(r_str) = val.get("custom_relays").and_then(|v| v.as_str()) {
+                    if let Some(r_arr) = val
+                        .get("fallback_relays")
+                        .or_else(|| val.get("relay_servers"))
+                        .and_then(|v| v.as_array())
+                    {
+                        for item in r_arr {
+                            if let Some(s) = item.as_str() {
+                                let trimmed = s.trim();
+                                if !trimmed.is_empty() {
+                                    list.push(trimmed.to_string());
+                                }
+                            }
+                        }
+                    } else if let Some(r_str) = val.get("custom_relays").and_then(|v| v.as_str()) {
                         for part in r_str.split(|c| c == ',' || c == ';' || c == '\n' || c == ' ') {
                             let trimmed = part.trim();
                             if !trimmed.is_empty() {
@@ -58,6 +71,9 @@ impl Session {
                         }
                     }
                 }
+            }
+            if list.is_empty() {
+                list = glyph_net::relay::DEFAULT_RELAYS.iter().map(|s| s.to_string()).collect();
             }
             list
         };
@@ -126,6 +142,7 @@ impl Session {
             profile,
             data_dir: data_dir.clone(),
             call: CallPhase::Idle,
+            call_participants: Vec::new(),
             active_chat: None,
             sync_client,
             sync_rx,
@@ -154,6 +171,7 @@ struct RunState {
     profile: Profile,
     data_dir: PathBuf,
     call: CallPhase,
+    call_participants: Vec<EndpointId>,
     active_chat: Option<ChatId>,
     sync_client: Arc<SyncClient>,
     sync_rx: async_channel::Receiver<SyncEvent>,
@@ -348,9 +366,15 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                         .await;
                 }
                 Payload::Invite { chat_id, title, bootstrap } => {
-                    let chat = ChatRecord::group(chat_id, title, bootstrap.clone());
+                    let me = state.identity.endpoint_id();
+                    let mut members = bootstrap.clone();
+                    if !members.contains(&me) {
+                        members.push(me);
+                    }
+                    let chat = ChatRecord::group(chat_id, title, members);
                     let _ = state.store.upsert_chat(&chat);
-                    let _ = state.node.join_group(chat_id, bootstrap).await;
+                    let peers = bootstrap.into_iter().filter(|peer| *peer != me).collect();
+                    let _ = state.node.join_group(chat_id, peers).await;
                     emit_chats(state).await;
                 }
                 Payload::Profile { display_name, avatar_hash, bio, status } => {
@@ -394,39 +418,19 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                     emit_chats(state).await;
                 }
                 Payload::CallInvite { call_id, chat_id, media } => {
-                    ensure_incoming_chat(state, envelope.sender, chat_id, false);
-                    state.call =
-                        CallPhase::Incoming { call_id, chat_id, peer: envelope.sender, media };
-                    let _ = state.node.prepare_call(envelope.sender, media).await;
-                    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+                    receive_call_invite(state, envelope.sender, call_id, chat_id, media).await;
                 }
                 Payload::CallAccept { call_id } => {
-                    if let CallPhase::Outgoing { call_id: id, chat_id, peer, media } = state.call
-                        && id == call_id
-                    {
-                        state.call =
-                            CallPhase::Active { call_id, chat_id, peer, media, muted: false };
-                        let _ = state.node.dial_call(peer, media).await;
-                        let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
-                    }
+                    receive_call_accept(state, envelope.sender, call_id).await;
                 }
                 Payload::CallReject { call_id, reason } => {
-                    if call_matches(&state.call, call_id) {
-                        state.call = CallPhase::Idle;
-                        let _ = state.node.hangup_call().await;
-                        let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
-                        let _ = state
-                            .app_tx
-                            .send(AppEvent::Error(format!("call declined: {reason}")))
-                            .await;
-                    }
+                    receive_call_reject(state, envelope.sender, call_id, reason).await;
                 }
                 Payload::CallHangup { call_id } => {
-                    if call_matches(&state.call, call_id) {
-                        state.call = CallPhase::Idle;
-                        let _ = state.node.hangup_call().await;
-                        let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
-                    }
+                    receive_call_hangup(state, envelope.sender, call_id).await;
+                }
+                Payload::CallMediaSync(sync) => {
+                    receive_call_media_sync(state, envelope.sender, sync).await;
                 }
                 Payload::KeyQuery(query) => {
                     if query.endpoint_id == state.identity.endpoint_id() {
@@ -474,14 +478,46 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
             if let CallPhase::Incoming { call_id, chat_id, peer: p, media } = state.call
                 && p == peer
             {
-                state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+                state.call = CallPhase::Active {
+                    call_id,
+                    chat_id,
+                    peer,
+                    participants: vec![peer],
+                    media,
+                    muted: false,
+                };
                 let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
         }
-        NetEvent::CallEnded { .. } => {
-            if !matches!(state.call, CallPhase::Idle) {
-                state.call = CallPhase::Idle;
-                let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+        NetEvent::CallEnded { peer } => {
+            state.call_participants.retain(|participant| *participant != peer);
+            if let CallPhase::Active {
+                call_id,
+                chat_id,
+                peer: primary_peer,
+                participants,
+                media,
+                muted,
+            } = state.call.clone()
+            {
+                let participants = participants
+                    .into_iter()
+                    .filter(|participant| *participant != peer)
+                    .collect::<Vec<_>>();
+                if participants.is_empty() {
+                    state.call = CallPhase::Idle;
+                    state.call_participants.clear();
+                } else {
+                    state.call = CallPhase::Active {
+                        call_id,
+                        chat_id,
+                        peer: if primary_peer == peer { participants[0] } else { primary_peer },
+                        participants,
+                        media,
+                        muted,
+                    };
+                }
+                let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
         }
         NetEvent::CallStats { peer, stats } => {
@@ -655,14 +691,28 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             }
         }
         AppCommand::MuteCall { muted } => {
-            if let CallPhase::Active { call_id, chat_id, peer, media, .. } = state.call {
-                state.call = CallPhase::Active { call_id, chat_id, peer, media, muted };
+            if let CallPhase::Active { call_id, chat_id, peer, participants, media, .. } = state.call.clone() {
+                state.call = CallPhase::Active { call_id, chat_id, peer, participants, media, muted };
                 let _ = state.node.mute_call(muted).await;
                 let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
         }
         AppCommand::SetScreenShare { enabled } => {
             let _ = state.node.set_screen_share(enabled).await;
+        }
+        AppCommand::SetSystemAudioShare { enabled } => {
+            let _ = state.node.set_system_audio_share(enabled).await;
+        }
+        AppCommand::ControlCallMedia { action, blob_hash, name, position_ms } => {
+            if let Err(err) = control_call_media(state, action, blob_hash, name, position_ms).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::SetCameraEnabled { enabled } => {
+            let _ = state.node.set_camera_enabled(enabled).await;
+        }
+        AppCommand::SetScreenShareCameraOverlay { enabled, position } => {
+            let _ = state.node.set_screen_share_camera_overlay(enabled, position).await;
         }
         AppCommand::SetAudioDevices { input, output } => {
             let _ = state.node.set_audio_devices(input, output).await;
@@ -1263,6 +1313,21 @@ async fn ingest_mls(
                 Payload::Ack { message_id } => {
                     handle_receipt_or_ack(state, message_id, ReceiptKind::Delivered).await;
                 }
+                Payload::CallInvite { call_id, chat_id, media } => {
+                    receive_call_invite(state, sender, call_id, chat_id, media).await;
+                }
+                Payload::CallAccept { call_id } => {
+                    receive_call_accept(state, sender, call_id).await;
+                }
+                Payload::CallReject { call_id, reason } => {
+                    receive_call_reject(state, sender, call_id, reason).await;
+                }
+                Payload::CallHangup { call_id } => {
+                    receive_call_hangup(state, sender, call_id).await;
+                }
+                Payload::CallMediaSync(sync) => {
+                    receive_call_media_sync(state, sender, sync).await;
+                }
                 _ => {}
             }
         }
@@ -1304,7 +1369,7 @@ async fn invite_to_group(
         let (_, packed) = state.identity.sign_envelope(Payload::Invite {
             chat_id,
             title: chat.title.clone(),
-            bootstrap: vec![state.identity.endpoint_id()],
+            bootstrap: chat.members.clone(),
         })?;
         if let Err(_err) = state.node.send_direct(peer, packed.clone()).await {
             let _ = state.store.enqueue_outbox(&packed, peer);
@@ -1336,6 +1401,13 @@ async fn invite_to_group(
         }
     }
     state.store.upsert_chat(&chat)?;
+    if let Ok((_, packed)) = state.identity.sign_envelope(Payload::Invite {
+        chat_id,
+        title: chat.title.clone(),
+        bootstrap: chat.members.clone(),
+    }) {
+        let _ = state.node.broadcast(chat_id, packed).await;
+    }
     Ok(())
 }
 
@@ -1416,6 +1488,7 @@ async fn send_payload(
             | Payload::CallAccept { .. }
             | Payload::CallReject { .. }
             | Payload::CallHangup { .. }
+            | Payload::CallMediaSync(_)
     );
     let (_, packed) = state.identity.sign_envelope(payload)?;
     match chat.kind {
@@ -1576,14 +1649,234 @@ async fn start_call(state: &mut RunState, chat_id: ChatId, video: bool) -> Resul
     }
     let chat =
         state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
-    let peer = chat.peer.ok_or_else(|| CoreError::Other("calls are 1:1 only".into()))?;
+    let me = state.identity.endpoint_id();
+    let peers = if chat.kind == ChatKind::Group {
+        chat.members.iter().copied().filter(|member| *member != me).collect::<Vec<_>>()
+    } else {
+        vec![chat.peer.ok_or_else(|| CoreError::Other("chat has no call peer".into()))?]
+    };
+    let peer = peers.first().copied().ok_or_else(|| CoreError::Other("group has no other members".into()))?;
     let call_id = CallId::new();
     let media = if video { CallMedia::AudioVideo } else { CallMedia::Audio };
-    let _ = state.node.prepare_call(peer, media).await;
-    send_payload(state, &chat, Payload::CallInvite { call_id, chat_id, media }).await?;
+    for member in peers {
+        let _ = state.node.prepare_call(member, media).await;
+    }
+    send_call_control(state, &chat, Payload::CallInvite { call_id, chat_id, media }).await?;
+    state.call_participants = vec![me];
     state.call = CallPhase::Outgoing { call_id, chat_id, peer, media };
     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
     Ok(())
+}
+
+async fn control_call_media(
+    state: &mut RunState,
+    action: glyph_protocol::CallMediaAction,
+    blob_hash: [u8; 32],
+    name: String,
+    position_ms: u64,
+) -> Result<()> {
+    let CallPhase::Active { call_id, chat_id, .. } = state.call else {
+        return Err(CoreError::Other("shared media requires an active call".into()));
+    };
+    let chat = state
+        .store
+        .get_chat(chat_id)?
+        .ok_or_else(|| CoreError::Other("unknown call chat".into()))?;
+    let starts_at_ms = if action == glyph_protocol::CallMediaAction::Play {
+        unix_now_ms().saturating_add(2_500)
+    } else {
+        0
+    };
+    let sync = glyph_protocol::CallMediaSync::new(
+        call_id,
+        BlobHash(blob_hash),
+        name,
+        action,
+        position_ms,
+        starts_at_ms,
+    );
+    send_call_control(state, &chat, Payload::CallMediaSync(sync.clone())).await?;
+    let _ = state
+        .app_tx
+        .send(AppEvent::CallMediaSync { sender: state.identity.endpoint_id(), sync })
+        .await;
+    Ok(())
+}
+
+async fn send_call_control(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
+    if chat.kind == ChatKind::Group {
+        seal_and_send(state, chat, payload).await?;
+    } else {
+        send_payload(state, chat, payload).await?;
+    }
+    Ok(())
+}
+
+async fn receive_call_invite(
+    state: &mut RunState,
+    sender: EndpointId,
+    call_id: CallId,
+    chat_id: ChatId,
+    media: CallMedia,
+) {
+    if !matches!(state.call, CallPhase::Idle) {
+        return;
+    }
+    ensure_incoming_chat(state, sender, chat_id, false);
+    state.call_participants = vec![sender];
+    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
+        let me = state.identity.endpoint_id();
+        let peers = if chat.kind == ChatKind::Group {
+            chat.members.into_iter().filter(|member| *member != me).collect::<Vec<_>>()
+        } else {
+            vec![sender]
+        };
+        for peer in peers {
+            let _ = state.node.prepare_call(peer, media).await;
+        }
+    }
+    state.call = CallPhase::Incoming { call_id, chat_id, peer: sender, media };
+    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+}
+
+async fn receive_call_accept(state: &mut RunState, sender: EndpointId, call_id: CallId) {
+    if !call_matches(&state.call, call_id) {
+        return;
+    }
+    let me = state.identity.endpoint_id();
+    if !state.call_participants.contains(&sender) {
+        state.call_participants.push(sender);
+    }
+
+    match state.call.clone() {
+        CallPhase::Outgoing { call_id, chat_id, peer, media } => {
+            let participants = state
+                .call_participants
+                .iter()
+                .copied()
+                .filter(|participant| *participant != me)
+                .collect::<Vec<_>>();
+            state.call = CallPhase::Active { call_id, chat_id, peer, participants, media, muted: false };
+            let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+        }
+        CallPhase::Active { call_id, chat_id, peer, mut participants, media, muted } => {
+            if !participants.contains(&sender) {
+                participants.push(sender);
+            }
+            state.call = CallPhase::Active { call_id, chat_id, peer, participants, media, muted };
+            let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
+        }
+        CallPhase::Incoming { .. } | CallPhase::Idle => {}
+    }
+
+    let is_accepted = matches!(state.call, CallPhase::Active { .. });
+    if is_accepted && me.0 < sender.0 {
+        let media = state.call.media().unwrap_or(CallMedia::Audio);
+        let _ = state.node.prepare_call(sender, media).await;
+        let _ = state.node.dial_call(sender, media).await;
+    }
+}
+
+async fn receive_call_media_sync(
+    state: &mut RunState,
+    sender: EndpointId,
+    sync: glyph_protocol::CallMediaSync,
+) {
+    if !call_matches(&state.call, sync.call_id) {
+        return;
+    }
+    let is_participant = state.call.peer() == Some(sender)
+        || state.call.participants().contains(&sender);
+    if !is_participant {
+        return;
+    }
+    if matches!(sync.action, glyph_protocol::CallMediaAction::Load | glyph_protocol::CallMediaAction::Play) {
+        fetch_media(state, sync.blob_hash, sender, Some(&sync.name), None).await;
+    }
+    let _ = state.app_tx.send(AppEvent::CallMediaSync { sender, sync }).await;
+}
+
+async fn receive_call_reject(
+    state: &mut RunState,
+    sender: EndpointId,
+    call_id: CallId,
+    reason: String,
+) {
+    if !call_matches(&state.call, call_id) {
+        return;
+    }
+    let is_group = state
+        .call
+        .chat_id()
+        .and_then(|chat_id| state.store.get_chat(chat_id).ok().flatten())
+        .is_some_and(|chat| chat.kind == ChatKind::Group);
+    if is_group {
+        return;
+    }
+    if let CallPhase::Outgoing { peer, .. } = state.call
+        && peer == sender
+    {
+        state.call = CallPhase::Idle;
+        state.call_participants.clear();
+        let _ = state.node.hangup_call().await;
+        let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
+        let _ = state.app_tx.send(AppEvent::Error(format!("call declined: {reason}"))).await;
+    }
+}
+
+async fn receive_call_hangup(state: &mut RunState, sender: EndpointId, call_id: CallId) {
+    if !call_matches(&state.call, call_id) {
+        return;
+    }
+    let chat_id = state.call.chat_id().unwrap();
+    let is_group = state
+        .store
+        .get_chat(chat_id)
+        .ok()
+        .flatten()
+        .is_some_and(|chat| chat.kind == ChatKind::Group);
+    if is_group {
+        state.call_participants.retain(|participant| *participant != sender);
+        let _ = state.node.hangup_peer(sender).await;
+        if let CallPhase::Active {
+            call_id,
+            chat_id,
+            peer,
+            participants,
+            media,
+            muted,
+        } = state.call.clone()
+        {
+            let participants = participants.into_iter().filter(|participant| *participant != sender).collect::<Vec<_>>();
+            if participants.is_empty() {
+                state.call = CallPhase::Idle;
+                let _ = state.node.hangup_call().await;
+                state.call_participants.clear();
+            } else {
+                state.call = CallPhase::Active {
+                    call_id,
+                    chat_id,
+                    peer: if peer == sender { participants[0] } else { peer },
+                    participants,
+                    media,
+                    muted,
+                };
+            }
+        } else if matches!(state.call, CallPhase::Outgoing { peer, .. } if peer == sender) {
+            state.call = CallPhase::Idle;
+            state.call_participants.clear();
+            let _ = state.node.hangup_call().await;
+        } else if matches!(state.call, CallPhase::Incoming { peer, .. } if peer == sender) {
+            state.call = CallPhase::Idle;
+            state.call_participants.clear();
+            let _ = state.node.hangup_call().await;
+        }
+    } else {
+        state.call = CallPhase::Idle;
+        state.call_participants.clear();
+        let _ = state.node.hangup_call().await;
+    }
+    let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
 }
 
 async fn accept_call(state: &mut RunState) -> Result<()> {
@@ -1593,9 +1886,24 @@ async fn accept_call(state: &mut RunState) -> Result<()> {
     ensure_incoming_chat(state, peer, chat_id, false);
     let chat =
         state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
-    let _ = state.node.prepare_call(peer, media).await;
-    send_payload(state, &chat, Payload::CallAccept { call_id }).await?;
-    state.call = CallPhase::Active { call_id, chat_id, peer, media, muted: false };
+    let me = state.identity.endpoint_id();
+    let mut peers = state.call_participants.clone();
+    if !peers.contains(&peer) {
+        peers.push(peer);
+    }
+    for member in chat.members.iter().copied().filter(|member| *member != me) {
+        let _ = state.node.prepare_call(member, media).await;
+    }
+    if !peers.contains(&me) {
+        peers.push(me);
+    }
+    send_call_control(state, &chat, Payload::CallAccept { call_id }).await?;
+    for member in peers.iter().copied().filter(|member| *member != me && me.0 < member.0) {
+        let _ = state.node.dial_call(member, media).await;
+    }
+    state.call_participants = peers.clone();
+    let participants = peers.into_iter().filter(|member| *member != me).collect();
+    state.call = CallPhase::Active { call_id, chat_id, peer, participants, media, muted: false };
     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
     Ok(())
 }
@@ -1606,9 +1914,14 @@ async fn reject_call(state: &mut RunState) -> Result<()> {
     };
     ensure_incoming_chat(state, peer, chat_id, false);
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
-        let _ = send_payload(state, &chat, Payload::CallReject { call_id, reason: "busy".into() })
-            .await;
+        let _ = send_call_control(
+            state,
+            &chat,
+            Payload::CallReject { call_id, reason: "busy".into() },
+        )
+        .await;
     }
+    state.call_participants.clear();
     state.call = CallPhase::Idle;
     let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
     Ok(())
@@ -1628,9 +1941,10 @@ async fn hangup_call(state: &mut RunState) -> Result<()> {
         }
     };
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
-        let _ = send_payload(state, &chat, Payload::CallHangup { call_id }).await;
+        let _ = send_call_control(state, &chat, Payload::CallHangup { call_id }).await;
     }
     let _ = state.node.hangup_call().await;
+    state.call_participants.clear();
     state.call = CallPhase::Idle;
     let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
     Ok(())

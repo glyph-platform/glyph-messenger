@@ -49,6 +49,7 @@ struct Payload {
     blobUploadAck @26 :Data;
     blobQuery @27 :BlobQuery;
     blobResponse @28 :BlobResponse;
+    callMediaSync @29 :CallMediaSync;
   }
 }
 
@@ -158,6 +159,23 @@ struct CallReject {
 
 struct CallHangup {
   callId @0 :Data;
+}
+
+enum CallMediaAction {
+  load @0;
+  play @1;
+  pause @2;
+  seek @3;
+  stop @4;
+}
+
+struct CallMediaSync {
+  callId @0 :Data;
+  blobHash @1 :Data;
+  name @2 :Text;
+  action @3 :CallMediaAction;
+  positionMs @4 :UInt64;
+  startsAtMs @5 :UInt64;
 }
 
 # Fresh MLS KeyPackage (RFC 9420). Sent on connect so peers can add us.

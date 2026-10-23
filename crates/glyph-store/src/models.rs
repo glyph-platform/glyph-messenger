@@ -120,7 +120,7 @@ impl ChatRecord {
         Self {
             id,
             kind: ChatKind::Group,
-            chat_type: glyph_protocol::ChatType::CloudGroup,
+            chat_type: glyph_protocol::ChatType::P2PGroup,
             title,
             peer: None,
             members,

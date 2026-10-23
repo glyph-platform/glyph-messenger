@@ -64,11 +64,24 @@ pub enum NetCommand {
         media: glyph_protocol::CallMedia,
     },
     HangupCall,
+    HangupPeer {
+        peer: EndpointId,
+    },
     MuteCall {
         muted: bool,
     },
     SetScreenShare {
         enabled: bool,
+    },
+    SetSystemAudioShare {
+        enabled: bool,
+    },
+    SetCameraEnabled {
+        enabled: bool,
+    },
+    SetScreenShareCameraOverlay {
+        enabled: bool,
+        position: glyph_media::ScreenCameraPosition,
     },
     SetAudioDevices {
         input: Option<String>,

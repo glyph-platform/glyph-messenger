@@ -1,5 +1,5 @@
 use crate::device::types::AudioDeviceInfo;
-use crate::error::Result;
+use crate::error::{MediaError, Result};
 
 /// Configuration for creating an audio capture or playback stream.
 #[derive(Clone, Debug)]
@@ -47,6 +47,15 @@ pub trait AudioBackend: Send + Sync + 'static {
         config: StreamConfig,
         callback: Box<dyn FnMut(&[f32]) + Send + 'static>,
     ) -> Result<Box<dyn AudioStream>>;
+
+    /// Captures the output mix through a platform loopback source, when the backend supports it.
+    fn create_system_audio_capture_stream(
+        &self,
+        _config: StreamConfig,
+        _callback: Box<dyn FnMut(&[f32]) + Send + 'static>,
+    ) -> Result<Box<dyn AudioStream>> {
+        Err(MediaError::Other("system audio capture is not supported by this backend".into()))
+    }
 
     /// Create and start an asynchronous low-latency audio playback stream.
     /// The callback must fill the provided buffer with interleaved f32 PCM audio.

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use glyph_protocol::{
-    CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
+    CallId, CallMedia, CallMediaSync, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
 };
 use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile, StoreEvent};
 
@@ -10,7 +10,14 @@ pub enum CallPhase {
     Idle,
     Outgoing { call_id: CallId, chat_id: ChatId, peer: EndpointId, media: CallMedia },
     Incoming { call_id: CallId, chat_id: ChatId, peer: EndpointId, media: CallMedia },
-    Active { call_id: CallId, chat_id: ChatId, peer: EndpointId, media: CallMedia, muted: bool },
+    Active {
+        call_id: CallId,
+        chat_id: ChatId,
+        peer: EndpointId,
+        participants: Vec<EndpointId>,
+        media: CallMedia,
+        muted: bool,
+    },
 }
 
 impl CallPhase {
@@ -57,6 +64,14 @@ impl CallPhase {
             | CallPhase::Active { call_id, .. } => Some(*call_id),
         }
     }
+
+    /// Remote participants currently known to this call. Empty for ringing calls.
+    pub fn participants(&self) -> &[EndpointId] {
+        match self {
+            CallPhase::Active { participants, .. } => participants,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +89,7 @@ pub enum AppEvent {
     MediaReady { hash: [u8; 32], path: PathBuf },
     Call(CallPhase),
     CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
+    CallMediaSync { sender: EndpointId, sync: CallMediaSync },
     ScreenShareChanged { peer: EndpointId, active: bool },
     VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
@@ -151,6 +167,22 @@ pub enum AppCommand {
     SetScreenShare {
         enabled: bool,
     },
+    SetSystemAudioShare {
+        enabled: bool,
+    },
+    ControlCallMedia {
+        action: glyph_protocol::CallMediaAction,
+        blob_hash: [u8; 32],
+        name: String,
+        position_ms: u64,
+    },
+    SetCameraEnabled {
+        enabled: bool,
+    },
+    SetScreenShareCameraOverlay {
+        enabled: bool,
+        position: glyph_net::media::ScreenCameraPosition,
+    },
     SetAudioDevices {
         input: Option<String>,
         output: Option<String>,
@@ -196,8 +228,14 @@ mod tests {
         assert_eq!(audio_outgoing.chat_id(), Some(chat_id));
         assert_eq!(audio_outgoing.call_id(), Some(call_id));
 
-        let video_active =
-            CallPhase::Active { call_id, chat_id, peer, media: CallMedia::AudioVideo, muted: true };
+        let video_active = CallPhase::Active {
+            call_id,
+            chat_id,
+            peer,
+            participants: vec![peer],
+            media: CallMedia::AudioVideo,
+            muted: true,
+        };
         assert!(!video_active.is_idle());
         assert!(video_active.is_video());
         assert_eq!(video_active.media(), Some(CallMedia::AudioVideo));

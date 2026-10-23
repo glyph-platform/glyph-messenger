@@ -12,9 +12,10 @@ use crate::glyph_capnp::{
 };
 use crate::ids::{BlobHash, CallId, ChatId, EndpointId, MessageId};
 use crate::types::{
-    Attachment, BlobQuery, BlobResponse, BlobUpload, CallMedia, ChatCursor, Envelope, InviteTicket,
-    KeyPackageQuery, KeyPackageResponse, KeyPackageUpload, PROTOCOL_VERSION, Payload,
-    PresenceStatus, ReceiptKind, ServerEnvelope, ServerEnvelopeAck, SyncRequest, SyncResponse,
+    Attachment, BlobQuery, BlobResponse, BlobUpload, CallMedia, CallMediaAction, CallMediaSync,
+    ChatCursor, Envelope, InviteTicket, KeyPackageQuery, KeyPackageResponse, KeyPackageUpload,
+    PROTOCOL_VERSION, Payload, PresenceStatus, ReceiptKind, ServerEnvelope, ServerEnvelopeAck,
+    SyncRequest, SyncResponse,
 };
 
 const SIGN_DOMAIN: &[u8] = b"glyph-envelope-v1";
@@ -244,6 +245,21 @@ fn fill_payload(mut root: payload_capnp::Builder<'_>, payload: &Payload) -> Resu
         Payload::CallHangup { call_id } => {
             root.init_call_hangup().set_call_id(&call_id.0);
         }
+        Payload::CallMediaSync(sync) => {
+            let mut c = root.init_call_media_sync();
+            c.set_call_id(&sync.call_id.0);
+            c.set_blob_hash(&sync.blob_hash.0);
+            c.set_name(&sync.name);
+            c.set_action(match sync.action {
+                CallMediaAction::Load => glyph_capnp::CallMediaAction::Load,
+                CallMediaAction::Play => glyph_capnp::CallMediaAction::Play,
+                CallMediaAction::Pause => glyph_capnp::CallMediaAction::Pause,
+                CallMediaAction::Seek => glyph_capnp::CallMediaAction::Seek,
+                CallMediaAction::Stop => glyph_capnp::CallMediaAction::Stop,
+            });
+            c.set_position_ms(sync.position_ms);
+            c.set_starts_at_ms(sync.starts_at_ms);
+        }
         Payload::MlsKeyPackage { package } => {
             root.init_mls_key_package().set_package(package);
         }
@@ -442,6 +458,23 @@ fn read_payload(root: payload_capnp::Reader<'_>) -> Result<Payload> {
         }
         Which::CallHangup(c) => {
             Payload::CallHangup { call_id: CallId::from_slice(c?.get_call_id()?)? }
+        }
+        Which::CallMediaSync(c) => {
+            let c = c?;
+            Payload::CallMediaSync(CallMediaSync::new(
+                CallId::from_slice(c.get_call_id()?)?,
+                BlobHash::from_slice(c.get_blob_hash()?)?,
+                c.get_name()?.to_str()?.to_string(),
+                match c.get_action()? {
+                    glyph_capnp::CallMediaAction::Load => CallMediaAction::Load,
+                    glyph_capnp::CallMediaAction::Play => CallMediaAction::Play,
+                    glyph_capnp::CallMediaAction::Pause => CallMediaAction::Pause,
+                    glyph_capnp::CallMediaAction::Seek => CallMediaAction::Seek,
+                    glyph_capnp::CallMediaAction::Stop => CallMediaAction::Stop,
+                },
+                c.get_position_ms(),
+                c.get_starts_at_ms(),
+            ))
         }
         Which::MlsKeyPackage(p) => Payload::MlsKeyPackage { package: p?.get_package()?.to_vec() },
         Which::Mls(m) => {

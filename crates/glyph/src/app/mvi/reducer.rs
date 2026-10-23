@@ -369,6 +369,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 effects.push(Effect::ResetMessageScroller(0));
             }
             AppEvent::CallStats { .. }
+            | AppEvent::CallMediaSync { .. }
             | AppEvent::VideoFrame { .. }
             | AppEvent::ScreenShareChanged { .. }
             | AppEvent::Store(_) => {

@@ -15,6 +15,7 @@ pub const CALL_FRAME_SAMPLES: usize = 960; // 20ms at 48000 Hz
 
 pub type AudioRingBuffer = (HeapProd<f32>, HeapCons<f32>);
 pub type CallAudioBuffers = (AudioRingBuffer, AudioRingBuffer);
+pub type CallAudioBuffersWithSystem = (AudioRingBuffer, AudioRingBuffer, AudioRingBuffer);
 
 /// Creates pre-allocated SPSC lock-free ring buffers for microphone capture and speaker playback.
 pub fn create_call_audio_buffers(channels: u16) -> CallAudioBuffers {
@@ -26,6 +27,17 @@ pub fn create_call_audio_buffers(channels: u16) -> CallAudioBuffers {
     (cap_rb.split(), play_rb.split())
 }
 
+/// Creates separate capture rings for the microphone and system output mix.
+pub fn create_call_audio_buffers_with_system_audio(channels: u16) -> CallAudioBuffersWithSystem {
+    let channels = channels.clamp(1, 2) as usize;
+    let capacity = CALL_FRAME_SAMPLES * channels * 8;
+    (
+        HeapRb::<f32>::new(capacity).split(),
+        HeapRb::<f32>::new(capacity).split(),
+        HeapRb::<f32>::new(capacity).split(),
+    )
+}
+
 /// Runs real-time microphone capture and speaker playback for an active voice call.
 /// Guarantees lock-free and zero-allocation execution inside hardware callbacks.
 pub fn run_audio_session(
@@ -34,7 +46,32 @@ pub fn run_audio_session(
     in_device: Option<String>,
     out_device: Option<String>,
     channels: u16,
+    cap_prod: HeapProd<f32>,
+    play_cons: HeapCons<f32>,
+) -> Result<()> {
+    run_audio_session_with_system_audio(
+        stop,
+        muted,
+        Arc::new(AtomicBool::new(false)),
+        in_device,
+        out_device,
+        channels,
+        cap_prod,
+        None,
+        play_cons,
+    )
+}
+
+/// Runs microphone, optional system-loopback capture, and speaker playback for a call.
+pub fn run_audio_session_with_system_audio(
+    stop: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    system_audio_enabled: Arc<AtomicBool>,
+    in_device: Option<String>,
+    out_device: Option<String>,
+    channels: u16,
     mut cap_prod: HeapProd<f32>,
+    system_audio_prod: Option<HeapProd<f32>>,
     mut play_cons: HeapCons<f32>,
 ) -> Result<()> {
     let channels = channels.clamp(1, 2);
@@ -68,6 +105,35 @@ pub fn run_audio_session(
             warn!(%err, "failed to initialize audio input stream");
             None
         }
+    };
+
+    let system_capture_stream = if let Some(mut system_prod) = system_audio_prod {
+        let system_enabled = system_audio_enabled.clone();
+        let system_config = StreamConfig {
+            device_name: out_device.clone(),
+            sample_rate: CALL_SAMPLE_RATE,
+            channels,
+            period_frames: Some(CALL_FRAME_SAMPLES as u32),
+        };
+        match backend.create_system_audio_capture_stream(
+            system_config,
+            Box::new(move |input: &[f32]| {
+                if system_enabled.load(Ordering::Relaxed) {
+                    let _ = system_prod.push_slice(input);
+                }
+            }),
+        ) {
+            Ok(stream) => {
+                debug!("system audio loopback stream started");
+                Some(stream)
+            }
+            Err(err) => {
+                warn!(%err, "system audio loopback is unavailable");
+                None
+            }
+        }
+    } else {
+        None
     };
 
     let stop_out = stop.clone();
@@ -119,6 +185,12 @@ pub fn run_audio_session(
                     break;
                 }
             }
+            if let Some(ref cap) = system_capture_stream {
+                if !cap.is_active() {
+                    warn!("System audio capture stream stopped unexpectedly");
+                    break;
+                }
+            }
             if let Some(ref play) = playback_stream {
                 if !play.is_active() {
                     warn!("Audio playback stream stopped unexpectedly");
@@ -129,6 +201,9 @@ pub fn run_audio_session(
     }
 
     if let Some(mut cap) = capture_stream {
+        let _ = cap.stop();
+    }
+    if let Some(mut cap) = system_capture_stream {
         let _ = cap.stop();
     }
     if let Some(mut play) = playback_stream {
