@@ -328,9 +328,11 @@ async fn command_loop(
     while let Some(cmd) = cmds.recv().await {
         match cmd {
             NetCommand::SendDirect { peer, packed, reply } => {
-                let res = dm.send(peer, packed).await;
+                let res = tokio::time::timeout(std::time::Duration::from_secs(15), dm.send(peer, packed))
+                    .await.unwrap_or_else(|_| Err(NetError::Connect("send deadline exceeded".into())));
                 if let Err(ref err) = res {
-                    let _ = events.send(NetEvent::Error { message: err.to_string() }).await;
+                    tracing::warn!(error = %err, "direct send failed");
+                    let _ = events.try_send(NetEvent::Error { message: err.to_string() });
                 }
                 if let Some(reply) = reply {
                     let _ = reply.send(res);
