@@ -134,6 +134,18 @@ pub enum CallMediaAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SharedMediaTrack {
+    pub blob_hash: BlobHash,
+    pub name: String,
+}
+
+impl SharedMediaTrack {
+    pub fn new(blob_hash: BlobHash, name: String) -> Self {
+        Self { blob_hash, name }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct CallMediaSync {
     pub call_id: CallId,
@@ -142,6 +154,8 @@ pub struct CallMediaSync {
     pub action: CallMediaAction,
     pub position_ms: u64,
     pub starts_at_ms: u64,
+    pub playlist: Vec<SharedMediaTrack>,
+    pub playlist_index: u32,
 }
 
 impl CallMediaSync {
@@ -152,8 +166,19 @@ impl CallMediaSync {
         action: CallMediaAction,
         position_ms: u64,
         starts_at_ms: u64,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
     ) -> Self {
-        Self { call_id, blob_hash, name, action, position_ms, starts_at_ms }
+        Self {
+            call_id,
+            blob_hash,
+            name,
+            action,
+            position_ms,
+            starts_at_ms,
+            playlist,
+            playlist_index,
+        }
     }
 }
 
@@ -612,6 +637,19 @@ pub enum Payload {
         call_id: CallId,
     },
     CallMediaSync(CallMediaSync),
+    SharedMediaInvite {
+        session_id: CallId,
+        chat_id: ChatId,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
+    },
+    SharedMediaInviteResponse {
+        session_id: CallId,
+        accepted: bool,
+    },
+    SharedMediaEnd {
+        session_id: CallId,
+    },
     MlsKeyPackage {
         package: Vec<u8>,
     },
@@ -653,6 +691,9 @@ impl Payload {
             Self::CallReject { .. } => "call_reject",
             Self::CallHangup { .. } => "call_hangup",
             Self::CallMediaSync(_) => "call_media_sync",
+            Self::SharedMediaInvite { .. } => "shared_media_invite",
+            Self::SharedMediaInviteResponse { .. } => "shared_media_invite_response",
+            Self::SharedMediaEnd { .. } => "shared_media_end",
             Self::MlsKeyPackage { .. } => "mls_key_package",
             Self::Mls { .. } => "mls",
             Self::SyncRequest(_) => "sync_request",

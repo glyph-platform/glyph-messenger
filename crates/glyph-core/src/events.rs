@@ -2,14 +2,25 @@ use std::path::PathBuf;
 
 use glyph_protocol::{
     CallId, CallMedia, CallMediaSync, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
+    SharedMediaTrack,
 };
 use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile, StoreEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallPhase {
     Idle,
-    Outgoing { call_id: CallId, chat_id: ChatId, peer: EndpointId, media: CallMedia },
-    Incoming { call_id: CallId, chat_id: ChatId, peer: EndpointId, media: CallMedia },
+    Outgoing {
+        call_id: CallId,
+        chat_id: ChatId,
+        peer: EndpointId,
+        media: CallMedia,
+    },
+    Incoming {
+        call_id: CallId,
+        chat_id: ChatId,
+        peer: EndpointId,
+        media: CallMedia,
+    },
     Active {
         call_id: CallId,
         chat_id: ChatId,
@@ -74,6 +85,84 @@ impl CallPhase {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SharedMediaPhase {
+    #[default]
+    Idle,
+    Outgoing {
+        session_id: CallId,
+        chat_id: ChatId,
+        peer: EndpointId,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
+    },
+    Incoming {
+        session_id: CallId,
+        chat_id: ChatId,
+        peer: EndpointId,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
+    },
+    Active {
+        session_id: CallId,
+        chat_id: ChatId,
+        peer: EndpointId,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
+    },
+}
+
+impl SharedMediaPhase {
+    pub fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle)
+    }
+
+    pub fn peer(&self) -> Option<EndpointId> {
+        match self {
+            Self::Idle => None,
+            Self::Outgoing { peer, .. }
+            | Self::Incoming { peer, .. }
+            | Self::Active { peer, .. } => Some(*peer),
+        }
+    }
+
+    pub fn chat_id(&self) -> Option<ChatId> {
+        match self {
+            Self::Idle => None,
+            Self::Outgoing { chat_id, .. }
+            | Self::Incoming { chat_id, .. }
+            | Self::Active { chat_id, .. } => Some(*chat_id),
+        }
+    }
+
+    pub fn session_id(&self) -> Option<CallId> {
+        match self {
+            Self::Idle => None,
+            Self::Outgoing { session_id, .. }
+            | Self::Incoming { session_id, .. }
+            | Self::Active { session_id, .. } => Some(*session_id),
+        }
+    }
+
+    pub fn playlist(&self) -> &[SharedMediaTrack] {
+        match self {
+            Self::Idle => &[],
+            Self::Outgoing { playlist, .. }
+            | Self::Incoming { playlist, .. }
+            | Self::Active { playlist, .. } => playlist,
+        }
+    }
+
+    pub fn playlist_index(&self) -> Option<u32> {
+        match self {
+            Self::Idle => None,
+            Self::Outgoing { playlist_index, .. }
+            | Self::Incoming { playlist_index, .. }
+            | Self::Active { playlist_index, .. } => Some(*playlist_index),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Ready { ticket: InviteTicket, profile: Profile, endpoint_id: EndpointId, data_dir: PathBuf },
@@ -90,6 +179,7 @@ pub enum AppEvent {
     Call(CallPhase),
     CallStats { peer: EndpointId, stats: glyph_protocol::CallMediaStats },
     CallMediaSync { sender: EndpointId, sync: CallMediaSync },
+    SharedMedia(SharedMediaPhase),
     ScreenShareChanged { peer: EndpointId, active: bool },
     VideoFrame { peer: EndpointId, width: u32, height: u32, rgba: Vec<u8> },
     ChatOpened(ChatId),
@@ -175,7 +265,18 @@ pub enum AppCommand {
         blob_hash: [u8; 32],
         name: String,
         position_ms: u64,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
     },
+    InviteSharedMedia {
+        chat_id: ChatId,
+        playlist: Vec<SharedMediaTrack>,
+        playlist_index: u32,
+    },
+    RespondSharedMediaInvite {
+        accepted: bool,
+    },
+    EndSharedMediaSession,
     SetCameraEnabled {
         enabled: bool,
     },

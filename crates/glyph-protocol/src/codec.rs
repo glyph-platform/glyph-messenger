@@ -15,7 +15,7 @@ use crate::types::{
     Attachment, BlobQuery, BlobResponse, BlobUpload, CallMedia, CallMediaAction, CallMediaSync,
     ChatCursor, Envelope, InviteTicket, KeyPackageQuery, KeyPackageResponse, KeyPackageUpload,
     PROTOCOL_VERSION, Payload, PresenceStatus, ReceiptKind, ServerEnvelope, ServerEnvelopeAck,
-    SyncRequest, SyncResponse,
+    SharedMediaTrack, SyncRequest, SyncResponse,
 };
 
 const SIGN_DOMAIN: &[u8] = b"glyph-envelope-v1";
@@ -259,6 +259,29 @@ fn fill_payload(mut root: payload_capnp::Builder<'_>, payload: &Payload) -> Resu
             });
             c.set_position_ms(sync.position_ms);
             c.set_starts_at_ms(sync.starts_at_ms);
+            fill_shared_media_tracks(
+                c.reborrow().init_playlist(sync.playlist.len() as u32),
+                &sync.playlist,
+            );
+            c.set_playlist_index(sync.playlist_index);
+        }
+        Payload::SharedMediaInvite { session_id, chat_id, playlist, playlist_index } => {
+            let mut invite = root.init_shared_media_invite();
+            invite.set_session_id(&session_id.0);
+            invite.set_chat_id(&chat_id.0);
+            fill_shared_media_tracks(
+                invite.reborrow().init_playlist(playlist.len() as u32),
+                playlist,
+            );
+            invite.set_playlist_index(*playlist_index);
+        }
+        Payload::SharedMediaInviteResponse { session_id, accepted } => {
+            let mut response = root.init_shared_media_invite_response();
+            response.set_session_id(&session_id.0);
+            response.set_accepted(*accepted);
+        }
+        Payload::SharedMediaEnd { session_id } => {
+            root.init_shared_media_end().set_session_id(&session_id.0);
         }
         Payload::MlsKeyPackage { package } => {
             root.init_mls_key_package().set_package(package);
@@ -474,7 +497,28 @@ fn read_payload(root: payload_capnp::Reader<'_>) -> Result<Payload> {
                 },
                 c.get_position_ms(),
                 c.get_starts_at_ms(),
+                read_shared_media_tracks(c.get_playlist()?)?,
+                c.get_playlist_index(),
             ))
+        }
+        Which::SharedMediaInvite(i) => {
+            let i = i?;
+            Payload::SharedMediaInvite {
+                session_id: CallId::from_slice(i.get_session_id()?)?,
+                chat_id: ChatId::from_slice(i.get_chat_id()?)?,
+                playlist: read_shared_media_tracks(i.get_playlist()?)?,
+                playlist_index: i.get_playlist_index(),
+            }
+        }
+        Which::SharedMediaInviteResponse(r) => {
+            let r = r?;
+            Payload::SharedMediaInviteResponse {
+                session_id: CallId::from_slice(r.get_session_id()?)?,
+                accepted: r.get_accepted(),
+            }
+        }
+        Which::SharedMediaEnd(e) => {
+            Payload::SharedMediaEnd { session_id: CallId::from_slice(e?.get_session_id()?)? }
         }
         Which::MlsKeyPackage(p) => Payload::MlsKeyPackage { package: p?.get_package()?.to_vec() },
         Which::Mls(m) => {
@@ -593,6 +637,30 @@ fn fill_attachment(mut b: attachment::Builder<'_>, att: &Attachment) {
     b.set_name(&att.name);
     b.set_mime(&att.mime);
     b.set_size(att.size);
+}
+
+fn fill_shared_media_tracks(
+    mut list: capnp::struct_list::Builder<'_, glyph_capnp::shared_media_track::Owned>,
+    tracks: &[SharedMediaTrack],
+) {
+    for (i, track) in tracks.iter().enumerate() {
+        let mut item = list.reborrow().get(i as u32);
+        item.set_blob_hash(&track.blob_hash.0);
+        item.set_name(&track.name);
+    }
+}
+
+fn read_shared_media_tracks(
+    list: capnp::struct_list::Reader<'_, glyph_capnp::shared_media_track::Owned>,
+) -> Result<Vec<SharedMediaTrack>> {
+    list.iter()
+        .map(|track| {
+            Ok(SharedMediaTrack {
+                blob_hash: BlobHash::from_slice(track.get_blob_hash()?)?,
+                name: track.get_name()?.to_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 fn read_attachments(

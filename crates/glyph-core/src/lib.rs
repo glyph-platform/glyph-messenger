@@ -13,7 +13,9 @@ pub use clean::{
     inspect_data_dir,
 };
 pub use error::{CoreError, Result};
-pub use events::{AppCommand, AppEvent, CallPhase, ImportReport, StoreBackupData};
+pub use events::{
+    AppCommand, AppEvent, CallPhase, ImportReport, SharedMediaPhase, StoreBackupData,
+};
 pub use glyph_net::VideoFrame;
 pub use glyph_protocol::{
     Attachment, BlobHash, CallId, CallMedia, ChatId, ChatType, EndpointId, InviteTicket, MessageId,

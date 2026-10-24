@@ -6,7 +6,7 @@ use glyph_crypto::{Identity, IdentityExt, MlsEngine, MlsPlaintext};
 use glyph_net::{NetEvent, Node, NodeConfig};
 use glyph_protocol::{
     Attachment, BlobHash, CallId, CallMedia, ChatId, EndpointId, InviteTicket, MessageId, Payload,
-    PresenceStatus, ReceiptKind, unix_now_ms,
+    PresenceStatus, ReceiptKind, SharedMediaTrack, unix_now_ms,
 };
 use glyph_store::{
     ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile, Store,
@@ -16,7 +16,9 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::error::{CoreError, Result};
-use crate::events::{AppCommand, AppEvent, CallPhase, ImportReport, StoreBackupData};
+use crate::events::{
+    AppCommand, AppEvent, CallPhase, ImportReport, SharedMediaPhase, StoreBackupData,
+};
 
 pub struct Session {
     pub events: async_channel::Receiver<AppEvent>,
@@ -144,6 +146,8 @@ impl Session {
             data_dir: data_dir.clone(),
             call: CallPhase::Idle,
             call_participants: Vec::new(),
+            shared_media_session: SharedMediaPhase::Idle,
+            current_shared_media: None,
             active_chat: None,
             sync_client,
             sync_rx,
@@ -174,6 +178,8 @@ struct RunState {
     data_dir: PathBuf,
     call: CallPhase,
     call_participants: Vec<EndpointId>,
+    shared_media_session: SharedMediaPhase,
+    current_shared_media: Option<glyph_protocol::CallMediaSync>,
     active_chat: Option<ChatId>,
     sync_client: Arc<SyncClient>,
     sync_rx: async_channel::Receiver<SyncEvent>,
@@ -448,6 +454,29 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 Payload::CallMediaSync(sync) => {
                     receive_call_media_sync(state, envelope.sender, sync).await;
                 }
+                Payload::SharedMediaInvite { session_id, chat_id, playlist, playlist_index } => {
+                    receive_shared_media_invite(
+                        state,
+                        envelope.sender,
+                        session_id,
+                        chat_id,
+                        playlist,
+                        playlist_index,
+                    )
+                    .await;
+                }
+                Payload::SharedMediaInviteResponse { session_id, accepted } => {
+                    receive_shared_media_invite_response(
+                        state,
+                        envelope.sender,
+                        session_id,
+                        accepted,
+                    )
+                    .await;
+                }
+                Payload::SharedMediaEnd { session_id } => {
+                    receive_shared_media_end(state, envelope.sender, session_id).await;
+                }
                 Payload::KeyQuery(query) => {
                     if query.endpoint_id == state.identity.endpoint_id() {
                         let _ = send_key_package(state, envelope.sender).await;
@@ -528,6 +557,7 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 if participants.is_empty() {
                     state.call = CallPhase::Idle;
                     state.call_participants.clear();
+                    state.current_shared_media = None;
                 } else {
                     state.call = CallPhase::Active {
                         call_id,
@@ -705,8 +735,11 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             }
         }
         AppCommand::MuteCall { muted } => {
-            if let CallPhase::Active { call_id, chat_id, peer, participants, media, .. } = state.call.clone() {
-                state.call = CallPhase::Active { call_id, chat_id, peer, participants, media, muted };
+            if let CallPhase::Active { call_id, chat_id, peer, participants, media, .. } =
+                state.call.clone()
+            {
+                state.call =
+                    CallPhase::Active { call_id, chat_id, peer, participants, media, muted };
                 let _ = state.node.mute_call(muted).await;
                 let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
             }
@@ -717,8 +750,40 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
         AppCommand::SetSystemAudioShare { enabled } => {
             let _ = state.node.set_system_audio_share(enabled).await;
         }
-        AppCommand::ControlCallMedia { action, blob_hash, name, position_ms } => {
-            if let Err(err) = control_call_media(state, action, blob_hash, name, position_ms).await {
+        AppCommand::ControlCallMedia {
+            action,
+            blob_hash,
+            name,
+            position_ms,
+            playlist,
+            playlist_index,
+        } => {
+            if let Err(err) = control_call_media(
+                state,
+                action,
+                blob_hash,
+                name,
+                position_ms,
+                playlist,
+                playlist_index,
+            )
+            .await
+            {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::InviteSharedMedia { chat_id, playlist, playlist_index } => {
+            if let Err(err) = invite_shared_media(state, chat_id, playlist, playlist_index).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::RespondSharedMediaInvite { accepted } => {
+            if let Err(err) = respond_shared_media_invite(state, accepted).await {
+                let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
+            }
+        }
+        AppCommand::EndSharedMediaSession => {
+            if let Err(err) = end_shared_media_session(state).await {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
             }
         }
@@ -1354,6 +1419,23 @@ async fn ingest_mls(
                 Payload::CallMediaSync(sync) => {
                     receive_call_media_sync(state, sender, sync).await;
                 }
+                Payload::SharedMediaInvite { session_id, playlist, playlist_index, .. } => {
+                    receive_shared_media_invite(
+                        state,
+                        sender,
+                        session_id,
+                        chat_id,
+                        playlist,
+                        playlist_index,
+                    )
+                    .await;
+                }
+                Payload::SharedMediaInviteResponse { session_id, accepted } => {
+                    receive_shared_media_invite_response(state, sender, session_id, accepted).await;
+                }
+                Payload::SharedMediaEnd { session_id } => {
+                    receive_shared_media_end(state, sender, session_id).await;
+                }
                 _ => {}
             }
         }
@@ -1516,6 +1598,9 @@ async fn send_payload(
             | Payload::CallReject { .. }
             | Payload::CallHangup { .. }
             | Payload::CallMediaSync(_)
+            | Payload::SharedMediaInvite { .. }
+            | Payload::SharedMediaInviteResponse { .. }
+            | Payload::SharedMediaEnd { .. }
     );
     let (_, packed) = state.identity.sign_envelope(payload)?;
     match chat.kind {
@@ -1697,7 +1782,10 @@ async fn start_call(state: &mut RunState, chat_id: ChatId, video: bool) -> Resul
     } else {
         vec![chat.peer.ok_or_else(|| CoreError::Other("chat has no call peer".into()))?]
     };
-    let peer = peers.first().copied().ok_or_else(|| CoreError::Other("group has no other members".into()))?;
+    let peer = peers
+        .first()
+        .copied()
+        .ok_or_else(|| CoreError::Other("group has no other members".into()))?;
     let call_id = CallId::new();
     let media = if video { CallMedia::AudioVideo } else { CallMedia::Audio };
     for member in peers {
@@ -1716,14 +1804,64 @@ async fn control_call_media(
     blob_hash: [u8; 32],
     name: String,
     position_ms: u64,
+    mut playlist: Vec<SharedMediaTrack>,
+    mut playlist_index: u32,
 ) -> Result<()> {
-    let CallPhase::Active { call_id, chat_id, .. } = state.call else {
-        return Err(CoreError::Other("shared media requires an active call".into()));
+    if playlist.len() > 500 {
+        return Err(CoreError::Other("плейлист слишком большой".into()));
+    }
+    let (call_id, chat_id, peer_for_session) = match &state.call {
+        CallPhase::Active { call_id, chat_id, .. } => (*call_id, *chat_id, None),
+        _ => match &state.shared_media_session {
+            SharedMediaPhase::Active { session_id, chat_id, peer, .. } => {
+                (*session_id, *chat_id, Some(*peer))
+            }
+            _ => return Err(CoreError::Other("общее воспроизведение ещё не принято".into())),
+        },
     };
     let chat = state
         .store
         .get_chat(chat_id)?
         .ok_or_else(|| CoreError::Other("unknown call chat".into()))?;
+    let selected_hash = playlist.get(playlist_index as usize).map(|track| track.blob_hash);
+    let incoming_playlist = std::mem::take(&mut playlist);
+    let existing_playlist = if peer_for_session.is_some() {
+        state.shared_media_session.playlist().to_vec()
+    } else {
+        state
+            .current_shared_media
+            .as_ref()
+            .filter(|sync| sync.call_id == call_id)
+            .map(|sync| sync.playlist.clone())
+            .unwrap_or_default()
+    };
+    if existing_playlist.is_empty() {
+        playlist = incoming_playlist;
+    } else {
+        playlist = existing_playlist;
+        for track in incoming_playlist {
+            if playlist.len() >= 500 {
+                break;
+            }
+            if !playlist.iter().any(|existing| existing.blob_hash == track.blob_hash) {
+                playlist.push(track);
+            }
+        }
+        if let Some(selected_hash) = selected_hash
+            && let Some(index) = playlist.iter().position(|track| track.blob_hash == selected_hash)
+        {
+            playlist_index = index as u32;
+        }
+    }
+    if playlist.is_empty() {
+        playlist = state.shared_media_session.playlist().to_vec();
+    }
+    let playlist_index =
+        if playlist.is_empty() { 0 } else { playlist_index.min((playlist.len() - 1) as u32) };
+    let (blob_hash, name) = playlist
+        .get(playlist_index as usize)
+        .map(|track| (track.blob_hash.0, track.name.clone()))
+        .unwrap_or((blob_hash, name));
     let starts_at_ms = if action == glyph_protocol::CallMediaAction::Play {
         unix_now_ms().saturating_add(2_500)
     } else {
@@ -1736,8 +1874,18 @@ async fn control_call_media(
         action,
         position_ms,
         starts_at_ms,
+        playlist.clone(),
+        playlist_index,
     );
     send_call_control(state, &chat, Payload::CallMediaSync(sync.clone())).await?;
+    if let Some(peer) = peer_for_session
+        && let SharedMediaPhase::Active { session_id, chat_id, .. } = state.shared_media_session
+    {
+        state.shared_media_session =
+            SharedMediaPhase::Active { session_id, chat_id, peer, playlist, playlist_index };
+        let _ = state.app_tx.send(AppEvent::SharedMedia(state.shared_media_session.clone())).await;
+    }
+    state.current_shared_media = Some(sync.clone());
     let _ = state
         .app_tx
         .send(AppEvent::CallMediaSync { sender: state.identity.endpoint_id(), sync })
@@ -1745,7 +1893,257 @@ async fn control_call_media(
     Ok(())
 }
 
-async fn send_call_control(state: &mut RunState, chat: &ChatRecord, payload: Payload) -> Result<()> {
+async fn invite_shared_media(
+    state: &mut RunState,
+    chat_id: ChatId,
+    playlist: Vec<SharedMediaTrack>,
+    playlist_index: u32,
+) -> Result<()> {
+    if !state.call.is_idle() || !state.shared_media_session.is_idle() {
+        return Err(CoreError::Other("уже идёт звонок или совместное воспроизведение".into()));
+    }
+    if playlist.is_empty() || playlist.len() > 500 || playlist_index as usize >= playlist.len() {
+        return Err(CoreError::Other("плейлист пуст или выбранная дорожка недоступна".into()));
+    }
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("чат не найден".into()))?;
+    if chat.kind != ChatKind::Direct {
+        return Err(CoreError::Other("приглашение слушать доступно в личном чате".into()));
+    }
+    let peer = chat.peer.ok_or_else(|| CoreError::Other("у чата нет собеседника".into()))?;
+    let session_id = CallId::new();
+    send_call_control(
+        state,
+        &chat,
+        Payload::SharedMediaInvite {
+            session_id,
+            chat_id,
+            playlist: playlist.clone(),
+            playlist_index,
+        },
+    )
+    .await?;
+    state.shared_media_session =
+        SharedMediaPhase::Outgoing { session_id, chat_id, peer, playlist, playlist_index };
+    let _ = state.app_tx.send(AppEvent::SharedMedia(state.shared_media_session.clone())).await;
+    Ok(())
+}
+
+async fn respond_shared_media_invite(state: &mut RunState, accepted: bool) -> Result<()> {
+    let SharedMediaPhase::Incoming { session_id, chat_id, peer, playlist, playlist_index } =
+        state.shared_media_session.clone()
+    else {
+        return Err(CoreError::Other("нет входящего приглашения слушать вместе".into()));
+    };
+    let chat =
+        state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("чат не найден".into()))?;
+    send_call_control(state, &chat, Payload::SharedMediaInviteResponse { session_id, accepted })
+        .await?;
+    if accepted {
+        state.shared_media_session =
+            SharedMediaPhase::Active { session_id, chat_id, peer, playlist, playlist_index };
+    } else {
+        state.shared_media_session = SharedMediaPhase::Idle;
+    }
+    let _ = state.app_tx.send(AppEvent::SharedMedia(state.shared_media_session.clone())).await;
+    Ok(())
+}
+
+async fn end_shared_media_session(state: &mut RunState) -> Result<()> {
+    match state.shared_media_session.clone() {
+        SharedMediaPhase::Idle => return Ok(()),
+        SharedMediaPhase::Incoming { session_id, .. } => {
+            respond_shared_media_invite(state, false).await?;
+            let _ = session_id;
+        }
+        phase => {
+            let chat_id = phase.chat_id().unwrap();
+            let session_id = phase.session_id().unwrap();
+            if let Some(chat) = state.store.get_chat(chat_id)? {
+                let _ =
+                    send_call_control(state, &chat, Payload::SharedMediaEnd { session_id }).await;
+            }
+            state.shared_media_session = SharedMediaPhase::Idle;
+            state.current_shared_media = None;
+            let _ = state.app_tx.send(AppEvent::SharedMedia(SharedMediaPhase::Idle)).await;
+        }
+    }
+    Ok(())
+}
+
+async fn receive_shared_media_invite(
+    state: &mut RunState,
+    sender: EndpointId,
+    session_id: CallId,
+    chat_id: ChatId,
+    playlist: Vec<SharedMediaTrack>,
+    playlist_index: u32,
+) {
+    ensure_incoming_chat(state, sender, chat_id, false);
+    let chat = state
+        .store
+        .get_chat(chat_id)
+        .ok()
+        .flatten()
+        .filter(|chat| chat.kind == ChatKind::Direct && chat.peer == Some(sender));
+    let Some(chat) = chat else {
+        return;
+    };
+    if matches!(
+        &state.shared_media_session,
+        SharedMediaPhase::Incoming { session_id: active_id, peer, .. }
+            if *active_id == session_id && *peer == sender
+    ) {
+        return;
+    }
+    if !state.call.is_idle()
+        || !state.shared_media_session.is_idle()
+        || playlist.is_empty()
+        || playlist.len() > 500
+        || playlist_index as usize >= playlist.len()
+    {
+        let _ = send_call_control(
+            state,
+            &chat,
+            Payload::SharedMediaInviteResponse { session_id, accepted: false },
+        )
+        .await;
+        return;
+    }
+    state.shared_media_session =
+        SharedMediaPhase::Incoming { session_id, chat_id, peer: sender, playlist, playlist_index };
+    let _ = state.app_tx.send(AppEvent::SharedMedia(state.shared_media_session.clone())).await;
+}
+
+async fn receive_shared_media_invite_response(
+    state: &mut RunState,
+    sender: EndpointId,
+    session_id: CallId,
+    accepted: bool,
+) {
+    let SharedMediaPhase::Outgoing {
+        session_id: expected_id,
+        chat_id,
+        peer,
+        playlist,
+        playlist_index,
+    } = state.shared_media_session.clone()
+    else {
+        return;
+    };
+    if expected_id != session_id || peer != sender {
+        return;
+    }
+    if accepted {
+        state.shared_media_session = SharedMediaPhase::Active {
+            session_id,
+            chat_id,
+            peer,
+            playlist: playlist.clone(),
+            playlist_index,
+        };
+        let _ = state.app_tx.send(AppEvent::SharedMedia(state.shared_media_session.clone())).await;
+        if let Some(track) = playlist.get(playlist_index as usize) {
+            let _ = control_call_media(
+                state,
+                glyph_protocol::CallMediaAction::Play,
+                track.blob_hash.0,
+                track.name.clone(),
+                0,
+                playlist,
+                playlist_index,
+            )
+            .await;
+        }
+    } else {
+        state.shared_media_session = SharedMediaPhase::Idle;
+        let _ = state.app_tx.send(AppEvent::SharedMedia(SharedMediaPhase::Idle)).await;
+    }
+}
+
+async fn receive_shared_media_end(state: &mut RunState, sender: EndpointId, session_id: CallId) {
+    if state.shared_media_session.session_id() != Some(session_id)
+        || state.shared_media_session.peer() != Some(sender)
+    {
+        return;
+    }
+    state.shared_media_session = SharedMediaPhase::Idle;
+    state.current_shared_media = None;
+    let _ = state.app_tx.send(AppEvent::SharedMedia(SharedMediaPhase::Idle)).await;
+}
+
+fn shared_playlist(state: &RunState, chat_id: ChatId) -> Vec<SharedMediaTrack> {
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Ok(messages) = state.store.messages(chat_id, 500) {
+        for message in messages {
+            for attachment in message.attachments {
+                let ext = Path::new(&attachment.name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let playable_mime =
+                    attachment.mime.starts_with("audio/") || attachment.mime.starts_with("video/");
+                let playable_ext = matches!(
+                    ext.as_str(),
+                    "mp3"
+                        | "flac"
+                        | "wav"
+                        | "ogg"
+                        | "m4a"
+                        | "aac"
+                        | "opus"
+                        | "mp4"
+                        | "mkv"
+                        | "webm"
+                        | "mov"
+                        | "avi"
+                        | "wmv"
+                        | "mpeg"
+                        | "mpg"
+                );
+                if (playable_mime || playable_ext)
+                    && media_path(&state.data_dir, attachment.blob_hash.0).exists()
+                    && seen.insert(attachment.blob_hash.0)
+                    && tracks.len() < 500
+                {
+                    tracks.push(SharedMediaTrack::new(attachment.blob_hash, attachment.name));
+                }
+            }
+        }
+    }
+    tracks
+}
+
+async fn auto_start_call_playlist(state: &mut RunState, chat_id: ChatId) {
+    if state
+        .current_shared_media
+        .as_ref()
+        .is_some_and(|sync| sync.action == glyph_protocol::CallMediaAction::Play)
+    {
+        return;
+    }
+    let playlist = shared_playlist(state, chat_id);
+    if let Some(track) = playlist.first() {
+        let _ = control_call_media(
+            state,
+            glyph_protocol::CallMediaAction::Play,
+            track.blob_hash.0,
+            track.name.clone(),
+            0,
+            playlist,
+            0,
+        )
+        .await;
+    }
+}
+
+async fn send_call_control(
+    state: &mut RunState,
+    chat: &ChatRecord,
+    payload: Payload,
+) -> Result<()> {
     if chat.kind == ChatKind::Group {
         seal_and_send(state, chat, payload).await?;
     } else {
@@ -1785,6 +2183,7 @@ async fn receive_call_accept(state: &mut RunState, sender: EndpointId, call_id: 
     if !call_matches(&state.call, call_id) {
         return;
     }
+    let was_outgoing = matches!(state.call, CallPhase::Outgoing { .. });
     let me = state.identity.endpoint_id();
     if !state.call_participants.contains(&sender) {
         state.call_participants.push(sender);
@@ -1798,7 +2197,8 @@ async fn receive_call_accept(state: &mut RunState, sender: EndpointId, call_id: 
                 .copied()
                 .filter(|participant| *participant != me)
                 .collect::<Vec<_>>();
-            state.call = CallPhase::Active { call_id, chat_id, peer, participants, media, muted: false };
+            state.call =
+                CallPhase::Active { call_id, chat_id, peer, participants, media, muted: false };
             let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
         }
         CallPhase::Active { call_id, chat_id, peer, mut participants, media, muted } => {
@@ -1817,24 +2217,54 @@ async fn receive_call_accept(state: &mut RunState, sender: EndpointId, call_id: 
         let _ = state.node.prepare_call(sender, media).await;
         let _ = state.node.dial_call(sender, media).await;
     }
+    if was_outgoing && let CallPhase::Active { chat_id, .. } = state.call {
+        auto_start_call_playlist(state, chat_id).await;
+    }
 }
 
 async fn receive_call_media_sync(
     state: &mut RunState,
     sender: EndpointId,
-    sync: glyph_protocol::CallMediaSync,
+    mut sync: glyph_protocol::CallMediaSync,
 ) {
-    if !call_matches(&state.call, sync.call_id) {
+    if sync.playlist.len() > 500 {
         return;
     }
-    let is_participant = state.call.peer() == Some(sender)
-        || state.call.participants().contains(&sender);
-    if !is_participant {
+    if !sync.playlist.is_empty() {
+        sync.playlist_index = sync.playlist_index.min((sync.playlist.len() - 1) as u32);
+    } else {
+        sync.playlist_index = 0;
+    }
+    let in_call = call_matches(&state.call, sync.call_id)
+        && (state.call.peer() == Some(sender) || state.call.participants().contains(&sender));
+    let in_shared_session = matches!(
+        &state.shared_media_session,
+        SharedMediaPhase::Active { session_id, peer, .. }
+            if *session_id == sync.call_id && *peer == sender
+    );
+    if !in_call && !in_shared_session {
         return;
     }
-    if matches!(sync.action, glyph_protocol::CallMediaAction::Load | glyph_protocol::CallMediaAction::Play) {
+    if matches!(
+        sync.action,
+        glyph_protocol::CallMediaAction::Load | glyph_protocol::CallMediaAction::Play
+    ) {
         fetch_media(state, sync.blob_hash, sender, Some(&sync.name), None).await;
     }
+    if in_shared_session
+        && let SharedMediaPhase::Active { session_id, chat_id, peer, .. } =
+            state.shared_media_session.clone()
+    {
+        state.shared_media_session = SharedMediaPhase::Active {
+            session_id,
+            chat_id,
+            peer,
+            playlist: sync.playlist.clone(),
+            playlist_index: sync.playlist_index,
+        };
+        let _ = state.app_tx.send(AppEvent::SharedMedia(state.shared_media_session.clone())).await;
+    }
+    state.current_shared_media = Some(sync.clone());
     let _ = state.app_tx.send(AppEvent::CallMediaSync { sender, sync }).await;
 }
 
@@ -1860,6 +2290,7 @@ async fn receive_call_reject(
     {
         state.call = CallPhase::Idle;
         state.call_participants.clear();
+        state.current_shared_media = None;
         let _ = state.node.hangup_call().await;
         let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
         let _ = state.app_tx.send(AppEvent::Error(format!("call declined: {reason}"))).await;
@@ -1880,20 +2311,18 @@ async fn receive_call_hangup(state: &mut RunState, sender: EndpointId, call_id: 
     if is_group {
         state.call_participants.retain(|participant| *participant != sender);
         let _ = state.node.hangup_peer(sender).await;
-        if let CallPhase::Active {
-            call_id,
-            chat_id,
-            peer,
-            participants,
-            media,
-            muted,
-        } = state.call.clone()
+        if let CallPhase::Active { call_id, chat_id, peer, participants, media, muted } =
+            state.call.clone()
         {
-            let participants = participants.into_iter().filter(|participant| *participant != sender).collect::<Vec<_>>();
+            let participants = participants
+                .into_iter()
+                .filter(|participant| *participant != sender)
+                .collect::<Vec<_>>();
             if participants.is_empty() {
                 state.call = CallPhase::Idle;
                 let _ = state.node.hangup_call().await;
                 state.call_participants.clear();
+                state.current_shared_media = None;
             } else {
                 state.call = CallPhase::Active {
                     call_id,
@@ -1907,15 +2336,18 @@ async fn receive_call_hangup(state: &mut RunState, sender: EndpointId, call_id: 
         } else if matches!(state.call, CallPhase::Outgoing { peer, .. } if peer == sender) {
             state.call = CallPhase::Idle;
             state.call_participants.clear();
+            state.current_shared_media = None;
             let _ = state.node.hangup_call().await;
         } else if matches!(state.call, CallPhase::Incoming { peer, .. } if peer == sender) {
             state.call = CallPhase::Idle;
             state.call_participants.clear();
+            state.current_shared_media = None;
             let _ = state.node.hangup_call().await;
         }
     } else {
         state.call = CallPhase::Idle;
         state.call_participants.clear();
+        state.current_shared_media = None;
         let _ = state.node.hangup_call().await;
     }
     let _ = state.app_tx.send(AppEvent::Call(state.call.clone())).await;
@@ -1956,15 +2388,13 @@ async fn reject_call(state: &mut RunState) -> Result<()> {
     };
     ensure_incoming_chat(state, peer, chat_id, false);
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
-        let _ = send_call_control(
-            state,
-            &chat,
-            Payload::CallReject { call_id, reason: "busy".into() },
-        )
-        .await;
+        let _ =
+            send_call_control(state, &chat, Payload::CallReject { call_id, reason: "busy".into() })
+                .await;
     }
     state.call_participants.clear();
     state.call = CallPhase::Idle;
+    state.current_shared_media = None;
     let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
     Ok(())
 }
@@ -1987,6 +2417,7 @@ async fn hangup_call(state: &mut RunState) -> Result<()> {
     }
     let _ = state.node.hangup_call().await;
     state.call_participants.clear();
+    state.current_shared_media = None;
     state.call = CallPhase::Idle;
     let _ = state.app_tx.send(AppEvent::Call(CallPhase::Idle)).await;
     Ok(())

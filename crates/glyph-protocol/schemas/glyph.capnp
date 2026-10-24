@@ -50,6 +50,9 @@ struct Payload {
     blobQuery @27 :BlobQuery;
     blobResponse @28 :BlobResponse;
     callMediaSync @29 :CallMediaSync;
+    sharedMediaInvite @30 :SharedMediaInvite;
+    sharedMediaInviteResponse @31 :SharedMediaInviteResponse;
+    sharedMediaEnd @32 :SharedMediaEnd;
   }
 }
 
@@ -176,6 +179,29 @@ struct CallMediaSync {
   action @3 :CallMediaAction;
   positionMs @4 :UInt64;
   startsAtMs @5 :UInt64;
+  playlist @6 :List(SharedMediaTrack);
+  playlistIndex @7 :UInt32;
+}
+
+struct SharedMediaTrack {
+  blobHash @0 :Data;
+  name @1 :Text;
+}
+
+struct SharedMediaInvite {
+  sessionId @0 :Data;
+  chatId @1 :Data;
+  playlist @2 :List(SharedMediaTrack);
+  playlistIndex @3 :UInt32;
+}
+
+struct SharedMediaInviteResponse {
+  sessionId @0 :Data;
+  accepted @1 :Bool;
+}
+
+struct SharedMediaEnd {
+  sessionId @0 :Data;
 }
 
 # Fresh MLS KeyPackage (RFC 9420). Sent on connect so peers can add us.
