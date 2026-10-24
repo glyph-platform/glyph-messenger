@@ -53,7 +53,7 @@ impl RenderOnce for TitleBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         div()
-            .h(px(36.))
+            .h(gpui::rems(36. / 14.))
             .w_full()
             .flex()
             .items_center()

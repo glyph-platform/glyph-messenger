@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AnyView, App, AppContext, Context, IntoElement, ParentElement, Refineable, Render,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
 };
 
 use crate::theme::ActiveTheme;
@@ -48,12 +48,12 @@ impl Render for Tooltip {
             .flex()
             .items_center()
             .px_3()
-            .py(px(4.))
-            .rounded(theme.radius)
+            .py_1()
+            .rounded(theme.radius_sm)
             .bg(theme.primary)
             .text_color(theme.primary_foreground)
             .text_xs()
-            .shadow_md()
+            .when(theme.shadow, |surface| surface.shadow_md())
             .flex_shrink_0();
 
         if let Some(ref text) = self.text {
@@ -75,12 +75,12 @@ impl RenderOnce for Tooltip {
             .flex()
             .items_center()
             .px_3()
-            .py(px(4.))
-            .rounded(theme.radius)
+            .py_1()
+            .rounded(theme.radius_sm)
             .bg(theme.primary)
             .text_color(theme.primary_foreground)
             .text_xs()
-            .shadow_md()
+            .when(theme.shadow, |surface| surface.shadow_md())
             .flex_shrink_0();
 
         if let Some(text) = self.text {

@@ -1,19 +1,20 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable,
-    RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, px, rems,
 };
 use std::rc::Rc;
 
 use crate::primitives::traits::Disableable;
 use crate::theme::ActiveTheme;
 
-/// Modern Shadcn Switch
+/// A controlled switch for a setting that takes effect immediately.
 #[derive(IntoElement)]
 pub struct Switch {
     id: ElementId,
     checked: bool,
     disabled: bool,
+    accessibility_label: Option<SharedString>,
     style: StyleRefinement,
     on_click: Option<Rc<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
 }
@@ -24,6 +25,7 @@ impl Switch {
             id: id.into(),
             checked: false,
             disabled: false,
+            accessibility_label: None,
             style: StyleRefinement::default(),
             on_click: None,
         }
@@ -36,6 +38,11 @@ impl Switch {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -63,21 +70,33 @@ impl Styled for Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let focus_ring = gpui::BoxShadow::new(px(0.), px(0.), theme.ring.opacity(0.24))
+            .spread_radius(window.rem_size() * (2. / 14.));
 
-        let thumb = div().size(px(16.)).rounded_full().bg(theme.background);
+        let thumb = div().size(rems(16. / 14.)).rounded_full().bg(if self.checked {
+            theme.primary_foreground
+        } else {
+            theme.background
+        });
 
-        let mut el = div()
-            .id(self.id)
-            .w(px(36.))
-            .h(px(20.))
+        let mut el = gpui_base::Switch::new(self.id)
+            .checked(self.checked)
+            .disabled(self.disabled)
+            .w(rems(36. / 14.))
+            .h(rems(20. / 14.))
             .rounded_full()
             .flex()
             .items_center()
-            .px(px(2.))
-            .cursor_pointer()
-            .flex_shrink_0();
+            .px(rems(2. / 14.))
+            .cursor_default()
+            .flex_shrink_0()
+            .styles(|styles| styles.disabled(|style| style.opacity(0.5).cursor_not_allowed()))
+            .when(!self.disabled, |this| {
+                this.focus_visible(|style| style.shadow(vec![focus_ring]))
+                    .hover(|style| style.opacity(0.85))
+            });
 
         if self.checked {
             el = el.bg(theme.primary).justify_end();
@@ -85,13 +104,11 @@ impl RenderOnce for Switch {
             el = el.bg(theme.input).justify_start();
         }
 
-        if self.disabled {
-            el = el.opacity(0.5).cursor_not_allowed();
-        } else if let Some(on_click) = self.on_click {
-            let next_state = !self.checked;
-            el = el.on_click(move |_event: &ClickEvent, window, cx| {
-                (on_click)(&next_state, window, cx);
-            });
+        if let Some(label) = self.accessibility_label {
+            el = el.accessibility_label(label);
+        }
+        if let Some(on_click) = self.on_click {
+            el = el.on_change(move |next, _, window, cx| on_click(&next, window, cx));
         }
 
         el.child(thumb).map(|mut el| {

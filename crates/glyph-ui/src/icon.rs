@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Hsla, IntoElement, Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window, px, svg,
+    Window, px, rems, svg,
 };
 pub use gpui_kit_assets::{IconName, IconNamed};
 
@@ -161,7 +161,15 @@ impl Sizable for Icon {
 
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let px_size = self.size.to_pixels();
+        let size: gpui::DefiniteLength = match self.size {
+            IconSize::Xs => rems(12. / 14.).into(),
+            IconSize::Sm => rems(1.).into(),
+            IconSize::Md => rems(16. / 14.).into(),
+            IconSize::Lg => rems(20. / 14.).into(),
+            IconSize::Xl => rems(24. / 14.).into(),
+            // Explicit pixel sizes remain available for raster/platform alignment.
+            IconSize::Custom(size) => size.into(),
+        };
         let color = self.color.unwrap_or(window.text_style().color);
 
         svg()
@@ -170,7 +178,7 @@ impl RenderOnce for Icon {
                 el
             })
             .path(self.path)
-            .size(px_size)
+            .size(size)
             .text_color(color)
             .flex_shrink_0()
     }

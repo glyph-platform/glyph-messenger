@@ -80,7 +80,7 @@ impl RenderOnce for Sheet {
             .p_6()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .shadow_xl();
+            .when(theme.shadow, |surface| surface.shadow_xl());
 
         el = match self.side {
             SheetSide::Right => el.w(size).h_full().border_l_1().border_color(theme.border),

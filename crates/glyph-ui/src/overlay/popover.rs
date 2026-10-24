@@ -58,7 +58,7 @@ impl RenderOnce for Popover {
             .border_color(theme.border)
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
-            .shadow_md()
+            .when(theme.shadow, |surface| surface.shadow_md())
             .map(|mut el| {
                 el.style().refine(&self.style);
                 el

@@ -1,14 +1,14 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Refineable,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, px, rems,
 };
 pub use gpui_base::input::{InputEvent, InputState};
 
 use crate::primitives::traits::Disableable;
 use crate::theme::ActiveTheme;
 
-/// Modern Shadcn/UI Single-Line Input
+/// A single-line input whose retained editing state is owned by the caller.
 #[derive(IntoElement)]
 pub struct Input {
     state: Entity<InputState>,
@@ -87,36 +87,38 @@ impl RenderOnce for Input {
             }
         });
         let theme = cx.theme();
-        let is_focused = self.state.read(cx).focus_handle(cx).is_focused(window);
+        let focus_handle = self.state.read(cx).focus_handle(cx).tab_stop(!self.disabled);
+        let is_focused = focus_handle.is_focused(window);
+        let focus_ring = gpui::BoxShadow::new(px(0.), px(0.), theme.ring.opacity(0.24))
+            .spread_radius(window.rem_size() * (2. / 14.));
 
         let (h, px_padding, text_size) = if self.is_small {
-            (px(28.), px(8.), gpui::rems(0.75))
+            (rems(28. / 14.), rems(8. / 14.), rems(12. / 14.))
         } else {
-            (px(36.), px(12.), gpui::rems(0.875))
+            (rems(36. / 14.), rems(12. / 14.), rems(1.))
         };
 
-        let mut el = div()
+        let mut el = gpui_base::input::InputBase::new(("glyph-input", self.state.entity_id()))
+            .track_focus(&focus_handle)
+            .focused(is_focused)
+            .disabled(self.disabled)
             .flex()
             .items_center()
             .w_full()
+            .min_w_0()
             .h(h)
             .px(px_padding)
-            .gap_2()
+            .gap(rems(8. / 14.))
             .rounded(theme.radius)
             .border_1()
+            .border_color(theme.border)
             .bg(theme.background)
             .text_color(theme.foreground)
-            .text_size(text_size);
-
-        if is_focused {
-            el = el.border_color(theme.ring);
-        } else {
-            el = el.border_color(theme.border).hover(|s| s.border_color(theme.ring));
-        }
-
-        if self.disabled {
-            el = el.opacity(0.5).cursor_not_allowed();
-        }
+            .text_size(text_size)
+            .when(!self.disabled, |this| {
+                this.hover(|style| style.border_color(theme.ring))
+                    .focus_visible(|style| style.shadow(vec![focus_ring]))
+            });
 
         if let Some(prefix) = self.prefix {
             el = el.child(prefix);
@@ -125,6 +127,7 @@ impl RenderOnce for Input {
         el = el.child(
             div()
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .flex()
                 .items_center()
@@ -135,14 +138,18 @@ impl RenderOnce for Input {
         if self.cleanable && !is_empty && !self.disabled {
             let state = self.state.clone();
             el = el.child(
-                div()
-                    .id("input-clear-btn")
-                    .cursor_pointer()
+                gpui_base::Button::new(("glyph-input-clear", self.state.entity_id()))
+                    .accessibility_label("Clear input")
+                    .size(rems(20. / 14.))
+                    .rounded(theme.radius_sm)
+                    .cursor_default()
                     .text_color(theme.muted_foreground)
                     .hover(|s| s.text_color(theme.foreground))
+                    .focus_visible(|s| s.bg(theme.accent).text_color(theme.foreground))
                     .on_click(move |_, window, cx| {
                         state.update(cx, |s, cx| {
                             s.set_value("", window, cx);
+                            s.focus_handle(cx).focus(window, cx);
                         });
                     })
                     .child(
@@ -156,18 +163,20 @@ impl RenderOnce for Input {
             el = el.child(suffix);
         }
 
-        let el = el.map(|mut el| {
-            el.style().refine(&self.style);
-            el
-        });
+        el = el
+            .map(|mut el| {
+                el.style().refine(&self.style);
+                el
+            })
+            .styles(|styles| {
+                styles
+                    .focused(|style| style.border_color(theme.ring))
+                    .disabled(|style| style.opacity(0.5).cursor_not_allowed())
+            });
 
-        let mut control = gpui_base::input::InputBase::new(("glyph-input", self.state.entity_id()))
-            .track_focus(&self.state.read(cx).focus_handle(cx))
-            .disabled(self.disabled)
-            .child(el);
         if let Some(label) = self.accessibility_label {
-            control = control.accessibility_label(label);
+            el = el.accessibility_label(label);
         }
-        control
+        el
     }
 }

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, IntoElement, ParentElement, RenderOnce, Styled, div, px};
+use gpui::{AnyElement, IntoElement, ParentElement, RenderOnce, Styled, div, rems};
 
 use crate::theme::ActiveTheme;
 
@@ -51,30 +51,28 @@ impl RenderOnce for Bubble {
         let theme = cx.theme();
         let is_end = matches!(self.alignment, MessageAlignment::End);
 
-        let bg_color = match self.variant {
-            BubbleVariant::Tinted => theme.primary.opacity(0.15),
-            BubbleVariant::Secondary => theme.muted,
-            BubbleVariant::Default => theme.card,
+        let (bg_color, foreground) = match self.variant {
+            BubbleVariant::Tinted => (theme.primary, theme.primary_foreground),
+            BubbleVariant::Secondary => (theme.muted, theme.foreground),
+            BubbleVariant::Default => (theme.card, theme.card_foreground),
         };
 
         div()
             .flex()
             .w_full()
+            .min_w_0()
             .when(is_end, |this| this.justify_end())
             .when(!is_end, |this| this.justify_start())
             .child(
                 div()
-                    .max_w(px(540.))
-                    .px_3p5()
-                    .py_2p5()
-                    .rounded_2xl()
-                    .when(is_end, |this| this.rounded_br(px(4.)))
-                    .when(!is_end, |this| this.rounded_bl(px(4.)))
+                    .max_w(rems(540. / 14.))
+                    .min_w_0()
+                    .px_4()
+                    .py_3()
+                    .rounded(theme.radius_xl)
                     .bg(bg_color)
-                    .border_1()
-                    .border_color(theme.border.opacity(0.6))
-                    .text_sm()
-                    .text_color(theme.foreground)
+                    .text_base()
+                    .text_color(foreground)
                     .flex()
                     .flex_col()
                     .gap_1p5()

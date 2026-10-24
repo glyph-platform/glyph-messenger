@@ -2,7 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     Refineable, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, px,
+    Window, div, px, rems,
 };
 use std::rc::Rc;
 
@@ -27,12 +27,12 @@ pub enum ButtonVariant {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonSize {
-    XSmall, // h-6/7 px-2 text-xs
-    Small,  // h-8 px-3 text-xs
+    XSmall,
+    Small,
     #[default]
-    Default, // h-9 px-4 py-2 text-sm
-    Large,  // h-10 px-8 text-base
-    Icon,   // square icon button
+    Default,
+    Large,
+    Icon,
 }
 
 pub trait ButtonVariants: Sized {
@@ -79,7 +79,7 @@ pub trait ButtonVariants: Sized {
     }
 }
 
-/// Modern Shadcn/UI Button for GPUI
+/// A themed command button with native keyboard and focus behavior.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -93,17 +93,14 @@ pub struct Button {
     pill: bool,
     dropdown_caret: bool,
     tooltip: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     dropdown_menu: Option<(
         gpui::Anchor,
         Rc<
-            dyn Fn(
-                    crate::overlay::menu::Menu,
-                    &mut Window,
-                    &mut App,
-                ) -> crate::overlay::menu::Menu
+            dyn Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
                 + 'static,
         >,
     )>,
@@ -123,6 +120,7 @@ impl Button {
             pill: false,
             dropdown_caret: false,
             tooltip: None,
+            accessibility_label: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
             on_click: None,
@@ -192,6 +190,11 @@ impl Button {
 
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
+        self
+    }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -313,14 +316,16 @@ impl ParentElement for Button {
 }
 
 impl RenderOnce for Button {
-    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some((anchor, builder)) = self.dropdown_menu.take() {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled || self.loading;
+        if let Some((anchor, builder)) = self.dropdown_menu.take().filter(|_| !disabled) {
             let button_id = self.id.clone();
             let popover_id = ElementId::Name(format!("{}:popover", button_id).into());
+            let menu_id = ElementId::Name(format!("{}:menu", button_id).into());
 
             return gpui_base::Popover::new(popover_id)
                 .anchor(anchor)
-                .offset(px(4.))
+                .offset(window.rem_size() * (4. / 14.))
                 .trigger_with(move |is_open, _window, _cx| {
                     let mut btn = self;
                     if is_open {
@@ -338,7 +343,7 @@ impl RenderOnce for Button {
                         }
                     });
 
-                    let menu = builder(crate::overlay::menu::Menu::new(), window, cx);
+                    let menu = builder(crate::overlay::menu::Menu::new().id(menu_id), window, cx);
                     menu.render(close_fn, window, cx)
                 })
                 .into_any_element();
@@ -347,127 +352,116 @@ impl RenderOnce for Button {
         let theme = cx.theme();
 
         let is_icon_only = self.icon.is_some() && self.label.is_none() && self.children.is_empty();
-        let is_small = self.size == ButtonSize::Small;
+        let is_small = matches!(self.size, ButtonSize::XSmall | ButtonSize::Small);
+        let focus_ring = gpui::BoxShadow::new(px(0.), px(0.), theme.ring.opacity(0.24))
+            .spread_radius(window.rem_size() * (2. / 14.));
 
-        let radius = if self.pill {
-            px(9999.)
-        } else {
-            match self.size {
-                ButtonSize::Small => theme.radius_sm,
-                ButtonSize::Large => theme.radius_lg,
-                _ => theme.radius,
-            }
-        };
-
-        let mut el = div()
-            .id(self.id)
+        let mut el = gpui_base::Button::new(self.id)
+            .disabled(disabled)
+            .selected(self.selected)
             .flex()
             .items_center()
             .justify_center()
-            .gap_2()
-            .rounded(radius)
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .cursor_pointer()
+            .gap(rems(if is_small { 4. / 14. } else { 8. / 14. }))
+            .rounded(theme.radius)
+            .when(self.pill, |this| this.rounded_full())
+            .font_weight(gpui::FontWeight::NORMAL)
+            .cursor_default()
             .flex_shrink_0();
 
-        // Size rules
+        // Luma's control scale shares the application's 14 px rem baseline.
         el = match self.size {
             ButtonSize::XSmall => {
                 if is_icon_only {
-                    el.size(px(24.))
+                    el.size(rems(24. / 14.))
                 } else {
-                    el.h(px(24.)).px_2().text_xs()
+                    el.h(rems(24. / 14.)).px(rems(8. / 14.)).text_size(rems(12. / 14.))
                 }
             }
             ButtonSize::Small => {
                 if is_icon_only {
-                    el.size(px(32.))
+                    el.size(rems(28. / 14.))
                 } else {
-                    el.h(px(32.)).px_3().text_xs()
+                    el.h(rems(28. / 14.)).px(rems(12. / 14.)).text_size(rems(12. / 14.))
                 }
             }
             ButtonSize::Large => {
                 if is_icon_only {
-                    el.size(px(40.))
+                    el.size(rems(40. / 14.))
                 } else {
-                    el.h(px(40.)).px_8().text_base()
+                    el.h(rems(40. / 14.)).px(rems(20. / 14.)).text_size(rems(1.))
                 }
             }
-            ButtonSize::Icon => el.size(px(36.)),
+            ButtonSize::Icon => el.size(rems(36. / 14.)),
             ButtonSize::Default => {
                 if is_icon_only {
-                    el.size(px(36.))
+                    el.size(rems(36. / 14.))
                 } else {
-                    el.h(px(36.)).px_4().text_sm()
+                    el.h(rems(36. / 14.)).px(rems(16. / 14.)).text_size(rems(1.))
                 }
             }
         };
 
-        // Variant rules
         el = match self.variant {
-            ButtonVariant::Default | ButtonVariant::Primary => {
-                el.bg(theme.primary).text_color(theme.primary_foreground).hover(|s| s.opacity(0.9))
-            }
-            ButtonVariant::Secondary => el
-                .bg(theme.secondary)
-                .text_color(theme.secondary_foreground)
-                .hover(|s| s.opacity(0.8)),
-            ButtonVariant::Destructive | ButtonVariant::Danger => el
-                .bg(theme.destructive)
-                .text_color(theme.destructive_foreground)
-                .hover(|s| s.opacity(0.9)),
-            ButtonVariant::Warning => {
-                el.bg(theme.warning).text_color(theme.background).hover(|s| s.opacity(0.9))
-            }
-            ButtonVariant::Success => el
-                .bg(theme.chart_bullish)
-                .text_color(theme.primary_foreground)
-                .hover(|s| s.opacity(0.9)),
-            ButtonVariant::Outline => el
+            ButtonVariant::Default | ButtonVariant::Outline => el
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.background)
-                .text_color(theme.foreground)
-                .hover(|s| s.bg(theme.accent).text_color(theme.accent_foreground)),
-            ButtonVariant::Ghost => el
-                .text_color(theme.foreground)
-                .hover(|s| s.bg(theme.accent).text_color(theme.accent_foreground)),
-            ButtonVariant::Link => el.text_color(theme.primary).hover(|s| s.underline()),
+                .text_color(theme.foreground),
+            ButtonVariant::Primary => el.bg(theme.primary).text_color(theme.primary_foreground),
+            ButtonVariant::Secondary => {
+                el.bg(theme.secondary).text_color(theme.secondary_foreground)
+            }
+            ButtonVariant::Destructive | ButtonVariant::Danger => {
+                el.bg(theme.destructive).text_color(theme.destructive_foreground)
+            }
+            ButtonVariant::Warning => el.bg(theme.warning).text_color(theme.warning_foreground),
+            ButtonVariant::Success => el.bg(theme.success).text_color(theme.success_foreground),
+            ButtonVariant::Ghost => el.text_color(theme.foreground),
+            ButtonVariant::Link => el.text_color(theme.primary),
         };
 
-        // Selected state
-        if self.selected {
-            el = el.bg(theme.accent).text_color(theme.accent_foreground);
-        }
-
-        // Disabled state
-        if self.disabled || self.loading {
-            el = el.opacity(0.5).cursor_not_allowed();
-        } else if let Some(on_click) = self.on_click {
-            el = el.on_click(move |event, window, cx| {
-                (on_click)(event, window, cx);
+        el = el
+            .map(|mut el| {
+                el.style().refine(&self.style);
+                el
+            })
+            .styles(|styles| {
+                styles
+                    .selected(|style| style.bg(theme.accent).text_color(theme.accent_foreground))
+                    .disabled(|style| style.opacity(0.5).cursor_not_allowed())
             });
+
+        if !disabled {
+            el = el.focus_visible(|style| style.border_color(theme.ring).shadow(vec![focus_ring]));
+            el = match self.variant {
+                ButtonVariant::Default | ButtonVariant::Outline | ButtonVariant::Ghost => el
+                    .hover(|style| style.bg(theme.control_hover))
+                    .active(|style| style.bg(theme.accent)),
+                ButtonVariant::Link => el.hover(|style| style.underline()),
+                _ => el.hover(|style| style.opacity(0.9)).active(|style| style.opacity(0.8)),
+            };
+            if let Some(on_click) = self.on_click {
+                el = el.on_click(move |event, window, cx| (on_click)(event, window, cx));
+            }
         }
 
-        // Custom styling refinements
-        el = el.map(|mut el| {
-            el.style().refine(&self.style);
-            el
-        });
+        if let Some(label) =
+            self.accessibility_label.or_else(|| self.label.clone()).or_else(|| self.tooltip.clone())
+        {
+            el = el.accessibility_label(label);
+        }
 
-        // Icon child
         if let Some(mut icon) = self.icon {
             let icon_sz = if is_small { IconSize::Sm } else { IconSize::Md };
             icon = icon.size(icon_sz);
             el = el.child(icon);
         }
 
-        // Label child
         if let Some(label) = self.label {
             el = el.child(label);
         }
 
-        // Dropdown caret
         if self.dropdown_caret {
             let icon_sz = if is_small { IconSize::Sm } else { IconSize::Md };
             el = el.child(
@@ -477,14 +471,12 @@ impl RenderOnce for Button {
             );
         }
 
-        // Tooltip
         if let Some(tooltip) = self.tooltip {
             el = el.tooltip(move |window, cx| {
                 crate::overlay::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
             });
         }
 
-        // Other children
         el.children(self.children).into_any_element()
     }
 }
@@ -533,5 +525,216 @@ impl RenderOnce for ButtonGroup {
                 el
             })
             .children(self.children)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        forms::{
+            input::{Input, InputState},
+            textarea::{Textarea, TextareaState},
+        },
+        primitives::{checkbox::Checkbox, switch::Switch},
+    };
+    use gpui::{
+        AppContext, Context, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Render,
+        TestAppContext, VisualTestContext, point,
+    };
+
+    struct Controls {
+        disabled: bool,
+        clicks: usize,
+        checked: bool,
+        checkbox_changes: usize,
+        switched: bool,
+        switch_changes: usize,
+        input: Entity<InputState>,
+        textarea: Entity<TextareaState>,
+    }
+
+    impl Render for Controls {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("controls")
+                .tab_group()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_2()
+                .child(Button::new("command").label("Open").disabled(self.disabled).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.clicks += 1;
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    Checkbox::new("checkbox")
+                        .label("Include archived conversations")
+                        .checked(self.checked)
+                        .disabled(self.disabled)
+                        .on_change(cx.listener(|this, value, _, cx| {
+                            this.checked = *value;
+                            this.checkbox_changes += 1;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Switch::new("switch")
+                        .accessibility_label("Show previews")
+                        .checked(self.switched)
+                        .disabled(self.disabled)
+                        .on_change(cx.listener(|this, value, _, cx| {
+                            this.switched = *value;
+                            this.switch_changes += 1;
+                            cx.notify();
+                        })),
+                )
+                .child(Input::new(&self.input).disabled(self.disabled).accessibility_label("Name"))
+                .child(
+                    Textarea::new(&self.textarea)
+                        .appearance(false)
+                        .disabled(self.disabled)
+                        .accessibility_label("Message"),
+                )
+        }
+    }
+
+    fn controls(cx: &mut TestAppContext) -> (Entity<Controls>, &mut VisualTestContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| Controls {
+            disabled: false,
+            clicks: 0,
+            checked: false,
+            checkbox_changes: 0,
+            switched: false,
+            switch_changes: 0,
+            input: cx.new(|cx| InputState::new(window, cx)),
+            textarea: cx.new(|cx| TextareaState::new(window, cx)),
+        });
+        cx.update(|window, cx| {
+            window.set_rem_size(px(14.));
+            window.draw(cx).clear(cx);
+        });
+        (view, cx)
+    }
+
+    fn snapshot(
+        cx: &mut VisualTestContext,
+        id: impl Into<ElementId>,
+    ) -> gpui_base::test_support::ElementSnapshot {
+        let id = id.into();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::find(window, &[], &id).expect("rendered control")
+        })
+    }
+
+    fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
+        let bounds = snapshot(cx, id).bounds();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn press(cx: &mut VisualTestContext, key: &str) {
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn controls_activate_from_labels_and_native_keyboard(cx: &mut TestAppContext) {
+        let (view, cx) = controls(cx);
+        click(cx, "command");
+        press(cx, "enter");
+        press(cx, "space");
+        cx.update(|_, cx| assert_eq!(view.read(cx).clicks, 3));
+
+        let checkbox = snapshot(cx, "checkbox");
+        assert_eq!(checkbox.role(), Some(gpui::Role::CheckBox));
+        assert_eq!(checkbox.label(), Some("Include archived conversations"));
+        let bounds = checkbox.bounds();
+        // Exercise the label's trailing edge, outside the indicator hit target.
+        cx.simulate_click(point(bounds.right() - px(4.), bounds.center().y), Modifiers::default());
+        assert_eq!(snapshot(cx, "checkbox").checked(), Some(true));
+        press(cx, "space");
+        assert_eq!(snapshot(cx, "checkbox").checked(), Some(false));
+        press(cx, "enter");
+        assert_eq!(snapshot(cx, "checkbox").checked(), Some(true));
+        cx.update(|_, cx| assert_eq!(view.read(cx).checkbox_changes, 3));
+
+        click(cx, "switch");
+        assert_eq!(snapshot(cx, "switch").checked(), Some(true));
+        press(cx, "space");
+        assert_eq!(snapshot(cx, "switch").checked(), Some(false));
+        cx.update(|_, cx| assert_eq!(view.read(cx).switch_changes, 2));
+
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.disabled = true;
+                cx.notify();
+            })
+        });
+        for id in ["command", "checkbox", "switch"] {
+            click(cx, id);
+            press(cx, "enter");
+            press(cx, "space");
+        }
+        cx.update(|_, cx| {
+            let state = view.read(cx);
+            assert_eq!((state.clicks, state.checkbox_changes, state.switch_changes), (3, 3, 2));
+            assert!(state.checked);
+            assert!(!state.switched);
+        });
+    }
+
+    #[gpui::test]
+    fn disabled_editors_keep_their_values(cx: &mut TestAppContext) {
+        let (view, cx) = controls(cx);
+        let (input, textarea) =
+            cx.update(|_, cx| (view.read(cx).input.clone(), view.read(cx).textarea.clone()));
+        let input_id = ("glyph-input", input.entity_id());
+        let textarea_id = ("glyph-textarea", textarea.entity_id());
+        click(cx, input_id);
+        cx.simulate_input("Ada");
+        click(cx, textarea_id);
+        cx.simulate_input("Draft");
+        cx.update(|_, cx| {
+            assert_eq!(input.read(cx).value().as_ref(), "Ada");
+            assert_eq!(textarea.read(cx).value().as_ref(), "Draft");
+            view.update(cx, |view, cx| {
+                view.disabled = true;
+                cx.notify();
+            });
+        });
+
+        click(cx, input_id);
+        cx.simulate_input("discard");
+        click(cx, textarea_id);
+        cx.simulate_input("discard");
+        cx.update(|_, cx| {
+            assert_eq!(input.read(cx).value().as_ref(), "Ada");
+            assert_eq!(textarea.read(cx).value().as_ref(), "Draft");
+        });
+    }
+
+    #[gpui::test]
+    fn controls_scale_with_the_window_rem(cx: &mut TestAppContext) {
+        let (view, cx) = controls(cx);
+        let input_id = cx.update(|_, cx| ("glyph-input", view.read(cx).input.entity_id()));
+        assert_eq!(snapshot(cx, "command").bounds().size.height, px(36.));
+        assert_eq!(snapshot(cx, "switch").bounds().size.height, px(20.));
+        assert_eq!(snapshot(cx, input_id).bounds().size.height, px(36.));
+        cx.update(|window, cx| {
+            window.set_rem_size(px(21.));
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(snapshot(cx, "command").bounds().size.height, px(54.));
+        assert_eq!(snapshot(cx, "switch").bounds().size.height, px(30.));
+        assert_eq!(snapshot(cx, input_id).bounds().size.height, px(54.));
     }
 }

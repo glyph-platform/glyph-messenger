@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce,
-    StyleRefinement, Styled, Window, div, px,
+    StyleRefinement, Styled, Window, div,
 };
 
 use crate::theme::ActiveTheme;
@@ -102,9 +102,9 @@ impl RenderOnce for Badge {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(9999.))
+            .rounded_full()
             .px_2()
-            .py(px(1.))
+            .py_0p5()
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .map(|mut el| {
@@ -120,10 +120,8 @@ impl RenderOnce for Badge {
             BadgeVariant::Destructive => {
                 el.bg(theme.destructive).text_color(theme.destructive_foreground)
             }
-            BadgeVariant::Warning => el.bg(theme.warning).text_color(theme.background),
-            BadgeVariant::Success => {
-                el.bg(theme.chart_bullish).text_color(theme.primary_foreground)
-            }
+            BadgeVariant::Warning => el.bg(theme.warning).text_color(theme.warning_foreground),
+            BadgeVariant::Success => el.bg(theme.success).text_color(theme.success_foreground),
             BadgeVariant::Outline => {
                 el.border_1().border_color(theme.border).text_color(theme.foreground)
             }

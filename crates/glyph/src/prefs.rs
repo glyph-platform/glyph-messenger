@@ -170,7 +170,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             appearance: AppearanceMode::System,
-            font_size: 16.0,
+            font_size: 14.0,
             radius: 8.0,
             shadow: true,
             check_updates_on_startup: true,
@@ -373,13 +373,10 @@ impl Preferences {
         }
         {
             let theme = Theme::global_mut(cx);
-            theme.font_size = px(self.font_size.clamp(MIN_FONT, MAX_FONT));
-            let r = self.radius.clamp(MIN_RADIUS, MAX_RADIUS);
-            theme.radius = px(r);
-            theme.radius_sm = px((r - 2.0).clamp(0.0, MAX_RADIUS));
-            theme.radius_md = px(r);
-            theme.radius_lg = px((r + 2.0).clamp(MIN_RADIUS, MAX_RADIUS + 4.0));
-            theme.radius_xl = px((r + 6.0).clamp(MIN_RADIUS, MAX_RADIUS + 8.0));
+            theme.set_scale(
+                px(self.font_size.clamp(MIN_FONT, MAX_FONT)),
+                px(self.radius.clamp(MIN_RADIUS, MAX_RADIUS)),
+            );
             theme.shadow = self.shadow;
         }
         Theme::sync_base(cx);

@@ -344,17 +344,23 @@ impl RenderOnce for SidebarMenuButton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
 
-        let mut el = div()
-            .id(self.id)
+        let mut el = gpui_base::Button::new(self.id)
+            .selected(self.active)
+            .when_some(self.label.clone(), |this, label| this.accessibility_label(label))
             .flex()
             .items_center()
             .gap_2()
             .w_full()
-            .h(px(32.))
+            .h(gpui::rems(32. / 14.))
             .px_2()
             .rounded(theme.radius)
             .text_sm()
-            .cursor_pointer();
+            .cursor_default()
+            .focus_visible(|style| {
+                style.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), theme.sidebar_ring).spread_radius(px(2.)),
+                ])
+            });
 
         if self.active {
             el = el

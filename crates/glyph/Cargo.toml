@@ -46,6 +46,10 @@ strum.workspace = true
 pico-args.workspace = true
 linkify.workspace = true
 
+[dev-dependencies]
+gpui-base = { version = "0.8.0", default-features = false, features = ["gpui-fast", "test-support"] }
+tempfile = "3"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-item = { version = "0.10", default-features = false, features = ["ksni"] }
 

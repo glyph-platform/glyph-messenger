@@ -14,6 +14,7 @@ pub enum ThemeAppearance {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Theme {
     pub appearance: ThemeAppearance,
     pub colors: ThemeColors,
@@ -21,6 +22,7 @@ pub struct Theme {
     pub font_size: Pixels,
     pub radius: Pixels,
     pub radius_sm: Pixels,
+    pub radius_checkbox: Pixels,
     pub radius_md: Pixels,
     pub radius_lg: Pixels,
     pub radius_xl: Pixels,
@@ -59,6 +61,7 @@ impl Theme {
             font_size: px(14.),
             radius: radius.md,
             radius_sm: radius.sm,
+            radius_checkbox: px(5.),
             radius_md: radius.md,
             radius_lg: radius.lg,
             radius_xl: radius.xl,
@@ -80,6 +83,7 @@ impl Theme {
             font_size: px(14.),
             radius: radius.md,
             radius_sm: radius.sm,
+            radius_checkbox: px(5.),
             radius_md: radius.md,
             radius_lg: radius.lg,
             radius_xl: radius.xl,
@@ -110,8 +114,26 @@ impl Theme {
     }
 
     pub fn set_global(cx: &mut App, theme: Self) {
+        let mut theme = theme;
+        theme.tokens = ThemeTokens::from_colors(&theme.colors);
         cx.set_global(theme);
         Self::sync_base(cx);
+    }
+
+    /// Applies the user's base size and corner preference to the complete Luma scale.
+    pub fn set_scale(&mut self, font_size: Pixels, radius: Pixels) {
+        self.font_size = font_size;
+        let scale = f32::from(font_size) / 14. * f32::from(radius) / 8.;
+        let radii = ThemeRadius::default();
+        self.radius = radii.md * scale;
+        self.radius_sm = radii.sm * scale;
+        self.radius_checkbox = px(5.) * scale;
+        self.radius_md = radii.md * scale;
+        self.radius_lg = radii.lg * scale;
+        self.radius_xl = radii.xl * scale;
+        self.radius_2xl = radii.radius_2xl * scale;
+        self.radius_3xl = radii.radius_3xl * scale;
+        self.radius_4xl = radii.radius_4xl * scale;
     }
 
     pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
@@ -216,8 +238,8 @@ mod tests {
         assert_eq!(light.radius_lg, px(10.));
         assert_eq!(light.radius_xl, px(14.));
         assert_eq!(light.radius_2xl, px(18.));
-        assert_eq!(light.radius_3xl, px(24.));
-        assert_eq!(light.radius_4xl, px(32.));
+        assert_eq!(light.radius_3xl, px(22.));
+        assert_eq!(light.radius_4xl, px(26.));
 
         let dark = Theme::luma_dark();
         assert_eq!(dark.appearance, ThemeAppearance::Dark);
@@ -225,8 +247,8 @@ mod tests {
         assert_eq!(dark.radius_lg, px(10.));
         assert_eq!(dark.radius_xl, px(14.));
         assert_eq!(dark.radius_2xl, px(18.));
-        assert_eq!(dark.radius_3xl, px(24.));
-        assert_eq!(dark.radius_4xl, px(32.));
+        assert_eq!(dark.radius_3xl, px(22.));
+        assert_eq!(dark.radius_4xl, px(26.));
     }
 
     #[test]
@@ -235,5 +257,18 @@ mod tests {
         assert_eq!(dark.card, dark.colors.card);
         assert_eq!(dark.border, dark.colors.border);
         assert_eq!(dark.primary, dark.colors.primary);
+    }
+
+    #[test]
+    fn scale_updates_controls_and_surfaces_together() {
+        let mut theme = Theme::light();
+        theme.set_scale(px(21.), px(8.));
+        assert_eq!(theme.font_size, px(21.));
+        assert_eq!(theme.radius, px(12.));
+        assert_eq!(theme.radius_checkbox, px(7.5));
+        assert_eq!(theme.radius_4xl, px(39.));
+        theme.set_scale(px(14.), px(0.));
+        assert_eq!(theme.radius_sm, px(0.));
+        assert_eq!(theme.radius_4xl, px(0.));
     }
 }

@@ -2,6 +2,7 @@ use gpui::{Hsla, Pixels, hsla, px};
 
 /// Complete set of semantic design tokens matching modern shadcn/ui.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ThemeColors {
     // Base surfaces
     pub background: Hsla,
@@ -33,8 +34,20 @@ pub struct ThemeColors {
 
     // Status & Warnings
     pub warning: Hsla,
+    pub warning_foreground: Hsla,
+    pub warning_text: Hsla,
     pub chart_bullish: Hsla,
     pub success: Hsla,
+    pub success_foreground: Hsla,
+
+    // Luma surface roles, sourced from the FigCraft variable collections.
+    pub control_fill: Hsla,
+    pub control_hover: Hsla,
+    pub item_fill: Hsla,
+    pub active_tab: Hsla,
+    pub card_outline: Hsla,
+    pub canvas: Hsla,
+    pub metadata: Hsla,
 
     // Chart scale tokens (from shadcn DS Manager)
     pub chart_1: Hsla,
@@ -100,8 +113,19 @@ impl ThemeColors {
             danger_active: hsla(357.0 / 360.0, 1.0, 0.38, 1.0),
 
             warning: away,
+            warning_foreground: hsla(0.0, 0.0, 0.09, 1.0),
+            warning_text: gpui::rgb(0x92400e).into(),
             chart_bullish: online,
-            success: online,
+            success: gpui::rgb(0x166534).into(),
+            success_foreground: gpui::rgb(0xfafafa).into(),
+
+            control_fill: gpui::rgba(0xe5e5e580).into(),
+            control_hover: gpui::rgba(0xe5e5e5b3).into(),
+            item_fill: gpui::rgba(0xf5f5f580).into(),
+            active_tab: gpui::rgb(0xffffff).into(),
+            card_outline: gpui::rgba(0x0a0a0a0d).into(),
+            canvas: gpui::rgb(0xf5f5f5).into(),
+            metadata: gpui::rgb(0x525252).into(),
 
             chart_1: hsla(0.0, 0.0, 0.83, 1.0),
             chart_2: hsla(0.0, 0.0, 0.45, 1.0),
@@ -135,7 +159,7 @@ impl ThemeColors {
     /// Shadcn Luma Dark Palette (deep monochrome blacks, elevated luminous card/popover surfaces, ultra-fine micro-borders)
     pub fn luma_dark() -> Self {
         let destructive = hsla(359.0 / 360.0, 1.0, 0.696, 1.0);
-        let destructive_foreground = hsla(0.0, 0.0, 0.98, 1.0);
+        let destructive_foreground = hsla(0.0, 0.0, 0.039, 1.0);
         let online = hsla(142.0 / 360.0, 0.76, 0.45, 1.0);
         let away = hsla(38.0 / 360.0, 0.92, 0.50, 1.0);
 
@@ -165,8 +189,19 @@ impl ThemeColors {
             danger_active: hsla(359.0 / 360.0, 1.0, 0.58, 1.0),
 
             warning: away,
+            warning_foreground: hsla(0.0, 0.0, 0.09, 1.0),
+            warning_text: gpui::rgb(0xfcd34d).into(),
             chart_bullish: online,
-            success: online,
+            success: gpui::rgb(0x86efac).into(),
+            success_foreground: gpui::rgb(0x0a0a0a).into(),
+
+            control_fill: gpui::rgba(0xffffff13).into(),
+            control_hover: gpui::rgba(0xffffff20).into(),
+            item_fill: gpui::rgba(0x26262680).into(),
+            active_tab: gpui::rgba(0xffffff0b).into(),
+            card_outline: gpui::rgba(0xfafafa1a).into(),
+            canvas: gpui::rgb(0x0a0a0a).into(),
+            metadata: gpui::rgb(0xd4d4d4).into(),
 
             chart_1: hsla(0.0, 0.0, 0.83, 1.0),
             chart_2: hsla(0.0, 0.0, 0.45, 1.0),
@@ -210,6 +245,7 @@ impl ThemeColors {
 
 /// Border radius scale matching shadcn/ui Luma (soft, luminous corners).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ThemeRadius {
     pub none: Pixels,
     pub sm: Pixels,
@@ -226,13 +262,13 @@ impl Default for ThemeRadius {
     fn default() -> Self {
         Self {
             none: px(0.),
-            sm: px(4.),
+            sm: px(6.),
             md: px(8.),
             lg: px(10.), // 0.625rem Luma base radius
             xl: px(14.),
             radius_2xl: px(18.),
-            radius_3xl: px(24.),
-            radius_4xl: px(32.),
+            radius_3xl: px(22.),
+            radius_4xl: px(26.),
             full: px(9999.),
         }
     }
@@ -296,6 +332,7 @@ impl From<ThemeRadius> for Pixels {
 
 /// Grouped tokens for sidebar and surface components.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ThemeTokens {
     pub sidebar: Hsla,
     pub sidebar_accent: Hsla,
@@ -356,13 +393,13 @@ mod tests {
     fn test_luma_radius_scale() {
         let radius = ThemeRadius::default();
         assert_eq!(radius.none, px(0.));
-        assert_eq!(radius.sm, px(4.));
+        assert_eq!(radius.sm, px(6.));
         assert_eq!(radius.md, px(8.));
         assert_eq!(radius.lg, px(10.));
         assert_eq!(radius.xl, px(14.));
         assert_eq!(radius.radius_2xl, px(18.));
-        assert_eq!(radius.radius_3xl, px(24.));
-        assert_eq!(radius.radius_4xl, px(32.));
+        assert_eq!(radius.radius_3xl, px(22.));
+        assert_eq!(radius.radius_4xl, px(26.));
         assert_eq!(radius.full, px(9999.));
         assert_eq!(Pixels::from(radius), px(8.));
     }
@@ -374,5 +411,63 @@ mod tests {
         assert_eq!(tokens.sidebar, dark.sidebar_background);
         assert_eq!(tokens.sidebar_border, dark.sidebar_border);
         assert_eq!(tokens.sidebar_primary, dark.sidebar_primary);
+    }
+
+    #[test]
+    fn palette_matches_figcraft_variable_snapshot() {
+        let source: serde_json::Value =
+            serde_json::from_str(include_str!("../../design/figcraft-tokens.json")).unwrap();
+        for (mode, colors) in [("Light", ThemeColors::light()), ("Dark", ThemeColors::dark())] {
+            for (name, actual) in [
+                ("background", colors.background),
+                ("foreground", colors.foreground),
+                ("primary", colors.primary),
+                ("primary-foreground", colors.primary_foreground),
+                ("border", colors.border),
+                ("sidebar", colors.sidebar_background),
+                ("control-fill", colors.control_fill),
+                ("control-hover", colors.control_hover),
+                ("item-fill", colors.item_fill),
+                ("active-tab", colors.active_tab),
+                ("card-outline", colors.card_outline),
+                ("canvas", colors.canvas),
+                ("flow/metadata", colors.metadata),
+                ("flow/success", colors.success),
+                ("flow/decision", colors.warning_text),
+            ] {
+                let actual: gpui::Rgba = actual.into();
+                let expected = &source["tokens"][name]["values"][mode];
+                for (channel, actual) in
+                    [("r", actual.r), ("g", actual.g), ("b", actual.b), ("a", actual.a)]
+                {
+                    let expected = expected[channel].as_f64().unwrap() as f32;
+                    assert!((actual - expected).abs() < 0.003, "{mode} {name} {channel}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filled_status_controls_keep_readable_labels_in_both_themes() {
+        fn luminance(color: Hsla) -> f32 {
+            let color: gpui::Rgba = color.into();
+            let linear = |c: f32| {
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        }
+        for colors in [ThemeColors::light(), ThemeColors::dark()] {
+            for (foreground, background) in [
+                (colors.primary_foreground, colors.primary),
+                (colors.destructive_foreground, colors.destructive),
+                (colors.warning_foreground, colors.warning),
+                (colors.success_foreground, colors.success),
+            ] {
+                let a = luminance(foreground);
+                let b = luminance(background);
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.5, "label contrast {contrast}");
+            }
+        }
     }
 }

@@ -55,7 +55,7 @@ impl RenderOnce for AttachmentTitle {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         div()
-            .text_sm()
+            .text_base()
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.foreground)
             .truncate()
@@ -82,7 +82,7 @@ impl AttachmentDescription {
 impl RenderOnce for AttachmentDescription {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        div().text_xs().text_color(theme.muted_foreground).truncate().children(self.child)
+        div().text_sm().text_color(theme.metadata).truncate().children(self.child)
     }
 }
 

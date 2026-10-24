@@ -113,8 +113,8 @@ pub use primitives::{
     Avatar, AvatarSize, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ButtonVariants,
     Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Checkbox, Disableable,
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle, MetricBox,
-    Orientation, PresenceStatus, Progress, SearchableListItem, Selectable, Separator, Side, Sizable, Size, Skeleton,
-    Switch, ThemeMode,
+    Orientation, PresenceStatus, Progress, SearchableListItem, Selectable, Separator, Side,
+    Sizable, Size, Skeleton, Switch, ThemeMode,
 };
 pub use settings::{
     NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
@@ -133,4 +133,5 @@ pub fn init(cx: &mut gpui::App) {
         // 3. Project theme tokens onto gpui-base
         Theme::sync_base(cx);
     }
+    overlay::root::init(cx);
 }

@@ -1,8 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, px,
+    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div, rems,
 };
 use std::rc::Rc;
 
@@ -93,10 +92,10 @@ impl RenderOnce for TabsList {
         div()
             .flex()
             .items_center()
-            .h(px(36.))
-            .p(px(3.))
-            .gap_1()
-            .rounded(theme.radius_lg)
+            .h(rems(36. / 14.))
+            .p_0p5()
+            .gap_0p5()
+            .rounded_full()
             .bg(theme.muted)
             .text_color(theme.muted_foreground)
             .map(|mut el| {
@@ -174,21 +173,28 @@ impl RenderOnce for TabsTrigger {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
 
-        let mut el = div()
-            .id(self.id)
+        let mut el = gpui_base::Button::new(self.id)
+            .selected(self.active)
+            .accessibility_label(self.label.clone())
             .flex()
             .items_center()
             .justify_center()
             .gap_1p5()
             .h_full()
             .px_3()
-            .rounded(theme.radius)
+            .rounded_full()
             .text_sm()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .cursor_pointer();
+            .cursor_default()
+            .focus_visible(|style| {
+                style.shadow(vec![
+                    gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.ring)
+                        .spread_radius(gpui::px(2.)),
+                ])
+            });
 
         if self.active {
-            el = el.bg(theme.background).text_color(theme.foreground).shadow_sm();
+            el = el.bg(theme.active_tab).text_color(theme.foreground);
         } else {
             el = el.text_color(theme.muted_foreground).hover(|s| s.text_color(theme.foreground));
         }

@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, px, rems,
 };
 use std::rc::Rc;
 
@@ -9,7 +9,7 @@ use crate::icon::{Icon, IconName, IconSize};
 use crate::primitives::traits::Disableable;
 use crate::theme::ActiveTheme;
 
-/// Modern Shadcn Checkbox
+/// A controlled checkbox; the owner applies the value requested by `on_change`.
 #[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,
@@ -17,6 +17,7 @@ pub struct Checkbox {
     disabled: bool,
     label: Option<SharedString>,
     description: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     style: StyleRefinement,
     on_click: Option<Rc<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
 }
@@ -29,6 +30,7 @@ impl Checkbox {
             disabled: false,
             label: None,
             description: None,
+            accessibility_label: None,
             style: StyleRefinement::default(),
             on_click: None,
         }
@@ -41,6 +43,11 @@ impl Checkbox {
 
     pub fn description(mut self, desc: impl Into<SharedString>) -> Self {
         self.description = Some(desc.into());
+        self
+    }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -78,65 +85,75 @@ impl Styled for Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let focus_ring = gpui::BoxShadow::new(px(0.), px(0.), theme.ring.opacity(0.24))
+            .spread_radius(window.rem_size() * (2. / 14.));
 
-        let mut el = div()
-            .id(self.id)
-            .size(px(16.))
+        let mut indicator = div()
+            .size(rems(16. / 14.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(theme.radius_sm)
+            .rounded(theme.radius_checkbox)
             .border_1()
-            .flex_shrink_0()
-            .cursor_pointer();
+            .flex_shrink_0();
 
         if self.checked {
-            el = el.bg(theme.primary).border_color(theme.primary).child(
+            indicator = indicator.bg(theme.primary).border_color(theme.primary).child(
                 Icon::new(IconName::Check).size(IconSize::Xs).color(theme.primary_foreground),
             );
         } else {
-            el = el
-                .bg(theme.background)
-                .border_color(theme.border)
-                .hover(|s| s.border_color(theme.ring));
+            indicator = indicator.bg(theme.background).border_color(theme.border);
         }
 
-        if self.disabled {
-            el = el.opacity(0.5).cursor_not_allowed();
-        } else if let Some(on_click) = self.on_click {
-            let next_state = !self.checked;
-            el = el.on_click(move |_event: &ClickEvent, window, cx| {
-                (on_click)(&next_state, window, cx);
-            });
-        }
-
-        let box_el = el.map(|mut el| {
+        let indicator = indicator.map(|mut el| {
             el.style().refine(&self.style);
             el
         });
+
+        let mut control = gpui_base::Checkbox::new(self.id)
+            .checked(self.checked)
+            .disabled(self.disabled)
+            .flex()
+            .items_start()
+            .gap(rems(8. / 14.))
+            .rounded(theme.radius_sm)
+            .cursor_default()
+            .styles(|styles| styles.disabled(|style| style.opacity(0.5).cursor_not_allowed()))
+            .when(!self.disabled, |this| {
+                this.focus_visible(|style| style.shadow(vec![focus_ring]))
+                    .hover(|style| style.opacity(0.85))
+            })
+            .child(indicator);
+
+        if let Some(label) = self.accessibility_label.or_else(|| self.label.clone()) {
+            control = control.accessibility_label(label);
+        }
+
+        if let Some(on_click) = self.on_click {
+            control = control.on_change(move |next, _, window, cx| {
+                on_click(&(next == gpui_base::CheckboxState::Checked), window, cx);
+            });
+        }
 
         if let Some(label) = self.label {
             let label_col = div()
                 .flex()
                 .flex_col()
-                .gap_0p5()
-                .child(div().text_sm().text_color(theme.foreground).child(label))
+                .gap(rems(2. / 14.))
+                .child(div().text_size(rems(1.)).text_color(theme.foreground).child(label))
                 .when_some(self.description, |this, desc| {
-                    this.child(div().text_xs().text_color(theme.muted_foreground).child(desc))
+                    this.child(
+                        div()
+                            .text_size(rems(12. / 14.))
+                            .text_color(theme.muted_foreground)
+                            .child(desc),
+                    )
                 });
-
-            div()
-                .flex()
-                .items_start()
-                .gap_2()
-                .cursor_pointer()
-                .child(box_el)
-                .child(label_col)
-                .into_any_element()
-        } else {
-            box_el.into_any_element()
+            control = control.child(label_col);
         }
+
+        control
     }
 }

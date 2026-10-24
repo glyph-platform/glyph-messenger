@@ -26,6 +26,7 @@ pub enum AvatarSize {
 }
 
 impl AvatarSize {
+    /// Returns the nominal dimension at the 14 px application baseline.
     pub fn to_pixels(self) -> Pixels {
         match self {
             Self::Xs => px(20.),
@@ -47,6 +48,20 @@ impl AvatarSize {
             Self::Custom(val) => px((val as f32 * 0.25).max(6.)),
         }
     }
+
+    fn resolved_size(self, window: &Window) -> Pixels {
+        match self {
+            Self::Custom(_) => self.to_pixels(),
+            _ => self.to_pixels() * (window.rem_size() / px(14.)),
+        }
+    }
+
+    fn resolved_dot_size(self, window: &Window) -> Pixels {
+        match self {
+            Self::Custom(_) => self.dot_size(),
+            _ => self.dot_size() * (window.rem_size() / px(14.)),
+        }
+    }
 }
 
 impl From<Pixels> for AvatarSize {
@@ -55,7 +70,7 @@ impl From<Pixels> for AvatarSize {
     }
 }
 
-/// Modern Shadcn-style Avatar with Presence support for Glyph.
+/// A bounded profile image or initials, optionally with a presence indicator.
 #[derive(IntoElement)]
 pub struct Avatar {
     image: Option<ImageSource>,
@@ -83,13 +98,17 @@ impl Avatar {
         self
     }
 
+    /// Displays an explicit custom label inside the avatar's clipped boundary.
     pub fn fallback(mut self, text: impl Into<SharedString>) -> Self {
         self.fallback = Some(text.into());
         self
     }
 
-    pub fn name(self, name: impl Into<SharedString>) -> Self {
-        self.fallback(name)
+    /// Derives one or two initials from the supplied display name.
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        let name = name.into();
+        self.fallback = Some(initials(&name).into());
+        self
     }
 
     pub fn size(mut self, size: impl Into<AvatarSize>) -> Self {
@@ -161,31 +180,124 @@ impl ParentElement for Avatar {
     }
 }
 
+fn initials(name: &str) -> String {
+    let mut words = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().find(|character| character.is_alphanumeric()));
+    let Some(first) = words.next() else {
+        return "?".to_string();
+    };
+    let last = words.next_back();
+    std::iter::once(first).chain(last).flat_map(char::to_uppercase).take(2).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, InteractiveElement, Render, TestAppContext};
+    use gpui_base::TestSupportExt;
+
+    #[test]
+    fn names_use_bounded_unicode_initials() {
+        for (name, expected) in [
+            ("Александр Владимирович Лебедев", "АЛ"),
+            ("  анна   смирнова  ", "АС"),
+            ("оченьдлинноеимябезпробелов", "О"),
+            ("山田 太郎", "山太"),
+            ("产品设计团队", "产"),
+            ("", "?"),
+            (" \t\n ", "?"),
+            ("… — 🙂", "?"),
+            ("ßeta team", "SS"),
+        ] {
+            let avatar = Avatar::new().name(name);
+            assert_eq!(avatar.fallback.as_deref(), Some(expected), "name: {name}");
+            assert!(avatar.fallback.as_ref().unwrap().chars().count() <= 2);
+        }
+    }
+
+    #[test]
+    fn explicit_fallback_keeps_the_supplied_label() {
+        let avatar = Avatar::new().name("Александр Лебедев").fallback("Команда продукта");
+        assert_eq!(avatar.fallback.as_deref(), Some("Команда продукта"));
+    }
+
+    struct Avatars;
+
+    impl Render for Avatars {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div()
+                        .id("semantic-avatar")
+                        .test_support()
+                        .flex()
+                        .child(Avatar::new().name("Длинное название команды продукта").md()),
+                )
+                .child(
+                    div()
+                        .id("custom-avatar")
+                        .test_support()
+                        .flex()
+                        .child(Avatar::new().fallback("Custom label").size(px(36.))),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn semantic_avatars_zoom_and_custom_dimensions_stay_fixed(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Avatars);
+        for (rem, expected_semantic) in [(14., 32.), (21., 48.)] {
+            cx.update(|window, cx| {
+                window.set_rem_size(px(rem));
+                window.draw(cx).clear(cx);
+                let semantic =
+                    gpui_base::test_support::find(window, &[], &"semantic-avatar".into())
+                        .unwrap()
+                        .bounds();
+                let custom = gpui_base::test_support::find(window, &[], &"custom-avatar".into())
+                    .unwrap()
+                    .bounds();
+                assert_eq!(semantic.size.width, px(expected_semantic));
+                assert_eq!(semantic.size.height, px(expected_semantic));
+                assert_eq!(custom.size.width, px(36.));
+                assert_eq!(custom.size.height, px(36.));
+            });
+        }
+    }
+}
+
 impl RenderOnce for Avatar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let px_size = self.size.to_pixels();
+        let px_size = self.size.resolved_size(window);
 
         let avatar_circle = if let Some(src) = self.image {
             div()
-                .size(px_size)
+                .size_full()
                 .rounded_full()
                 .overflow_hidden()
                 .bg(theme.muted)
-                .child(img(src).size(px_size).object_fit(gpui::ObjectFit::Cover))
+                .child(img(src).size_full().object_fit(gpui::ObjectFit::Cover))
         } else {
-            let initials = self.fallback.unwrap_or_else(|| "?".into());
+            let initials =
+                self.fallback.filter(|text| !text.trim().is_empty()).unwrap_or_else(|| "?".into());
             div()
-                .size(px_size)
+                .size_full()
                 .rounded_full()
+                .overflow_hidden()
                 .bg(theme.muted)
                 .text_color(theme.muted_foreground)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_xs()
-                .child(initials)
+                .text_size(px_size * 0.375)
+                .child(div().w_full().min_w_0().text_center().truncate().child(initials))
         };
 
         let container = div()
@@ -206,7 +318,7 @@ impl RenderOnce for Avatar {
                 PresenceStatus::Offline => theme.presence_offline,
             };
 
-            let dot_size = self.size.dot_size();
+            let dot_size = self.size.resolved_dot_size(window);
 
             container.child(
                 div()

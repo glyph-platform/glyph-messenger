@@ -15,5 +15,8 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 anyhow.workspace = true
 
+[dev-dependencies]
+gpui-base = { version = "0.8.0", default-features = false, features = ["gpui-fast", "test-support"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-fast-platform = { version = "0.1.10", features = ["wayland"] }

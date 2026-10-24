@@ -326,16 +326,23 @@ impl RenderOnce for Settings {
             let icon = p.icon;
             let on_select = on_select_page.clone();
 
-            div()
-                .id(format!("settings-nav-{}", ix))
+            gpui_base::Button::new(format!("settings-nav-{}", ix))
+                .selected(is_selected)
+                .accessibility_label(title.clone())
                 .flex()
                 .items_center()
                 .gap_2p5()
                 .px_3()
                 .py_2()
                 .rounded(theme.radius)
-                .cursor_pointer()
-                .text_sm()
+                .cursor_default()
+                .focus_visible(|style| {
+                    style.shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), theme.sidebar_ring)
+                            .spread_radius(px(2.)),
+                    ])
+                })
+                .text_base()
                 .when(is_selected, |this| {
                     this.bg(theme.accent)
                         .text_color(theme.accent_foreground)
@@ -377,14 +384,14 @@ impl RenderOnce for Settings {
                         .gap_1()
                         .child(
                             div()
-                                .text_xl()
+                                .text_size(gpui::rems(20. / 14.))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme.foreground)
                                 .child(page.title.clone()),
                         )
                         .when_some(page.description.clone(), |this, desc| {
                             this.child(
-                                div().text_sm().text_color(theme.muted_foreground).child(desc),
+                                div().text_base().text_color(theme.muted_foreground).child(desc),
                             )
                         }),
                 )
@@ -398,7 +405,7 @@ impl RenderOnce for Settings {
                         .when_some(group.title.clone(), |this, title| {
                             this.child(
                                 div()
-                                    .text_xs()
+                                    .text_size(gpui::rems(12. / 14.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.muted_foreground)
                                     .child(title),
@@ -437,7 +444,7 @@ impl RenderOnce for Settings {
                                                         .flex_1()
                                                         .child(
                                                             div()
-                                                                .text_sm()
+                                                                .text_base()
                                                                 .font_weight(
                                                                     gpui::FontWeight::MEDIUM,
                                                                 )
@@ -447,7 +454,7 @@ impl RenderOnce for Settings {
                                                         .when_some(desc, |this, d| {
                                                             this.child(
                                                                 div()
-                                                                    .text_xs()
+                                                                    .text_size(gpui::rems(12. / 14.))
                                                                     .text_color(
                                                                         theme.muted_foreground,
                                                                     )
@@ -463,6 +470,7 @@ impl RenderOnce for Settings {
                                                             "switch-{}-{}",
                                                             g_ix, i_ix
                                                         ))
+                                                        .accessibility_label(accessibility_label)
                                                         .checked(val)
                                                         .on_click(move |checked, _window, cx| {
                                                             set(*checked, cx);
@@ -493,22 +501,26 @@ impl RenderOnce for Settings {
                                                                     let is_active = k == val;
                                                                     let set = set.clone();
                                                                     let k_clone = k.clone();
-                                                                    div()
-                                                                        .id(format!("seg-opt-{}-{}-{}", g_ix, i_ix, o_ix))
+                                                                    gpui_base::Button::new(format!("seg-opt-{}-{}-{}", g_ix, i_ix, o_ix))
+                                                                        .selected(is_active)
+                                                                        .accessibility_label(l.clone())
                                                                         .px_2p5()
                                                                         .py_1()
                                                                         .rounded(theme.radius_sm)
-                                                                        .cursor_pointer()
-                                                                        .text_xs()
+                                                                        .cursor_default()
+                                                                        .focus_visible(|style| style.shadow(vec![
+                                                                            gpui::BoxShadow::new(px(0.), px(0.), theme.ring).spread_radius(px(2.)),
+                                                                        ]))
+                                                                        .text_size(gpui::rems(12. / 14.))
                                                                         .font_weight(if is_active {
                                                                             gpui::FontWeight::SEMIBOLD
                                                                         } else {
                                                                             gpui::FontWeight::NORMAL
                                                                         })
                                                                         .when(is_active, |this| {
-                                                                            this.bg(theme.card)
+                                                                            this.bg(theme.active_tab)
                                                                                 .text_color(theme.foreground)
-                                                                                .shadow_sm()
+                                                                                .when(theme.shadow, |segment| segment.shadow_sm())
                                                                         })
                                                                         .when(!is_active, |this| {
                                                                             this.text_color(theme.muted_foreground)
@@ -581,6 +593,7 @@ impl RenderOnce for Settings {
                                                                 .ghost()
                                                                 .xsmall()
                                                                 .icon(IconName::Minus)
+                                                                .accessibility_label(format!("Уменьшить: {accessibility_label}"))
                                                                 .disabled(val <= min)
                                                                 .on_click(move |_, _window, cx| {
                                                                     set_dec(dec_val, cx);
@@ -591,7 +604,7 @@ impl RenderOnce for Settings {
                                                                     .min_w(px(36.))
                                                                     .text_center()
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                                                    .text_sm()
+                                                                    .text_base()
                                                                     .text_color(theme.foreground)
                                                                     .child(format!("{val}")),
                                                             )
@@ -602,6 +615,7 @@ impl RenderOnce for Settings {
                                                                 .ghost()
                                                                 .xsmall()
                                                                 .icon(IconName::Plus)
+                                                                .accessibility_label(format!("Увеличить: {accessibility_label}"))
                                                                 .disabled(val >= max)
                                                                 .on_click(move |_, _window, cx| {
                                                                     set_inc(inc_val, cx);
@@ -669,6 +683,8 @@ impl RenderOnce for Settings {
         div()
             .id(self.id)
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .flex()
             .flex_row()
             .child(
@@ -688,6 +704,8 @@ impl RenderOnce for Settings {
                 div()
                     .id("settings-scroll-content")
                     .flex_1()
+                    .min_w_0()
+                    .min_h_0()
                     .h_full()
                     .overflow_y_scroll()
                     .child(content),

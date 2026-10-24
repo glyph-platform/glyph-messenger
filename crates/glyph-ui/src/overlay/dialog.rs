@@ -74,7 +74,7 @@ impl RenderOnce for Dialog {
             .border_color(theme.border)
             .bg(theme.background)
             .text_color(theme.foreground)
-            .shadow_lg()
+            .when(theme.shadow, |surface| surface.shadow_lg())
             .map(|mut el| {
                 el.style().refine(&self.style);
                 el

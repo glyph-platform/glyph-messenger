@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, ElementId, FocusHandle, IntoElement,
-    ParentElement, Pixels, Point, Render, SharedString, Styled, WeakFocusHandle, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
+    ParentElement, Pixels, Point, Render, SharedString, Stateful, Styled, WeakFocusHandle, Window,
+    div, px,
 };
-use gpui_base::{Dialog as DialogHost, Sheet as SheetHost};
+use gpui_base::{Dialog as DialogHost, RootPlugin, Sheet as SheetHost};
+
+pub use gpui_base::Root;
 
 use crate::overlay::alert_dialog::AlertDialog;
 use crate::overlay::dialog::Dialog;
@@ -100,14 +103,15 @@ struct ActiveSheetItem {
 
 struct ActiveContextMenuItem {
     position: Point<Pixels>,
+    focus_handle: FocusHandle,
+    previous_focused: Option<WeakFocusHandle>,
     builder: Rc<
         dyn Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
             + 'static,
     >,
 }
 
-pub struct Root {
-    view: AnyView,
+pub(crate) struct GlyphRootLayer {
     active_dialogs: Vec<ActiveDialogItem>,
     active_sheet: Option<ActiveSheetItem>,
     active_context_menu: Option<ActiveContextMenuItem>,
@@ -115,20 +119,15 @@ pub struct Root {
     next_notification_id: u64,
 }
 
-impl Root {
-    pub fn new(view: impl Into<AnyView>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+impl GlyphRootLayer {
+    fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
-            view: view.into(),
             active_dialogs: Vec::new(),
             active_sheet: None,
             active_context_menu: None,
             notifications: Vec::new(),
             next_notification_id: 0,
         }
-    }
-
-    pub fn view(&self) -> &AnyView {
-        &self.view
     }
 
     fn render_dialog_layer(
@@ -234,7 +233,7 @@ impl Root {
                         .text_color(theme.popover_foreground)
                         .border_1()
                         .border_color(theme.border)
-                        .shadow_lg()
+                        .when(theme.shadow, |surface| surface.shadow_lg())
                         .child(
                             crate::icon::Icon::new(icon)
                                 .size(crate::icon::IconSize::Sm)
@@ -272,8 +271,8 @@ impl Root {
         let mut position = active.position;
 
         let viewport_size = window.viewport_size();
-        let estimated_width = px(220.);
-        let estimated_height = px(260.);
+        let estimated_width = window.rem_size() * (220. / 14.);
+        let estimated_height = window.rem_size() * (260. / 14.);
 
         if position.x + estimated_width > viewport_size.width {
             position.x = (viewport_size.width - estimated_width - px(8.)).max(px(8.));
@@ -290,11 +289,20 @@ impl Root {
 
         let close_backdrop = close_fn.clone();
         let close_backdrop_right = close_fn.clone();
+        let close_keyboard = close_fn.clone();
 
         Some(
             div()
+                .id("context-menu-layer")
+                .track_focus(&active.focus_handle)
                 .absolute()
                 .inset_0()
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        close_keyboard(window, cx);
+                        cx.stop_propagation();
+                    }
+                })
                 .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                     close_backdrop(window, cx);
                 })
@@ -307,6 +315,8 @@ impl Root {
                         .top(position.y)
                         .left(position.x)
                         .occlude()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(menu.render(close_fn, window, cx)),
                 )
                 .into_any_element(),
@@ -314,9 +324,20 @@ impl Root {
     }
 }
 
-impl Render for Root {
+impl RootPlugin for GlyphRootLayer {
+    fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.set_rem_size(cx.theme().font_size);
+    }
+
+    fn style(&self, surface: &mut Stateful<Div>, _window: &mut Window, cx: &mut App) {
+        let theme = cx.theme();
+        let mut defaults = div().bg(theme.background).text_color(theme.foreground).text_base();
+        surface.style().refine(defaults.style());
+    }
+}
+
+impl Render for GlyphRootLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
         let sheet = self.render_sheet_layer(window, cx);
         let dialogs = self.render_dialog_layer(window, cx);
         let notifications = self.render_notification_layer(cx);
@@ -324,14 +345,19 @@ impl Render for Root {
 
         div()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .child(self.view.clone())
             .children(sheet)
             .children(dialogs)
             .children(notifications)
             .children(context_menu)
     }
+}
+
+pub(crate) fn init(cx: &mut App) {
+    Root::register_plugin(cx, GlyphRootLayer::new);
+}
+
+fn glyph_root_layer(window: &Window, cx: &App) -> Option<Entity<GlyphRootLayer>> {
+    window.root::<Root>().flatten()?.read(cx).plugin::<GlyphRootLayer>()
 }
 
 pub trait WindowExt: Sized {
@@ -374,7 +400,7 @@ fn push_dialog<F>(
 ) where
     F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 {
-    if let Some(root) = window.root::<Root>().flatten() {
+    if let Some(root) = glyph_root_layer(window, cx) {
         let previous = window.focused(cx).map(|handle| handle.downgrade());
         root.update(cx, |this, cx| {
             let focus_handle = cx.focus_handle();
@@ -386,7 +412,16 @@ fn push_dialog<F>(
                 on_cancel,
             });
             cx.notify();
-            cx.on_next_frame(window, move |_, window, cx| focus_handle.focus(window, cx));
+            cx.on_next_frame(window, move |layer, window, cx| {
+                if layer.active_context_menu.is_none()
+                    && layer
+                        .active_dialogs
+                        .last()
+                        .is_some_and(|item| item.focus_handle == focus_handle)
+                {
+                    focus_handle.focus(window, cx);
+                }
+            });
         });
     }
 }
@@ -413,7 +448,7 @@ fn alert_decision(
 impl WindowExt for Window {
     fn push_notification(&mut self, note: impl Into<Notification>, cx: &mut App) {
         let mut note = note.into();
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             root.update(cx, |this, cx| {
                 if note.id.is_none() {
                     note.id =
@@ -453,7 +488,7 @@ impl WindowExt for Window {
     }
 
     fn close_dialog(&mut self, cx: &mut App) {
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             let focus_to_restore = root.update(cx, |this, cx| {
                 let previous = this
                     .active_dialogs
@@ -471,7 +506,7 @@ impl WindowExt for Window {
     }
 
     fn close_all_dialogs(&mut self, cx: &mut App) {
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             let focus_to_restore = root.update(cx, |this, cx| {
                 let previous = this
                     .active_dialogs
@@ -489,10 +524,7 @@ impl WindowExt for Window {
     }
 
     fn has_active_dialog(&mut self, cx: &mut App) -> bool {
-        self.root::<Root>()
-            .flatten()
-            .map(|r| !r.read(cx).active_dialogs.is_empty())
-            .unwrap_or(false)
+        glyph_root_layer(self, cx).map(|r| !r.read(cx).active_dialogs.is_empty()).unwrap_or(false)
     }
 
     fn open_alert_dialog<F>(&mut self, cx: &mut App, build: F)
@@ -573,7 +605,7 @@ impl WindowExt for Window {
     where
         F: Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static,
     {
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             let previous = self.focused(cx).map(|h| h.downgrade());
             root.update(cx, |this, cx| {
                 let focus_handle = cx.focus_handle();
@@ -583,13 +615,23 @@ impl WindowExt for Window {
                     builder: Rc::new(build),
                 });
                 cx.notify();
-                cx.on_next_frame(self, move |_, window, cx| focus_handle.focus(window, cx));
+                cx.on_next_frame(self, move |layer, window, cx| {
+                    if layer.active_dialogs.is_empty()
+                        && layer.active_context_menu.is_none()
+                        && layer
+                            .active_sheet
+                            .as_ref()
+                            .is_some_and(|item| item.focus_handle == focus_handle)
+                    {
+                        focus_handle.focus(window, cx);
+                    }
+                });
             });
         }
     }
 
     fn close_sheet(&mut self, cx: &mut App) {
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             let focus_to_restore = root.update(cx, |this, cx| {
                 let previous = this
                     .active_sheet
@@ -605,7 +647,9 @@ impl WindowExt for Window {
     }
 
     fn has_active_sheet(&mut self, cx: &mut App) -> bool {
-        self.root::<Root>().flatten().map(|r| r.read(cx).active_sheet.is_some()).unwrap_or(false)
+        glyph_root_layer(self, cx)
+            .map(|layer| layer.read(cx).active_sheet.is_some())
+            .unwrap_or(false)
     }
 
     fn open_context_menu<F>(&mut self, cx: &mut App, position: Point<Pixels>, build: F)
@@ -613,27 +657,41 @@ impl WindowExt for Window {
         F: Fn(crate::overlay::menu::Menu, &mut Window, &mut App) -> crate::overlay::menu::Menu
             + 'static,
     {
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
+            let previous = root
+                .read(cx)
+                .active_context_menu
+                .as_ref()
+                .map(|menu| menu.previous_focused.clone())
+                .unwrap_or_else(|| self.focused(cx).map(|focus| focus.downgrade()));
             root.update(cx, |this, cx| {
-                this.active_context_menu =
-                    Some(ActiveContextMenuItem { position, builder: Rc::new(build) });
+                this.active_context_menu = Some(ActiveContextMenuItem {
+                    position,
+                    focus_handle: cx.focus_handle(),
+                    previous_focused: previous,
+                    builder: Rc::new(build),
+                });
                 cx.notify();
             });
         }
     }
 
     fn close_context_menu(&mut self, cx: &mut App) {
-        if let Some(root) = self.root::<Root>().flatten() {
-            root.update(cx, |this, cx| {
-                this.active_context_menu = None;
+        if let Some(root) = glyph_root_layer(self, cx) {
+            let previous = root.update(cx, |this, cx| {
+                let previous =
+                    this.active_context_menu.take().and_then(|item| item.previous_focused);
                 cx.notify();
+                previous
             });
+            if let Some(focus) = previous.and_then(|handle| handle.upgrade()) {
+                focus.focus(self, cx);
+            }
         }
     }
 
     fn has_active_context_menu(&mut self, cx: &mut App) -> bool {
-        self.root::<Root>()
-            .flatten()
+        glyph_root_layer(self, cx)
             .map(|r| r.read(cx).active_context_menu.is_some())
             .unwrap_or(false)
     }
@@ -644,7 +702,7 @@ impl WindowExt for Window {
 
     fn remove_notification(&mut self, id: impl Into<ElementId>, cx: &mut App) {
         let id = id.into();
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             root.update(cx, |this, cx| {
                 let count = this.notifications.len();
                 this.notifications
@@ -657,11 +715,268 @@ impl WindowExt for Window {
     }
 
     fn clear_notifications(&mut self, cx: &mut App) {
-        if let Some(root) = self.root::<Root>().flatten() {
+        if let Some(root) = glyph_root_layer(self, cx) {
             root.update(cx, |this, cx| {
                 this.notifications.clear();
                 cx.notify();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlay::menu::PopupMenuItem;
+    use gpui::{
+        AppContext, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+        VisualTestContext, point,
+    };
+    use std::cell::Cell;
+
+    struct ContextMenuHarness {
+        activations: Rc<Cell<usize>>,
+        opens_dialog: bool,
+    }
+
+    impl Render for ContextMenuHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let activations = self.activations.clone();
+            let opens_dialog = self.opens_dialog;
+            div().size_full().child(Button::new("context-trigger").label("Open menu").on_click(
+                move |_, window, cx| {
+                    let activations = activations.clone();
+                    window.open_context_menu(cx, point(px(20.), px(64.)), move |menu, _, _| {
+                        let activations = activations.clone();
+                        menu.item(PopupMenuItem::new("Run command").id("context-command").on_click(
+                            move |_, window, cx| {
+                                activations.set(activations.get() + 1);
+                                if opens_dialog {
+                                    window.open_dialog(cx, |dialog, _, _| {
+                                        dialog.title("Command details").child(
+                                            Button::new("dialog-close").label("Close").on_click(
+                                                |_, window, cx| {
+                                                    window.close_dialog(cx);
+                                                },
+                                            ),
+                                        )
+                                    });
+                                }
+                            },
+                        ))
+                    });
+                },
+            ))
+        }
+    }
+
+    fn harness(
+        cx: &mut TestAppContext,
+        opens_dialog: bool,
+    ) -> (Entity<Root>, Rc<Cell<usize>>, &mut VisualTestContext) {
+        cx.update(crate::init);
+        let activations = Rc::new(Cell::new(0));
+        let (root, cx) = cx.add_window_view({
+            let activations = activations.clone();
+            move |window, cx| {
+                let view = cx.new(|_| ContextMenuHarness { activations, opens_dialog });
+                Root::new(view, window, cx)
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (root, activations, cx)
+    }
+
+    fn snapshot(cx: &mut VisualTestContext, id: &str) -> gpui_base::test_support::ElementSnapshot {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::find(window, &[], &ElementId::Name(id.to_owned().into()))
+                .expect("rendered context menu control")
+        })
+    }
+
+    fn click(cx: &mut VisualTestContext, id: &str) {
+        let bounds = snapshot(cx, id).bounds();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn press(cx: &mut VisualTestContext, key: &str) {
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn context_menu_click_activates_once_and_closes(cx: &mut TestAppContext) {
+        let (root, activations, cx) = harness(cx, false);
+        click(cx, "context-trigger");
+        assert_eq!(snapshot(cx, "context-command").focused(), Some(true));
+        click(cx, "context-command");
+        assert_eq!(snapshot(cx, "context-trigger").focused(), Some(true));
+        assert_eq!(activations.get(), 1);
+        cx.update(|_, cx| {
+            assert!(
+                root.read(cx)
+                    .plugin::<GlyphRootLayer>()
+                    .unwrap()
+                    .read(cx)
+                    .active_context_menu
+                    .is_none()
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn context_menu_escape_closes_and_restores_trigger_focus(cx: &mut TestAppContext) {
+        let (root, activations, cx) = harness(cx, false);
+        click(cx, "context-trigger");
+        assert_eq!(snapshot(cx, "context-command").focused(), Some(true));
+        press(cx, "escape");
+        assert_eq!(snapshot(cx, "context-trigger").focused(), Some(true));
+        assert_eq!(activations.get(), 0);
+        cx.update(|_, cx| {
+            assert!(
+                root.read(cx)
+                    .plugin::<GlyphRootLayer>()
+                    .unwrap()
+                    .read(cx)
+                    .active_context_menu
+                    .is_none()
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn context_menu_dialog_restores_focus_to_the_original_trigger(cx: &mut TestAppContext) {
+        let (root, activations, cx) = harness(cx, true);
+        click(cx, "context-trigger");
+        click(cx, "context-command");
+        snapshot(cx, "dialog-close");
+        cx.update(|window, cx| {
+            let layer = root.read(cx).plugin::<GlyphRootLayer>().unwrap();
+            let layer = layer.read(cx);
+            assert!(layer.active_context_menu.is_none());
+            let dialog = layer.active_dialogs.last().expect("opened dialog");
+            assert!(dialog.focus_handle.contains_focused(window, cx));
+        });
+        click(cx, "dialog-close");
+        assert_eq!(snapshot(cx, "context-trigger").focused(), Some(true));
+        assert_eq!(activations.get(), 1);
+        cx.update(|_, cx| {
+            assert!(
+                root.read(cx)
+                    .plugin::<GlyphRootLayer>()
+                    .unwrap()
+                    .read(cx)
+                    .active_dialogs
+                    .is_empty()
+            )
+        });
+    }
+
+    struct KeyboardHarness;
+
+    impl Render for KeyboardHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .tab_group()
+                .child(Button::new("first-command").label("First").on_click(|_, _, _| {}))
+                .child(Button::new("second-command").label("Second").on_click(|_, _, _| {}))
+        }
+    }
+
+    #[gpui::test]
+    fn base_root_owns_tab_navigation_and_modal_focus_trapping(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| KeyboardHarness);
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            window.activate_window();
+            assert!(root.read(cx).view().clone().downcast::<KeyboardHarness>().is_ok());
+            assert!(root.read(cx).plugin::<GlyphRootLayer>().is_some());
+        });
+        cx.run_until_parked();
+        click(cx, "first-command");
+        press(cx, "tab");
+        assert_eq!(snapshot(cx, "second-command").focused(), Some(true));
+        press(cx, "shift-tab");
+        assert_eq!(snapshot(cx, "first-command").focused(), Some(true));
+
+        cx.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog.title("Details").child(
+                    div()
+                        .tab_group()
+                        .child(
+                            Button::new("dialog-first-command")
+                                .label("First")
+                                .on_click(|_, _, _| {}),
+                        )
+                        .child(
+                            Button::new("dialog-second-command")
+                                .label("Second")
+                                .on_click(|_, _, _| {}),
+                        ),
+                )
+            });
+        });
+        snapshot(cx, "dialog-first-command");
+        press(cx, "tab");
+        assert_eq!(snapshot(cx, "dialog-first-command").focused(), Some(true));
+        press(cx, "shift-tab");
+        assert_eq!(snapshot(cx, "dialog-second-command").focused(), Some(true));
+        press(cx, "tab");
+        assert_eq!(snapshot(cx, "dialog-first-command").focused(), Some(true));
+        cx.update(|window, cx| window.close_dialog(cx));
+        assert_eq!(snapshot(cx, "first-command").focused(), Some(true));
+    }
+
+    #[gpui::test]
+    fn closed_or_covered_overlays_cannot_steal_deferred_focus(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| KeyboardHarness);
+            Root::new(view, window, cx)
+        });
+        click(cx, "first-command");
+
+        cx.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| dialog.title("Transient dialog"));
+            window.close_dialog(cx);
+        });
+        assert_eq!(snapshot(cx, "first-command").focused(), Some(true));
+
+        cx.update(|window, cx| {
+            window.open_sheet(cx, |sheet, _, _| sheet.child("Transient sheet"));
+            window.close_sheet(cx);
+        });
+        assert_eq!(snapshot(cx, "first-command").focused(), Some(true));
+
+        cx.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .title("Topmost dialog")
+                    .child(Button::new("top-dialog-command").label("Done").on_click(|_, _, _| {}))
+            });
+            window.open_sheet(cx, |sheet, _, _| sheet.child("Covered sheet"));
+        });
+        snapshot(cx, "top-dialog-command");
+        cx.update(|window, cx| {
+            let layer = root.read(cx).plugin::<GlyphRootLayer>().unwrap();
+            let layer = layer.read(cx);
+            let dialog = layer.active_dialogs.last().unwrap();
+            assert!(dialog.focus_handle.contains_focused(window, cx));
+            assert!(
+                !layer.active_sheet.as_ref().unwrap().focus_handle.contains_focused(window, cx)
+            );
+        });
     }
 }
