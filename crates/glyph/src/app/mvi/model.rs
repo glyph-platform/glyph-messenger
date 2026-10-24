@@ -56,6 +56,7 @@ pub struct AppState {
 
     // --- Calls ---
     pub call: glyph_core::CallPhase,
+    pub shared_media_session: glyph_core::SharedMediaPhase,
 }
 
 impl Default for AppState {
@@ -88,6 +89,7 @@ impl Default for AppState {
             sidebar_width: px(300.),
             sidebar_collapsed: false,
             call: glyph_core::CallPhase::Idle,
+            shared_media_session: glyph_core::SharedMediaPhase::Idle,
         }
     }
 }

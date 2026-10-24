@@ -363,6 +363,9 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             AppEvent::Call(phase) => {
                 effects.extend(reduce(state, Intent::HandleCallPhase(phase)));
             }
+            AppEvent::SharedMedia(phase) => {
+                state.shared_media_session = phase;
+            }
             AppEvent::ChatOpened(chat_id) => {
                 state.active = Some(chat_id);
                 state.messages.clear();

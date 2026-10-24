@@ -17,7 +17,7 @@ use glyph_ui::message::{Message, MessageAlignment, MessageContent, MessageFooter
 use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px, relative,
+    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, relative,
 };
 
 use crate::app::state::{GlyphApp, format_message_time};
@@ -67,28 +67,37 @@ pub fn render_message_row(
         && !msg.body.is_empty();
 
     let time_str = format_message_time(msg.timestamp_ms);
+    let metadata_color =
+        if mine { cx.theme().primary_foreground.opacity(0.8) } else { cx.theme().muted_foreground };
 
-    let status_icon_widget = |mine: bool, status: MessageStatus, cx: &App| {
+    let status_widget = |mine: bool, status: MessageStatus| {
         if !mine {
             return None;
         }
-        let (status_icon, status_color) = match status {
-            MessageStatus::Pending => (IconName::Clock, cx.theme().muted_foreground.opacity(0.7)),
-            MessageStatus::Sent => (IconName::Check, cx.theme().muted_foreground),
-            MessageStatus::Delivered => (IconName::CheckCheck, cx.theme().muted_foreground),
-            MessageStatus::Read => (IconName::CheckCheck, cx.theme().primary),
-            MessageStatus::Failed => (IconName::CircleAlert, cx.theme().danger),
+        let (status_icon, status_label) = match status {
+            MessageStatus::Pending => (IconName::Clock, "В очереди"),
+            MessageStatus::Sent => (IconName::Check, "Отправлено"),
+            MessageStatus::Delivered => (IconName::CheckCheck, "Доставлено"),
+            MessageStatus::Read => (IconName::CheckCheck, "Прочитано"),
+            MessageStatus::Failed => (IconName::CircleAlert, "Не доставлено"),
         };
-        Some(Icon::new(status_icon).xsmall().text_color(status_color))
+        Some(
+            h_flex()
+                .gap_1()
+                .text_color(metadata_color)
+                .child(Icon::new(status_icon).xsmall())
+                .child(div().text_xs().child(status_label)),
+        )
     };
 
     if is_short_text {
         // Render short single-line text with inline timestamp to avoid square bubbles
-        let mut time_chip =
-            h_flex().items_center().gap_1().flex_shrink_0().pr(px(6.)).child(
-                div().text_xs().text_color(cx.theme().muted_foreground).child(time_str.clone()),
-            );
-        if let Some(icon) = status_icon_widget(mine, msg.status, cx) {
+        let mut time_chip = h_flex()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0()
+            .child(div().text_xs().text_color(metadata_color).child(time_str.clone()));
+        if let Some(icon) = status_widget(mine, msg.status) {
             time_chip = time_chip.child(icon);
         }
 
@@ -96,7 +105,7 @@ pub fn render_message_row(
             h_flex()
                 .items_end()
                 .gap_2p5()
-                .child(div().text_sm().child(msg.body.clone()))
+                .child(div().min_w_0().text_base().child(msg.body.clone()))
                 .child(time_chip),
         );
     } else {
@@ -119,9 +128,16 @@ pub fn render_message_row(
 
                             let url_to_open = clean_url.clone();
                             let link_el = div()
-                                .id(SharedString::from(format!("url-link-{}", clean_url)))
-                                .text_sm()
-                                .text_color(cx.theme().primary)
+                                .id(SharedString::from(format!(
+                                    "url-link-{}-{}",
+                                    msg.id, clean_url
+                                )))
+                                .text_base()
+                                .text_color(if mine {
+                                    cx.theme().primary_foreground
+                                } else {
+                                    cx.theme().primary
+                                })
                                 .underline()
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.8))
@@ -136,14 +152,14 @@ pub fn render_message_row(
                             let text = span.as_str();
                             if !text.is_empty() {
                                 parts_flex =
-                                    parts_flex.child(div().text_sm().child(text.to_string()));
+                                    parts_flex.child(div().text_base().child(text.to_string()));
                             }
                         }
                     }
                 }
                 bubble = bubble.child(parts_flex);
             } else {
-                bubble = bubble.child(div().text_sm().child(msg.body.clone()));
+                bubble = bubble.child(div().text_base().child(msg.body.clone()));
             }
         }
 
@@ -162,7 +178,7 @@ pub fn render_message_row(
                     let path_for_open = path.clone();
                     bubble = bubble.child(
                         div()
-                            .id(format!("msg-img-{}", att.name))
+                            .id(format!("msg-img-{}-{:?}", msg.id, att.blob_hash.0))
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_click(move |_, _, _| {
@@ -170,9 +186,9 @@ pub fn render_message_row(
                             })
                             .child(
                                 img(path)
-                                    .w(px(280.))
-                                    .max_h(px(220.))
-                                    .rounded_lg()
+                                    .w_64()
+                                    .max_h_56()
+                                    .rounded(cx.theme().radius_lg)
                                     .border_1()
                                     .border_color(cx.theme().border),
                             ),
@@ -207,7 +223,7 @@ pub fn render_message_row(
                 if let Some(p) = path_for_open {
                     bubble = bubble.child(
                         div()
-                            .id(format!("msg-file-{}", att.name))
+                            .id(format!("msg-file-{}-{:?}", msg.id, att.blob_hash.0))
                             .cursor_pointer()
                             .on_click(move |_, _, _| {
                                 let _ = open::that(&p);
@@ -227,9 +243,8 @@ pub fn render_message_row(
             .items_center()
             .gap_1()
             .pt_1()
-            .pr(px(4.))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(time_str));
-        if let Some(icon) = status_icon_widget(mine, msg.status, cx) {
+            .child(div().text_xs().text_color(metadata_color).child(time_str));
+        if let Some(icon) = status_widget(mine, msg.status) {
             time_meta_row = time_meta_row.child(icon);
         }
         bubble = bubble.child(time_meta_row);
@@ -281,7 +296,7 @@ pub fn render_message_row(
 
     let mut msg_el = Message::new()
         .alignment(alignment)
-        .gap_1()
+        .gap_2()
         .content(MessageContent::new().child(bubble_container));
 
     if show_header && !mine {
@@ -291,15 +306,13 @@ pub fn render_message_row(
             .and_then(|c| c.avatar_hash.and_then(|h| media.get(&h.0).cloned()));
 
         let avatar_el: AnyElement = if let Some(src) = peer_avatar {
-            img(src).size(px(24.)).rounded_full().flex_shrink_0().into_any_element()
+            img(src).size_6().rounded_full().flex_shrink_0().into_any_element()
         } else {
             let initial = sender.chars().next().unwrap_or('?').to_uppercase().to_string();
             div()
-                .size(px(24.))
+                .size_6()
                 .rounded_full()
-                .bg(cx.theme().primary.opacity(0.15))
-                .border_1()
-                .border_color(cx.theme().border.opacity(0.4))
+                .bg(cx.theme().muted)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -309,7 +322,7 @@ pub fn render_message_row(
                         .text_xs()
                         .font_medium()
                         .line_height(relative(1.0))
-                        .text_color(cx.theme().primary)
+                        .text_color(cx.theme().muted_foreground)
                         .child(initial),
                 )
                 .into_any_element()

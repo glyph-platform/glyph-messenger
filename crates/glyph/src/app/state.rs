@@ -21,6 +21,8 @@ use gpui_transit::MviComponent;
 /// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {
     pub(crate) store: Store,
+    pub(crate) workspace_sidebar_open: bool,
+    pub(crate) workspace_inspector_sheet: Option<(gpui::EntityId, gpui::FocusHandle)>,
     shared_media_player: Option<([u8; 32], glyph_media::SharedMediaPlayer)>,
     shared_media_load_generation: u64,
     shared_media_loading_hash: Option<[u8; 32]>,
@@ -171,6 +173,8 @@ impl GlyphApp {
 
         let mut app = Self {
             store,
+            workspace_sidebar_open: false,
+            workspace_inspector_sheet: None,
             shared_media_player: None,
             shared_media_load_generation: 0,
             shared_media_loading_hash: None,
@@ -413,6 +417,7 @@ impl GlyphApp {
             AppEvent::CallMediaSync { sync, .. } => {
                 self.pending_shared_media_sync = Some(sync.clone());
                 if sync.action == glyph_protocol::CallMediaAction::Stop {
+                    self.pending_shared_media_sync = None;
                     self.shared_media_load_generation =
                         self.shared_media_load_generation.wrapping_add(1);
                     self.shared_media_loading_hash = None;
@@ -433,7 +438,22 @@ impl GlyphApp {
                     self.open_or_control_shared_media(sync, cx);
                 }
             }
-            AppEvent::Call(phase) if phase.is_idle() => {
+            AppEvent::Call(phase)
+                if phase.is_idle() && self.store.state.shared_media_session.is_idle() =>
+            {
+                self.shared_media_load_generation =
+                    self.shared_media_load_generation.wrapping_add(1);
+                self.shared_media_loading_hash = None;
+                self.pending_shared_media_sync = None;
+                self.shared_media_player = None;
+                self.store.call_model.update(cx, |model, cx| {
+                    model.shared_media_video = None;
+                    model.shared_media = None;
+                    model.shared_media_error = None;
+                    cx.notify();
+                });
+            }
+            AppEvent::SharedMedia(phase) if phase.is_idle() && self.store.state.call.is_idle() => {
                 self.shared_media_load_generation =
                     self.shared_media_load_generation.wrapping_add(1);
                 self.shared_media_loading_hash = None;
@@ -709,6 +729,7 @@ impl GlyphApp {
                 }
                 Effect::UpdateCallPhase(phase) => {
                     let is_active = !phase.is_idle();
+                    let preserve_shared_media = !self.store.state.shared_media_session.is_idle();
                     crate::prefs::AudioTestState::global_mut(cx).is_call_active = is_active;
                     if let Some(peer) = phase.peer() {
                         let (peer_name, peer_short, peer_avatar) =
@@ -724,7 +745,7 @@ impl GlyphApp {
                                 m.is_screen_sharing = false;
                                 m.system_audio_share_enabled = false;
                                 m.remote_is_screen_sharing = false;
-                                if phase.is_idle() {
+                                if phase.is_idle() && !preserve_shared_media {
                                     m.shared_media = None;
                                 }
                             } else if !was_active {
@@ -734,7 +755,6 @@ impl GlyphApp {
                                 m.is_screen_sharing = false;
                                 m.system_audio_share_enabled = false;
                                 m.remote_is_screen_sharing = false;
-                                m.shared_media = None;
                             }
                             cx.notify();
                         });
@@ -748,7 +768,9 @@ impl GlyphApp {
                             m.is_screen_sharing = false;
                             m.system_audio_share_enabled = false;
                             m.remote_is_screen_sharing = false;
-                            m.shared_media = None;
+                            if !preserve_shared_media {
+                                m.shared_media = None;
+                            }
                             cx.notify();
                         });
                     }
@@ -1048,14 +1070,15 @@ impl GlyphApp {
                     cx,
                 )
             },
-            |this, _child, output, window, cx| {
-                this.handle_chat_room_output(output, window, cx);
+            |this, child, output, window, cx| {
+                this.handle_chat_room_output(&child, output, window, cx);
             },
         );
     }
 
     pub fn handle_chat_room_output(
         &mut self,
+        source: &gpui::Entity<crate::app::components::chat::ChatRoomFeature>,
         output: &crate::app::components::chat::ChatRoomOutput,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1063,25 +1086,33 @@ impl GlyphApp {
         use crate::app::components::chat::{ChatRoomIntent, ChatRoomOutput};
         match output {
             ChatRoomOutput::SendMessage { chat_id, text, attachment } => {
-                if let Some(path) = attachment {
-                    let _ = self.store.commands.try_send(glyph_core::AppCommand::SendMedia {
-                        chat_id: *chat_id,
-                        path: path.clone(),
-                    });
+                if let Err(error) = enqueue_chat_message(
+                    &self.store.commands,
+                    *chat_id,
+                    text,
+                    attachment.as_ref(),
+                ) {
+                    tracing::warn!(?error, "Could not enqueue chat message");
+                    window.push_notification(
+                        "Не удалось отправить. Текст и вложение остались в поле ввода. Повторите попытку.",
+                        cx,
+                    );
+                    return;
                 }
-                if !text.is_empty() {
-                    let _ = self.store.commands.try_send(glyph_core::AppCommand::SendText {
-                        chat_id: *chat_id,
-                        body: text.clone(),
-                    });
-                }
-                if let Some(active_feature) = self.store.chat_slot.active_entity() {
-                    active_feature.update(cx, |f, cx| {
-                        f.dispatch(ChatRoomIntent::ScrollToEnd, window, cx);
-                    });
-                }
+                source.update(cx, |room, cx| {
+                    room.dispatch(
+                        ChatRoomIntent::SendAccepted {
+                            chat_id: *chat_id,
+                            text: text.clone(),
+                            attachment: attachment.clone(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
             }
             ChatRoomOutput::PickMedia => {
+                let target_room = source.downgrade();
                 cx.spawn(async move |this, cx| {
                     let path = cx
                         .background_spawn(async {
@@ -1097,9 +1128,9 @@ impl GlyphApp {
                         })
                         .await;
                     if let Some(path) = path {
-                        let _ = this.update(cx, |this, cx| {
-                            if let Some(active_feature) = this.store.chat_slot.active_entity() {
-                                active_feature.update(cx, |f, cx| {
+                        let _ = this.update(cx, |_this, cx| {
+                            if let Some(room) = target_room.upgrade() {
+                                room.update(cx, |f, cx| {
                                     f.state.pending_attachment = Some(path);
                                     cx.notify();
                                 });
@@ -1129,6 +1160,13 @@ impl GlyphApp {
                     cx,
                 );
             }
+            ChatRoomOutput::OpenSharedMedia(chat_id) => {
+                self.open_inspector_route(
+                    crate::app::routes::InspectorRoute::SharedMedia(*chat_id),
+                    window,
+                    cx,
+                );
+            }
             ChatRoomOutput::DeleteChat(chat_id) => {
                 self.dispatch(Intent::ConfirmDeleteChat(*chat_id), window, cx);
             }
@@ -1148,12 +1186,15 @@ impl GlyphApp {
             }
             SidebarOutput::ChatSelected(chat_id) => {
                 self.dispatch(Intent::SelectChat(*chat_id), window, cx);
+                self.dismiss_workspace_sidebar(window, cx);
             }
             SidebarOutput::StartDirectChat(peer) => {
                 self.dispatch(Intent::StartChatWithContact(*peer), window, cx);
+                self.dismiss_workspace_sidebar(window, cx);
             }
             SidebarOutput::StartSecretChat(peer) => {
                 self.dispatch(Intent::StartSecretChatWithContact(*peer), window, cx);
+                self.dismiss_workspace_sidebar(window, cx);
             }
             SidebarOutput::OpenAddContact => {
                 self.open_add_contact(window, cx);
@@ -1240,6 +1281,12 @@ impl GlyphApp {
             CallPhase::Active { chat_id, .. } => Some(*chat_id),
             _ => None,
         };
+        let shared_media_session_chat = match &self.store.state.shared_media_session {
+            glyph_core::SharedMediaPhase::Active { chat_id, .. } => Some(*chat_id),
+            _ => None,
+        };
+        let shared_media_invite_allowed =
+            self.store.state.call.is_idle() && self.store.state.shared_media_session.is_idle();
         let shared_media_items = match &route {
             InspectorRoute::SharedMedia(chat_id) => self
                 .store
@@ -1252,6 +1299,7 @@ impl GlyphApp {
                     media_map.get(&attachment.blob_hash.0).cloned().map(|path| SharedMediaItem {
                         hash: attachment.blob_hash.0,
                         name: attachment.name,
+                        mime: attachment.mime,
                         path,
                     })
                 })
@@ -1293,9 +1341,15 @@ impl GlyphApp {
                     InspectorHost::group_info(child, cx)
                 }
                 InspectorRoute::SharedMedia(chat_id) => {
+                    let chat_is_direct = chats.iter().any(|chat| {
+                        chat.id == *chat_id && chat.kind == glyph_core::ChatKind::Direct
+                    });
                     let child = cx.new(|cx| {
                         SharedMediaView::new(
-                            shared_media_call_chat == Some(*chat_id),
+                            *chat_id,
+                            shared_media_call_chat == Some(*chat_id)
+                                || shared_media_session_chat == Some(*chat_id),
+                            shared_media_invite_allowed && chat_is_direct,
                             shared_media_items,
                             shared_media_commands,
                             cx,
@@ -1404,8 +1458,9 @@ impl GlyphApp {
                             .small()
                             .icon(IconName::Close)
                             .tooltip("Закрыть")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.store.inspector_stack.clear(cx);
+                                this.focus_workspace_conversation(window, cx);
                             })),
                     ),
             )
@@ -1764,7 +1819,15 @@ impl GlyphApp {
 
     #[allow(dead_code)]
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dispatch(Intent::FocusSearch, window, cx);
+        if self.current_page != crate::app::pages::AppPage::Chats {
+            self.switch_page(crate::app::pages::AppPage::Chats, window, cx);
+        }
+        if !self.workspace_sidebar_is_open(window, cx) {
+            self.toggle_workspace_sidebar(window, cx);
+        }
+        cx.on_next_frame(window, |this, window, cx| {
+            this.dispatch(Intent::FocusSearch, window, cx);
+        });
     }
 
     #[allow(dead_code)]
@@ -1791,6 +1854,29 @@ impl GlyphApp {
     pub fn layout_style(&self, cx: &App) -> crate::prefs::LayoutStyle {
         crate::prefs::Preferences::global(cx).layout_style
     }
+}
+
+fn enqueue_chat_message(
+    commands: &mpsc::Sender<AppCommand>,
+    chat_id: ChatId,
+    text: &str,
+    attachment: Option<&PathBuf>,
+) -> Result<(), mpsc::error::TrySendError<()>> {
+    let body = text.trim();
+    let mut pending = Vec::with_capacity(2);
+    if let Some(path) = attachment {
+        pending.push(AppCommand::SendMedia { chat_id, path: path.clone() });
+    }
+    if !body.is_empty() {
+        pending.push(AppCommand::SendText { chat_id, body: body.to_string() });
+    }
+
+    // Reserve the complete submission so a full queue cannot send only the file.
+    let permits = commands.try_reserve_many(pending.len())?;
+    for (permit, command) in permits.zip(pending) {
+        permit.send(command);
+    }
+    Ok(())
 }
 
 pub fn format_message_time(ms: u64) -> String {
@@ -1911,6 +1997,50 @@ pub fn format_last_seen(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_send_reserves_text_and_attachment_together() {
+        let (commands, mut receiver) = mpsc::channel(1);
+        let chat_id = ChatId::random();
+        let attachment = PathBuf::from("message.pdf");
+
+        let result = enqueue_chat_message(&commands, chat_id, "Message", Some(&attachment));
+
+        assert!(matches!(result, Err(mpsc::error::TrySendError::Full(()))));
+        assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        assert_eq!(commands.capacity(), 1);
+    }
+
+    #[test]
+    fn chat_send_enqueues_both_commands_for_the_submitted_chat() {
+        let (commands, mut receiver) = mpsc::channel(2);
+        let chat_id = ChatId::random();
+        let attachment = PathBuf::from("message.pdf");
+
+        enqueue_chat_message(&commands, chat_id, "  Message  ", Some(&attachment)).unwrap();
+
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(AppCommand::SendMedia { chat_id: sent_chat, path })
+                if sent_chat == chat_id && path == attachment
+        ));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(AppCommand::SendText { chat_id: sent_chat, body })
+                if sent_chat == chat_id && body == "Message"
+        ));
+        assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn chat_send_reports_a_closed_queue() {
+        let (commands, receiver) = mpsc::channel(2);
+        drop(receiver);
+
+        let result = enqueue_chat_message(&commands, ChatId::random(), "Message", None);
+
+        assert!(matches!(result, Err(mpsc::error::TrySendError::Closed(()))));
+    }
 
     #[test]
     fn test_format_last_seen() {

@@ -1,11 +1,11 @@
-﻿use glyph_core::{ChatKind, ChatRecord, PresenceStatus};
+use glyph_core::{ChatKind, ChatRecord, PresenceStatus};
+use glyph_ui::Button;
 use glyph_ui::IconName;
 use glyph_ui::badge::Badge;
 use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
 use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, img,
-    prelude::*, px, relative,
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, img, prelude::*, relative,
 };
 
 use super::{SidebarFeature, SidebarOutput};
@@ -96,19 +96,19 @@ impl SidebarFeature {
 
                 if is_direct {
                     m = m.item(
-                        PopupMenuItem::new("Профиль собеседника").icon(IconName::User).on_click(
-                            move |_, _window, cx| {
+                        PopupMenuItem::new("Открыть беседу")
+                            .icon(IconName::MessageSquare)
+                            .on_click(move |_, _window, cx| {
                                 info_app.update(cx, |_this, cx| {
                                     if let Some(peer) = maybe_peer {
                                         cx.emit(SidebarOutput::StartDirectChat(peer));
                                     }
                                 });
-                            },
-                        ),
+                            }),
                     );
                 } else {
                     m = m.item(
-                        PopupMenuItem::new("Информация о группе").icon(IconName::Users).on_click(
+                        PopupMenuItem::new("Открыть группу").icon(IconName::Users).on_click(
                             move |_, _window, cx| {
                                 info_app.update(cx, |_this, cx| {
                                     cx.emit(SidebarOutput::ChatSelected(id));
@@ -120,11 +120,7 @@ impl SidebarFeature {
 
                 m = m.item(PopupMenuItem::separator());
 
-                let delete_label = if is_direct {
-                    "Удалить чат"
-                } else {
-                    "Покинуть группу"
-                };
+                let delete_label = "Удалить чат локально…";
 
                 m.item(PopupMenuItem::new(delete_label).icon(IconName::Trash).on_click(
                     move |_, _window, cx| {
@@ -135,15 +131,19 @@ impl SidebarFeature {
                 ))
             })
             .child(
-                h_flex()
-                    .id(format!("chat-card-{}", id))
+                Button::new(format!("chat-card-{}", id))
+                    .ghost()
+                    .selected(selected)
+                    .accessibility_label(clean_title.clone())
                     .w_full()
+                    .h_auto()
+                    .min_h(gpui::rems(64. / 14.))
+                    .justify_start()
                     .gap_3()
-                    .p_2()
-                    .rounded(cx.theme().radius)
-                    .cursor_pointer()
+                    .px_3()
+                    .py_3()
+                    .rounded(cx.theme().radius_lg)
                     .when(selected, |s| s.bg(cx.theme().sidebar_accent))
-                    .when(!selected, |s| s.hover(|h| h.bg(cx.theme().sidebar_accent.opacity(0.5))))
                     .on_click(cx.listener(move |_this, _, _window, cx| {
                         cx.emit(SidebarOutput::ChatSelected(id));
                     }))
@@ -151,11 +151,12 @@ impl SidebarFeature {
                     .child(
                         div()
                             .relative()
-                            .size(px(40.))
+                            .size(gpui::rems(32. / 14.))
+                            .flex_shrink_0()
                             .child({
                                 if let Some(src) = peer_avatar.clone() {
                                     img(src)
-                                        .size(px(40.))
+                                        .size(gpui::rems(32. / 14.))
                                         .rounded_full()
                                         .flex_shrink_0()
                                         .into_any_element()
@@ -167,20 +168,18 @@ impl SidebarFeature {
                                         .to_uppercase()
                                         .to_string();
                                     div()
-                                        .size(px(40.))
+                                        .size(gpui::rems(32. / 14.))
                                         .flex_shrink_0()
                                         .rounded_full()
-                                        .bg(cx.theme().primary.opacity(0.15))
-                                        .border_1()
-                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().muted)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .child(
                                             div()
                                                 .text_base()
-                                                .font_semibold()
-                                                .text_color(cx.theme().primary)
+                                                .font_medium()
+                                                .text_color(cx.theme().foreground)
                                                 .line_height(relative(1.0))
                                                 .child(initial),
                                         )
@@ -191,9 +190,9 @@ impl SidebarFeature {
                                 el.child(
                                     div()
                                         .absolute()
-                                        .bottom(px(0.))
-                                        .right(px(0.))
-                                        .size(px(10.))
+                                        .bottom_0()
+                                        .right_0()
+                                        .size_2()
                                         .rounded_full()
                                         .bg(presence_dot_color)
                                         .border_2()
@@ -215,7 +214,7 @@ impl SidebarFeature {
                                     .gap_1()
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_base()
                                             .font_medium()
                                             .text_color(if selected {
                                                 cx.theme().foreground
@@ -230,7 +229,7 @@ impl SidebarFeature {
                                     .when(!time_str.is_empty(), |el| {
                                         el.child(
                                             div()
-                                                .text_xs()
+                                                .text_sm()
                                                 .text_color(cx.theme().muted_foreground)
                                                 .child(time_str.clone()),
                                         )
@@ -244,7 +243,7 @@ impl SidebarFeature {
                                     .gap_1()
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_sm()
                                             .truncate()
                                             .flex_1()
                                             .min_w_0()

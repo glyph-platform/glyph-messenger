@@ -49,7 +49,7 @@ pub fn appearance_page(_cx: &App) -> SettingPage {
                 )
                 .item(
                     SettingItem::new(
-                        "Размер шрифта",
+                        "Масштаб интерфейса",
                         SettingField::number_input(
                             NumberFieldOptions {
                                 min: MIN_FONT as f64,
@@ -63,9 +63,9 @@ pub fn appearance_page(_cx: &App) -> SettingPage {
                                 });
                             },
                         )
-                        .default_value(16.0),
+                        .default_value(14.0),
                     )
-                    .description("Базовый размер элементов интерфейса, в пикселях.")
+                    .description("Базовый размер текста в пикселях. Элементы и отступы меняются вместе с ним.")
                     .keywords(["шрифт", "текст", "размер", "scale", "font"]),
                 ),
         )

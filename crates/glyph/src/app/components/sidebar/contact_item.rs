@@ -1,11 +1,10 @@
-﻿use glyph_core::{ContactRecord, PresenceStatus};
+use glyph_core::{ContactRecord, PresenceStatus};
 use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
+use glyph_ui::button::Button;
 use glyph_ui::menu::{ContextMenuExt, PopupMenuItem};
-use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use glyph_ui::{ActiveTheme, StyledExt, v_flex};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, img,
-    prelude::*, px, relative,
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, img, prelude::*, relative,
 };
 
 use super::{SidebarFeature, SidebarOutput};
@@ -53,7 +52,6 @@ impl SidebarFeature {
         let app_view = cx.entity().clone();
         let app_direct = app_view.clone();
         let app_secret = app_view.clone();
-        let app_profile = app_view.clone();
         let app_del = app_view.clone();
 
         div()
@@ -61,7 +59,6 @@ impl SidebarFeature {
             .context_menu(move |menu, _, _| {
                 let app_direct = app_direct.clone();
                 let app_secret = app_secret.clone();
-                let app_profile = app_profile.clone();
                 let app_del = app_del.clone();
 
                 menu.item(
@@ -80,13 +77,6 @@ impl SidebarFeature {
                         });
                     },
                 ))
-                .item(PopupMenuItem::new("Профиль контакта").icon(IconName::User).on_click(
-                    move |_, _window, cx| {
-                        app_profile.update(cx, |_this, cx| {
-                            cx.emit(SidebarOutput::StartDirectChat(peer));
-                        });
-                    },
-                ))
                 .separator()
                 .item(
                     PopupMenuItem::new("Удалить контакт").icon(IconName::Trash).on_click(
@@ -99,14 +89,17 @@ impl SidebarFeature {
                 )
             })
             .child(
-                h_flex()
-                    .id(format!("contact-card-{}", peer.fmt_short()))
+                Button::new(format!("contact-card-{}", peer))
+                    .ghost()
+                    .accessibility_label(name.clone())
                     .w_full()
+                    .h_auto()
+                    .min_h(gpui::rems(64. / 14.))
+                    .justify_start()
                     .gap_3()
-                    .p_2()
-                    .rounded(cx.theme().radius)
-                    .cursor_pointer()
-                    .hover(|h| h.bg(cx.theme().tokens.sidebar_accent))
+                    .px_3()
+                    .py_3()
+                    .rounded(cx.theme().radius_lg)
                     .on_click(cx.listener(move |_this, _, _, cx| {
                         cx.emit(SidebarOutput::StartDirectChat(peer));
                     }))
@@ -114,11 +107,12 @@ impl SidebarFeature {
                     .child(
                         div()
                             .relative()
-                            .size(px(40.))
+                            .size(gpui::rems(32. / 14.))
+                            .flex_shrink_0()
                             .child({
                                 if let Some(src) = avatar.clone() {
                                     img(src)
-                                        .size(px(40.))
+                                        .size(gpui::rems(32. / 14.))
                                         .rounded_full()
                                         .flex_shrink_0()
                                         .into_any_element()
@@ -130,20 +124,18 @@ impl SidebarFeature {
                                         .to_uppercase()
                                         .to_string();
                                     div()
-                                        .size(px(40.))
+                                        .size(gpui::rems(32. / 14.))
                                         .flex_shrink_0()
                                         .rounded_full()
-                                        .bg(cx.theme().primary.opacity(0.15))
-                                        .border_1()
-                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().muted)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .child(
                                             div()
                                                 .text_base()
-                                                .font_semibold()
-                                                .text_color(cx.theme().primary)
+                                                .font_medium()
+                                                .text_color(cx.theme().foreground)
                                                 .line_height(relative(1.0))
                                                 .child(initial),
                                         )
@@ -154,9 +146,9 @@ impl SidebarFeature {
                                 el.child(
                                     div()
                                         .absolute()
-                                        .bottom(px(0.))
-                                        .right(px(0.))
-                                        .size(px(10.))
+                                        .bottom_0()
+                                        .right_0()
+                                        .size_2()
                                         .rounded_full()
                                         .bg(presence_dot_color)
                                         .border_2()
@@ -172,7 +164,7 @@ impl SidebarFeature {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_base()
                                     .font_medium()
                                     .text_color(cx.theme().foreground)
                                     .truncate()
@@ -181,23 +173,12 @@ impl SidebarFeature {
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(cx.theme().muted_foreground)
                                     .truncate()
                                     .min_w_0()
                                     .child(subtitle),
                             ),
-                    )
-                    // Quick chat button on trailing side
-                    .child(
-                        Button::new(format!("contact-chat-btn-{}", peer.fmt_short()))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::MessageSquare)
-                            .tooltip("Открыть чат")
-                            .on_click(cx.listener(move |_this, _, _, cx| {
-                                cx.emit(SidebarOutput::StartDirectChat(peer));
-                            })),
                     ),
             )
             .into_any_element()

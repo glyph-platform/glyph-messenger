@@ -1,4 +1,5 @@
-﻿use glyph_ui::IconName;
+use glyph_ui::Button;
+use glyph_ui::IconName;
 use glyph_ui::separator::Separator;
 use glyph_ui::tooltip::Tooltip;
 use glyph_ui::{ActiveTheme, Icon, Sizable};
@@ -14,76 +15,42 @@ use crate::prefs::Preferences;
 impl GlyphApp {
     /// Renders the app navigation controls (Back, Forward, Toggle Sidebar)
     /// cleanly separated on the leading (left) side of the title bar.
-    pub fn render_nav_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_nav_controls(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let prefs = Preferences::global(cx);
-        let sidebar_collapsed = self.sidebar_collapsed;
         let is_sidebar_right = prefs.sidebar_side.is_right();
+        let sidebar_open = self.workspace_sidebar_is_open(window, cx);
         let sidebar_icon =
             if is_sidebar_right { IconName::PanelRight } else { IconName::PanelLeft };
 
         let can_back = self.can_navigate_back();
-        let btn_back = div()
-            .id("btn-nav-back")
-            .size(px(24.))
-            .rounded(px(4.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(can_back, |s| {
-                s.cursor_pointer()
-                    .text_color(cx.theme().foreground)
-                    .hover(|h| h.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.navigate_back(window, cx);
-                    }))
-            })
-            .when(!can_back, |s| s.text_color(cx.theme().muted_foreground.opacity(0.35)))
-            .tooltip(|window, cx| Tooltip::new("Назад (Alt+Left)").build(window, cx))
-            .child(Icon::new(IconName::ArrowLeft).small());
+        let btn_back = Button::new("btn-nav-back")
+            .ghost()
+            .xsmall()
+            .disabled(!can_back)
+            .icon(IconName::ArrowLeft)
+            .tooltip("Назад (Alt+Left)")
+            .on_click(cx.listener(|this, _, window, cx| this.navigate_back(window, cx)));
 
         let can_forward = self.can_navigate_forward();
-        let btn_forward = div()
-            .id("btn-nav-forward")
-            .size(px(24.))
-            .rounded(px(4.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(can_forward, |s| {
-                s.cursor_pointer()
-                    .text_color(cx.theme().foreground)
-                    .hover(|h| h.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.navigate_forward(window, cx);
-                    }))
-            })
-            .when(!can_forward, |s| s.text_color(cx.theme().muted_foreground.opacity(0.35)))
-            .tooltip(|window, cx| Tooltip::new("Вперёд (Alt+Right)").build(window, cx))
-            .child(Icon::new(IconName::ArrowRight).small());
+        let btn_forward = Button::new("btn-nav-forward")
+            .ghost()
+            .xsmall()
+            .disabled(!can_forward)
+            .icon(IconName::ArrowRight)
+            .tooltip("Вперёд (Alt+Right)")
+            .on_click(cx.listener(|this, _, window, cx| this.navigate_forward(window, cx)));
 
-        let toggle_sidebar_btn = div()
-            .id("btn-toggle-sidebar")
-            .size(px(24.))
-            .rounded(px(4.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(sidebar_collapsed, |s| s.bg(cx.theme().secondary).text_color(cx.theme().primary))
-            .when(!sidebar_collapsed, |s| s.text_color(cx.theme().muted_foreground))
-            .cursor_pointer()
-            .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
-            .tooltip(move |window, cx| {
-                Tooltip::new(if sidebar_collapsed {
-                    "Показать боковую панель (Ctrl+B)"
-                } else {
-                    "Скрыть боковую панель (Ctrl+B)"
-                })
-                .build(window, cx)
+        let toggle_sidebar_btn = Button::new("btn-toggle-sidebar")
+            .ghost()
+            .xsmall()
+            .selected(sidebar_open)
+            .icon(sidebar_icon)
+            .tooltip(if sidebar_open {
+                "Скрыть список (Ctrl+B)"
+            } else {
+                "Показать список (Ctrl+B)"
             })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_sidebar(cx);
-            }))
-            .child(Icon::new(sidebar_icon).small());
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_workspace_sidebar(window, cx)));
 
         TitleBarCapsule::new("capsule-nav-controls")
             .gap_0p5()
@@ -91,7 +58,7 @@ impl GlyphApp {
             .py_0p5()
             .child(btn_back)
             .child(btn_forward)
-            .child(Separator::vertical().h(px(14.)))
+            .child(Separator::vertical().h_3())
             .child(toggle_sidebar_btn)
             .into_any_element()
     }
@@ -116,7 +83,7 @@ impl GlyphApp {
                 .bg(cx.theme().danger)
                 .border_1()
                 .border_color(cx.theme().border)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|s| s.opacity(0.8))
                 .tooltip(|window, cx| Tooltip::new("Закрыть").build(window, cx))
                 .on_click(cx.listener(|this, _, window, _| {
@@ -134,7 +101,7 @@ impl GlyphApp {
                 .bg(cx.theme().warning)
                 .border_1()
                 .border_color(cx.theme().border)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|s| s.opacity(0.8))
                 .tooltip(|window, cx| Tooltip::new("Свернуть").build(window, cx))
                 .on_click(cx.listener(|_, _, window, _| {
@@ -148,7 +115,7 @@ impl GlyphApp {
                 .bg(cx.theme().chart_bullish)
                 .border_1()
                 .border_color(cx.theme().border)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|s| s.opacity(0.8))
                 .tooltip(move |window, cx| {
                     Tooltip::new(if is_maximized {
@@ -179,7 +146,7 @@ impl GlyphApp {
                 .items_center()
                 .justify_center()
                 .text_color(cx.theme().muted_foreground)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                 .tooltip(|window, cx| Tooltip::new("Свернуть").build(window, cx))
                 .when(is_windows, |this| this.window_control_area(WindowControlArea::Min))
@@ -196,7 +163,7 @@ impl GlyphApp {
                 .items_center()
                 .justify_center()
                 .text_color(cx.theme().muted_foreground)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                 .tooltip(move |window, cx| {
                     Tooltip::new(if is_maximized {
@@ -227,7 +194,7 @@ impl GlyphApp {
                 .items_center()
                 .justify_center()
                 .text_color(cx.theme().muted_foreground)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(|s| s.bg(cx.theme().danger).text_color(cx.theme().danger_foreground))
                 .active(|s| s.bg(cx.theme().danger_active))
                 .tooltip(|window, cx| Tooltip::new("Закрыть").build(window, cx))

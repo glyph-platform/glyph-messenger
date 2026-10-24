@@ -188,10 +188,15 @@ impl Render for GlyphApp {
                     this.store.overlay.dismiss_top_and_restore_focus(window, cx);
                     return;
                 }
+                if glyph_ui::base::active_focus_trap(window, cx).is_some() {
+                    window.dispatch_action(Box::new(glyph_ui::base::actions::Cancel), cx);
+                    return;
+                }
                 if window.has_active_dialog(cx)
                     || window.has_active_sheet(cx)
                     || window.has_focused_input(cx)
                 {
+                    cx.propagate();
                     return;
                 }
                 if !this.store.inspector_stack.is_empty() {
@@ -209,10 +214,15 @@ impl Render for GlyphApp {
                     this.store.overlay.dismiss_top_and_restore_focus(window, cx);
                     return;
                 }
+                if glyph_ui::base::active_focus_trap(window, cx).is_some() {
+                    window.dispatch_action(Box::new(glyph_ui::base::actions::Cancel), cx);
+                    return;
+                }
                 if window.has_active_dialog(cx)
                     || window.has_active_sheet(cx)
                     || window.has_focused_input(cx)
                 {
+                    cx.propagate();
                     return;
                 }
                 if !this.store.inspector_stack.is_empty() {
@@ -238,10 +248,10 @@ impl Render for GlyphApp {
                 this.dispatch(Intent::OpenNewGroup, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.dispatch(Intent::FocusSearch, window, cx);
+                this.focus_search(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                this.dispatch(Intent::ToggleSidebar, window, cx);
+                this.toggle_workspace_sidebar(window, cx);
             }))
             .on_action(cx.listener(|this, _: &NavigateBack, window, cx| {
                 this.dispatch(Intent::NavigateBack, window, cx);
@@ -271,6 +281,7 @@ impl Render for GlyphApp {
                     )),
             )
             .child(self.render_call_indicator(cx))
+            .child(self.render_shared_media_indicator(cx))
             .children(self.store.overlay.render_overlay(Some(cx.listener(|this, _, _, cx| {
                 this.store.overlay.dismiss_top(cx);
             }))))

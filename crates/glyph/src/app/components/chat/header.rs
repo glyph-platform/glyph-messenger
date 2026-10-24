@@ -1,4 +1,4 @@
-﻿use glyph_core::{ChatKind, ChatType, PresenceStatus};
+use glyph_core::{ChatKind, ChatType, PresenceStatus};
 use glyph_ui::IconName;
 use glyph_ui::avatar::Avatar;
 use glyph_ui::button::{Button, ButtonVariants};
@@ -15,7 +15,7 @@ use super::room::{ChatRoomFeature, ChatRoomIntent, ChatRoomOutput};
 use crate::app::state::format_last_seen;
 
 impl ChatRoomFeature {
-    /// Renders the standardized 52px contextual header for the active chat room.
+    /// Keeps the conversation identity and its frequent commands on one surface.
     pub fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().clone();
         let active_chat = &self.state.chat;
@@ -149,7 +149,8 @@ impl ChatRoomFeature {
         h_flex()
             .w_full()
             .flex_shrink_0()
-            .h(px(52.))
+            .min_h(gpui::rems(80. / 14.))
+            .py_3()
             .px_4()
             .items_center()
             .justify_between()
@@ -157,14 +158,18 @@ impl ChatRoomFeature {
             .border_color(cx.theme().border)
             .bg(cx.theme().background)
             .child(
-                h_flex()
-                    .id("chat-room-header-clickable")
+                Button::new("chat-room-header-clickable")
+                    .ghost()
+                    .accessibility_label(format!("Информация: {title}"))
+                    .h_auto()
+                    .px_0()
+                    .py_0()
+                    .justify_start()
                     .flex_1()
                     .min_w_0()
                     .gap_3()
                     .items_center()
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
+                    .cursor_default()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.state.chat.kind == ChatKind::Direct {
                             let peer = this.state.chat.peer.or_else(|| {
@@ -210,7 +215,7 @@ impl ChatRoomFeature {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(gpui::rems(18. / 14.))
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
                                             .truncate()
@@ -232,9 +237,10 @@ impl ChatRoomFeature {
                         let disp_video = dispatcher.clone();
                         el.child(
                             Button::new("btn-call-audio")
-                                .ghost()
-                                .small()
+                                .outline()
+                                .pill()
                                 .icon(IconName::Phone)
+                                .label("Звонок")
                                 .tooltip("Аудиозвонок (Ctrl+Shift+E)")
                                 .on_click(
                                     disp_call.on_click(ChatRoomIntent::StartCall { video: false }),
@@ -251,6 +257,23 @@ impl ChatRoomFeature {
                                 ),
                         )
                     })
+                    .child(
+                        Button::new("btn-chat-media")
+                            .outline()
+                            .pill()
+                            .label("Медиа")
+                            .tooltip("Общие медиафайлы")
+                            .on_click({
+                                let view = view.clone();
+                                move |_, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        cx.emit(ChatRoomOutput::OpenSharedMedia(
+                                            this.state.chat.id,
+                                        ));
+                                    });
+                                }
+                            }),
+                    )
                     .child(
                         Button::new("btn-chat-options")
                             .ghost()
@@ -308,6 +331,19 @@ impl ChatRoomFeature {
                                                     cid_str.clone(),
                                                 ));
                                                 window.push_notification("ID чата скопирован", cx);
+                                            }),
+                                    );
+
+                                    let v_media = view.clone();
+                                    m = m.item(
+                                        PopupMenuItem::new("Общие медиафайлы")
+                                            .icon(IconName::Image)
+                                            .on_click(move |_, _, cx| {
+                                                v_media.update(cx, |this, cx| {
+                                                    cx.emit(ChatRoomOutput::OpenSharedMedia(
+                                                        this.state.chat.id,
+                                                    ));
+                                                });
                                             }),
                                     );
 

@@ -5,10 +5,7 @@ use gpui::{
     SharedString, StyleRefinement, Styled, Window, prelude::*,
 };
 
-/// A styled capsule container for the window title bar.
-///
-/// Provides the rounded pill shape, theme-aware sidebar token background,
-/// border, subtle shadow, and centered flex layout.
+/// A quiet command or status group within the window chrome.
 #[derive(IntoElement)]
 pub struct TitleBarCapsule {
     id: ElementId,
@@ -61,10 +58,7 @@ impl RenderOnce for TitleBarCapsule {
             .gap_1()
             .px_2p5()
             .py_1()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().tokens.sidebar.opacity(0.85))
-            .border_1()
-            .border_color(cx.theme().border.opacity(0.45))
+            .rounded(cx.theme().radius_sm)
             .when(self.cursor_pointer, |this| {
                 this.cursor_pointer().hover(|s| s.bg(cx.theme().secondary_hover))
             })

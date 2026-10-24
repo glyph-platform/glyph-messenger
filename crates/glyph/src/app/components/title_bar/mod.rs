@@ -1,16 +1,15 @@
-﻿pub mod capsule;
+pub mod capsule;
 pub mod sync_status;
 pub mod updater_badge;
 pub mod window_controls;
 
 pub use capsule::TitleBarCapsule;
 
-use glyph_ui::IconName;
 use glyph_ui::base::InteractiveElementExt;
-use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex};
+use glyph_ui::{ActiveTheme, StyledExt, h_flex};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, WindowControlArea,
-    div, prelude::*, px,
+    div, prelude::*,
 };
 
 use crate::app::state::GlyphApp;
@@ -36,7 +35,7 @@ impl GlyphApp {
         };
 
         // 1. Navigation controls (Back, Forward, Toggle Sidebar)
-        let nav_controls = self.render_nav_controls(cx);
+        let nav_controls = self.render_nav_controls(window, cx);
 
         // 2. Sync Status Capsule
         let sync_capsule = self.render_sync_capsule(cx);
@@ -45,13 +44,9 @@ impl GlyphApp {
         let update_badge = self.render_updater_badge(cx);
 
         // 4. Brand element
-        let brand_element = h_flex()
-            .id("titlebar-brand")
-            .gap_1_5()
-            .items_center()
-            .child(Icon::new(IconName::Shield).small().text_color(cx.theme().primary))
-            .child(
-                div().text_xs().font_semibold().text_color(cx.theme().foreground).child("Glyph"),
+        let brand_element =
+            h_flex().id("titlebar-brand").gap_1_5().items_center().child(
+                div().text_sm().font_medium().text_color(cx.theme().foreground).child("Glyph"),
             );
 
         // Left area:
@@ -69,7 +64,7 @@ impl GlyphApp {
             let window_controls = self.render_window_controls(window, cx);
             left_area = left_area
                 .child(window_controls)
-                .child(glyph_ui::separator::Separator::vertical().h(px(14.)))
+                .child(glyph_ui::separator::Separator::vertical().h_3())
                 .child(brand_element)
                 .child(nav_controls);
         } else {
@@ -91,11 +86,11 @@ impl GlyphApp {
             .when_some(active_title, |el, title| {
                 el.child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .font_medium()
                         .text_color(cx.theme().muted_foreground)
                         .truncate()
-                        .max_w(px(320.))
+                        .max_w_80()
                         .child(title),
                 )
             });
@@ -122,7 +117,7 @@ impl GlyphApp {
         h_flex()
             .id("app-title-bar")
             .w_full()
-            .h(px(40.))
+            .h(gpui::rems(32. / 14.))
             .items_center()
             .justify_between()
             .bg(cx.theme().tokens.sidebar)

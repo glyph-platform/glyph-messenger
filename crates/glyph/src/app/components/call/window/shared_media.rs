@@ -23,6 +23,10 @@ impl CallView {
             format!("{:02}:{:02}", position_ms / 60_000, (position_ms / 1_000) % 60);
         let name = sync.name.clone();
         let hash = sync.blob_hash.0;
+        let playlist = sync.playlist.clone();
+        let playlist_index = sync.playlist_index;
+        let toggle_name = name.clone();
+        let toggle_playlist = playlist.clone();
 
         h_flex()
             .w_full()
@@ -55,15 +59,19 @@ impl CallView {
                         let _ = cmd.try_send(AppCommand::ControlCallMedia {
                             action,
                             blob_hash: hash,
-                            name: name.clone(),
+                            name: toggle_name.clone(),
                             position_ms,
+                            playlist: toggle_playlist.clone(),
+                            playlist_index,
                         });
                     }),
             )
             .when(matches!(phase, CallPhase::Active { .. }), |el| {
                 let cmd = model.commands.clone();
-                let hash = sync.blob_hash.0;
-                let name = sync.name.clone();
+                let hash = hash;
+                let name = name.clone();
+                let playlist = playlist.clone();
+                let playlist_index = playlist_index;
                 el.child(Button::new("shared-media-back").outline().label("−10 с").on_click(
                     move |_, _, _| {
                         let _ = cmd.try_send(AppCommand::ControlCallMedia {
@@ -71,14 +79,18 @@ impl CallView {
                             blob_hash: hash,
                             name: name.clone(),
                             position_ms: position_ms.saturating_sub(10_000),
+                            playlist: playlist.clone(),
+                            playlist_index,
                         });
                     },
                 ))
             })
             .when(matches!(phase, CallPhase::Active { .. }), |el| {
                 let cmd = model.commands.clone();
-                let hash = sync.blob_hash.0;
-                let name = sync.name.clone();
+                let hash = hash;
+                let name = name.clone();
+                let playlist = playlist.clone();
+                let playlist_index = playlist_index;
                 el.child(Button::new("shared-media-forward").outline().label("+10 с").on_click(
                     move |_, _, _| {
                         let _ = cmd.try_send(AppCommand::ControlCallMedia {
@@ -86,9 +98,54 @@ impl CallView {
                             blob_hash: hash,
                             name: name.clone(),
                             position_ms: position_ms.saturating_add(10_000),
+                            playlist: playlist.clone(),
+                            playlist_index,
                         });
                     },
                 ))
+            })
+            .when(sync.playlist_index > 0, |el| {
+                let cmd = model.commands.clone();
+                let playlist = playlist.clone();
+                let index = playlist_index - 1;
+                el.child(
+                    Button::new("shared-media-previous-track")
+                        .outline()
+                        .label("Предыдущая")
+                        .on_click(move |_, _, _| {
+                            if let Some(track) = playlist.get(index as usize) {
+                                let _ = cmd.try_send(AppCommand::ControlCallMedia {
+                                    action: CallMediaAction::Play,
+                                    blob_hash: track.blob_hash.0,
+                                    name: track.name.clone(),
+                                    position_ms: 0,
+                                    playlist: playlist.clone(),
+                                    playlist_index: index,
+                                });
+                            }
+                        }),
+                )
+            })
+            .when((playlist_index as usize) + 1 < playlist.len(), |el| {
+                let cmd = model.commands.clone();
+                let playlist = playlist.clone();
+                let index = playlist_index + 1;
+                el.child(
+                    Button::new("shared-media-next-track").outline().label("Следующая").on_click(
+                        move |_, _, _| {
+                            if let Some(track) = playlist.get(index as usize) {
+                                let _ = cmd.try_send(AppCommand::ControlCallMedia {
+                                    action: CallMediaAction::Play,
+                                    blob_hash: track.blob_hash.0,
+                                    name: track.name.clone(),
+                                    position_ms: 0,
+                                    playlist: playlist.clone(),
+                                    playlist_index: index,
+                                });
+                            }
+                        },
+                    ),
+                )
             })
             .when(model.shared_media_error.is_some(), |el| {
                 el.child(

@@ -1,5 +1,5 @@
 use glyph_ui::ActiveTheme;
-use gpui::{App, ParentElement, Styled, div, px};
+use gpui::{App, ParentElement, Styled, div};
 
 use super::capsule::TitleBarCapsule;
 use crate::app::state::GlyphApp;
@@ -33,9 +33,8 @@ impl GlyphApp {
             .gap_1_5()
             .px_2()
             .py_1()
-            .cursor_pointer()
             .tooltip(sync_tooltip)
-            .child(div().size(px(6.)).rounded_full().bg(sync_color))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(sync_label))
+            .child(div().size_1p5().rounded_full().bg(sync_color))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(sync_label))
     }
 }

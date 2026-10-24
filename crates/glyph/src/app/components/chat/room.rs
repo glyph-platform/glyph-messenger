@@ -57,6 +57,7 @@ pub enum ChatRoomIntent {
     MediaReady { hash: [u8; 32], path: PathBuf },
     ScrollToEnd,
     SendMessage,
+    SendAccepted { chat_id: ChatId, text: String, attachment: Option<PathBuf> },
     PickMedia,
     StartCall { video: bool },
     OpenPeerProfile,
@@ -72,6 +73,7 @@ pub enum ChatRoomOutput {
     StartSecretChat(EndpointId),
     OpenPeerProfile(EndpointId),
     OpenGroupInfo(ChatId),
+    OpenSharedMedia(ChatId),
     DeleteChat(ChatId),
 }
 
@@ -106,12 +108,16 @@ impl ChatRoomFeature {
         let placeholder = if chat.chat_type == ChatType::P2PSecret {
             "Секретный P2P чат (сообщения не сохраняются на сервере)…"
         } else {
-            "Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)"
+            "Напишите сообщение…"
         };
         let composer = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&scroller, |_this, _state, cx| cx.notify()));
+        subscriptions.push(cx.observe(&composer, |_this, _state, cx| cx.notify()));
+        let composer_focus = composer.read(cx).focus_handle(cx);
+        subscriptions.push(cx.on_focus_in(&composer_focus, window, |_this, _window, cx| cx.notify()));
+        subscriptions.push(cx.on_focus_out(&composer_focus, window, |_this, _event, _window, cx| cx.notify()));
         subscriptions.push(cx.subscribe_in(
             &composer,
             window,
@@ -264,14 +270,24 @@ impl MviComponent for ChatRoomFeature {
                 });
             }
             ChatRoomIntent::SendMessage => {
-                let text = self.composer.read(cx).value().trim().to_string();
-                let attachment = self.state.pending_attachment.take();
-                if !text.is_empty() || attachment.is_some() {
+                let text = self.composer.read(cx).value().to_string();
+                let attachment = self.state.pending_attachment.clone();
+                if !text.trim().is_empty() || attachment.is_some() {
                     let chat_id = self.state.chat.id;
-                    self.composer.update(cx, |c, cx| {
-                        c.set_value("", _window, cx);
-                    });
                     cx.emit(ChatRoomOutput::SendMessage { chat_id, text, attachment });
+                }
+            }
+            ChatRoomIntent::SendAccepted { chat_id, text, attachment } => {
+                if self.state.chat.id == chat_id {
+                    if self.composer.read(cx).value().as_ref() == text.as_str() {
+                        self.composer.update(cx, |c, cx| {
+                            c.set_value("", _window, cx);
+                        });
+                    }
+                    if self.state.pending_attachment == attachment {
+                        self.state.pending_attachment = None;
+                    }
+                    self.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
                     cx.notify();
                 }
             }
@@ -300,18 +316,13 @@ impl MviComponent for ChatRoomFeature {
 }
 
 impl Render for ChatRoomFeature {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.state.messages.is_empty();
         let is_cloud = self.state.chat.chat_type.is_cloud();
         let is_server_disconnected = !matches!(self.state.sync_status, SyncState::Connected);
-        let has_failed_message = self
-            .state
-            .messages
-            .iter()
-            .any(|m| m.outgoing && m.status == glyph_core::MessageStatus::Failed);
-        let show_server_banner = is_cloud && (is_server_disconnected || has_failed_message);
+        let show_server_banner = is_cloud && is_server_disconnected;
         let header = self.render_header(cx);
-        let composer = self.render_composer(cx);
+        let composer = self.render_composer(window, cx);
 
         let messages = Rc::new(self.state.messages.clone());
         let contacts = Rc::new(self.state.contacts.clone());
@@ -466,13 +477,13 @@ impl ChatRoomFeature {
                     .gap_2()
                     .items_center()
                     .min_w_0()
-                    .child(Icon::new(IconName::CircleAlert).small().text_color(cx.theme().warning))
+                    .child(Icon::new(IconName::CircleAlert).small().text_color(cx.theme().warning_text))
                     .child(
                         div()
                             .text_xs()
                             .font_medium()
-                            .text_color(cx.theme().warning)
-                            .child("Сервер отключен — доставить сообщение невозможно."),
+                            .text_color(cx.theme().warning_text)
+                            .child("Нет соединения с сервером"),
                     ),
             )
             .when(is_direct, |el| {
