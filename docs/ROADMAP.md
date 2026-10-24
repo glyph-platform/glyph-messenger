@@ -1,5 +1,7 @@
 # Glyph Engineering & Product Roadmap: From Native Prototype to Enterprise-Grade Secure Desktop Messenger
 
+> **Enterprise audit, 2026-10-23: NO-GO.** Прежние Product Phase 1–5 и их идеи сохранены ниже. Их проценты/галочки описывают наличие функций, а не доказанную безопасность, надежность или Enterprise-готовность. Новые обязательные приоритеты, зависимости и критерии приемки заданы в [Enterprise Transformation E1–E3](#enterprise-transformation-e1e3--2026-10-23). При конфликте очередности действует дополнение E1–E3. Доказательства и AS-IS → TO-BE: [архитектурный аудит](ENTERPRISE_ARCHITECTURE_AUDIT_2026-10-23.md).
+
 > **Document Status**: Production Architecture & Strategic Roadmap  
 > **Current Revision**: October 2026 (Updated to reflect active implementation progress across Phases 1, 3, 4, and 5)  
 > **Authors**: Chief Product Officer (CPO) & Principal Systems Architect  
@@ -31,6 +33,8 @@ flowchart LR
 
 ### Executive Status Dashboard (Current Implementation State)
 
+> **Уточнение аудита:** исторический статус реализации продукта. Проценты не пересчитываются без evidence-based inventory. В частности, StoreEvent не завершает SSOT, наличие OpenMLS не закрывает plaintext fallback/identity binding, а работающий updater не доказывает подпись/атомарность/rollback. Актуальный Enterprise gate — BLOCKED до E1–E3; старые показатели производительности — цели до воспроизводимых измерений.
+
 | Phase | Strategic Domain | Status | Completion | Key Accomplishments to Date |
 |---|---|:---:|:---:|---|
 | **Phase 1** | Foundation & Core UX Hardening | 🟡 In Progress | **75%** | Standardized 52px header baseline across all panels; OS platform window chrome isolation (macOS traffic lights vs Windows CSD/DWM); migration to `gpui-transit`; bounded `SlotNavigator` LRU chat caching; modal `OverlayNavigator` with focus restoration; 3rd column `StackNavigator` inspector; reactive `redb` SSOT via `StoreEvent`. |
@@ -57,6 +61,8 @@ flowchart LR
 ## 2. Core Epics & Feature Breakdown
 
 ### Epic 1.1: Unified Design System & Semantic Tokenization
+
+> **Enterprise correction:** идею `redb` SSOT сохранить. Завершить ее через query ports, post-commit invalidation и lag recovery (E1.6/E2.2), удалив двойную мутацию постоянных данных через AppEvent/StoreEvent. Статус ниже отражает реализованный broadcaster, а не завершенность этого контракта.
 - [x] **Header & Titlebar Baseline** `[IMPLEMENTED - Commits 55b1fa0, 6044bae]`:
   - Enforced a strict 52px height baseline for contextual headers across Chat Room, Settings, and Inspector.
   - Implemented dynamic platform chrome isolation in `crates/glyph/src/app/components/title_bar/`: macOS-native left-aligned traffic lights with window drag regions vs Windows 11 Fluent right-aligned Minimize/Maximize/Close buttons obeying system DPI scaling and custom double-click zoom.
@@ -643,6 +649,8 @@ impl AdaptiveJitterBuffer {
 ## 2. Core Epics & Feature Breakdown
 
 ### Epic 4.1: Production-Grade MLS (RFC 9420) Group Protocol
+
+> **Enterprise correction:** наличие OpenMLS engine подтверждено; production-grade интеграция еще не доказана. Сначала E1.1/E1.2/E1.3 и E2.3/E2.4: запрет plaintext downgrade, authorization, authenticated author, crash-safe crypto state. «100 messages / 24 hours» — политика self-update, не самостоятельная гарантия FS/PCS. Legacy MLS migration с удалением source после игнорируемой ошибки — отдельный E1.8 blocker.
 - [x] **OpenMLS Engine Core** `[IMPLEMENTED - crates/glyph-crypto/src/mls.rs]`:
   - Embedded OpenMLS (RFC 9420) engine with persistent storage backed by `redb` (`mls.redb`).
   - Standardized on ciphersuite `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`.
@@ -668,6 +676,8 @@ impl AdaptiveJitterBuffer {
   - Immediate visual alerts when a contact’s identity key changes (e.g., new device re-registration), suspending outbound messaging until explicitly verified.
 
 ### Epic 4.4: Ephemeral Messaging & Cryptographic Shredding
+
+> **Enterprise correction:** сохранить TTL/tombstones и сокращение времени жизни secrets, пересмотреть обещания гарантированного shredding. Multi-pass overwrite redb и zeroize не доказывают удаления копий в SSD/snapshots/backups/UI. E3.5 вводит DEK lifecycle, retention и проверяемую процедуру sanitization с явно указанными границами.
 - [ ] **Time-To-Live (TTL) Message Engine** `[PLANNED]`:
   - Per-chat configurable burn timers (30 seconds, 5 minutes, 1 hour, 24 hours, 7 days).
   - Countdown timers rendered on message bubbles with sub-second accuracy.
@@ -808,6 +818,8 @@ impl EphemeralTombstone {
   - Type-safe JSON-RPC 2.0 / Cap'n Proto control interface enabling external scripting (e.g., `glyph-cli send --chat "DevOps" "Deployment succeeded"`).
 
 ### Epic 5.4: Universal Packaging, CI Automation & Auto-Updates
+
+> **Enterprise correction:** transport/download/checksum/staging/manifest mechanics реализованы. Издатель full archive еще не проверяется независимой подписью; bundle install/rollback не транзакционны; release workflow не зависит от CI. Поэтому статусы ниже не закрывают E1.4/E2.6/E3.4. Подписи full archives обязательны до delta optimization. Целевую one-shot installer модель из `UPDATER_ARCHITECTURE.md` сохранить и дополнить journal + boot acknowledgement.
 - [x] **Full Archive In-App Auto-Updater** `[IMPLEMENTED - Commits 41029f6, ba9d338]`:
   - Robust updater engine in `crates/glyph/src/updater.rs` communicating with `glyph-messenger/glyph-release` GitHub API.
   - Background update checker, download progress tracker, and ZIP/tar.gz extraction.
@@ -935,6 +947,8 @@ pub struct IpcResponse {
 
 # Verification, Testing & QA Strategy
 
+> **Уточнение evidence:** fmt/clippy/nextest/doctests и реальные QUIC/redb tests присутствуют. Continuous fuzz, chaos и полная UI integration coverage ниже — **PLANNED / NOT VERIFIED**, пока не появятся исполняемые targets/jobs и результаты. Live GitHub test должен быть отделен от deterministic suite. Аудит 2026-10-23 исполнил 31 тест protocol/store/crypto; это не полный workspace прогон и не доказательство Enterprise gate.
+
 Every phase of the Glyph Roadmap is backed by a continuous automated quality assurance pipeline:
 
 ```mermaid
@@ -965,6 +979,103 @@ flowchart TD
 
 # Conclusion & Strategic Outlook
 
+> **Пересмотр приоритета:** прежняя продуктовая перспектива сохранена далее как исходный замысел. Ближайшая очередь теперь E1 Critical, затем E2 correctness/modularity и E3 эксплуатационная приемка. Virtualized sidebar, threads, FTS, Wasm и delta остаются в backlog, но не опережают устранение утечек, потерь подтвержденных сообщений и рисков обновления.
+
 By executing this 5-phase roadmap, **Glyph** is rapidly transitioning from a promising native Rust prototype into a **gold-standard desktop secure communications platform**. 
 
 With critical foundations in Phase 1 (MVI navigation, 52px baseline, reactive store), Phase 3 (full native VoIP calling, WASAPI audio engine, 48 kHz Opus pipeline, screen sharing, and relay failover), Phase 4 (OpenMLS RFC 9420 group engine), and Phase 5 (safe in-app auto-updater and CI release pipelines) already operational, the team's immediate focus turns to **virtualizing the sidebar with `uniform_list`**, followed by **Phase 2 contextual messaging and local full-text search**.
+
+---
+
+<a id="enterprise-transformation-e1e3--2026-10-23"></a>
+
+# Enterprise Transformation E1–E3 — 2026-10-23
+
+Это дополнение меняет порядок исполнения, критерии готовности и архитектурные требования, сохраняя Product Phase 1–5 выше. Основание: [аудит текущего кода](ENTERPRISE_ARCHITECTURE_AUDIT_2026-10-23.md). Срез — HEAD `8be0a0e` плюс dirty working tree; runtime-код этим обновлением не исправляется. Все E1–E3 implementation tickets имеют статус **PLANNED**, пока не представлены перечисленные доказательства.
+
+**Обязательная целевая архитектура:** capability-oriented modular monolith на desktop; domain/application ports без GPUI/redb/iroh в доменных контрактах; supervised delivery workers; coherent durable MLS/inbox/outbox; server с resource authorization, stateless gateways и HA stateful storage. Client `redb`, OpenMLS, QUIC, Cap'n Proto и pure MVI сохраняются. Новые сетевые микросервисы и брокер требуют отдельного измеренного основания. Размер файла или количество crates не являются приемкой изоляции.
+
+## Сопоставление прежних идей и новых требований
+
+| Прежний пункт | Решение аудита | Новая очередь/условие |
+|---|---|---|
+| Product P1 / Epic 1.1, `DATA_ARCHITECTURE.md`: local-first SSOT/CQRS | **Сохранить и завершить.** Убрать дублирующие persistent updates, sync I/O UI, обеспечить versioned queries/lag resync | E1.6 → E2.1/E2.2 |
+| Product P1 / Epic 1.2: virtualization, bounded SlotNavigator | **Сохранить.** Применять после correctness; performance измерять на объявленном dataset/hardware | E2.2; performance gate E3.6 |
+| Product P1: 52px/120 FPS/<75 MB | **Уточнить.** Дизайн-baseline не заменяет semantic tokens/zoom; FPS/RSS — hypotheses, не проверенные гарантии | Отдельная UI/performance приемка после E1 |
+| Product P2: threads, FTS, reactions, polls, waveform | **Сохранить в backlog.** Сначала safe delivery и query contracts; FTS — производная локальная проекция с privacy/retention | После E2.2/E2.3/E2.4, затем отдельные product releases |
+| Product P3: media crate, relay supervisor, state machine | **Сохранить и усилить.** Ready только после media initialization; bounded tasks, faults, join, latency budgets | E1.5/E1.7 → E2.5 → E3.6 |
+| Product P4: OpenMLS engine, KeyPackage lifecycle | **Сохранить.** Нельзя считать E2EE обеспеченной при plaintext cloud fallback; author/credential binding обязателен | E1.1/E1.2 → E2.3/E2.4 |
+| Product P4: SAS, multi-device sync, web of trust | **Отложить до корректных identity/revocation и recovery.** Device authorization предшествует replica sync | E2.4 → E3.3, затем product multi-device |
+| Product P4: automatic ratchet / PCS | **Пересмотреть гарантию.** Политика update + доставка/применение commit + epochs/revocation + тесты | E2.3/E2.4 |
+| Product P4: TTL, zeroize, multipass disk shredding | **Пересмотреть.** Не обещать уничтожение всех копий overwrite; определить DEK/backup/retention и limits | E3.5 |
+| Product P4: Air-Gapped & Zero-Telemetry Default | **Сохранить zero external egress.** Добавить локальную диагностику и policy-controlled on-prem OTel/audit без plaintext/keys | E1.9 → E3.2 |
+| Product P5 / Epic 5.4: full archive updater/manifest | **Сохранить примитивы; отклонить статус Enterprise-safe.** Подпись издателя, atomic bundle/recovery отсутствуют | E1.4 → E2.6 → E3.4 |
+| `UPDATER_ARCHITECTURE.md`: one-shot agent, streaming I/O | **Принять как основу TO-BE.** Добавить durable journal, version directories, boot ack, compatible rollback | E2.6 |
+| `UPDATER_ARCHITECTURE.md`: RSS <2 MB, working set trim/resident agent | **Отложить.** Сначала correctness и bounded allocations; trimming не доказывает memory budget | Только после measured need |
+| Product P5: Wasm/cards/guest SDK, delta updates | **Отложить.** Sandbox/updates создают дополнительные trust boundaries | После E3 security/recovery gates |
+| Product P5: headless daemon/IPC | **Частично перенести.** Headless application runtime полезен для изоляции и тестов; публичный IPC требует ACL/auth/versioning | E2.1/E2.5; SDK позже |
+| QA: nextest, fuzz, chaos, UI tests | **Сохранить, исправить статус.** Nextest существует; fuzz/chaos/UI полноту не объявлять выполненной без jobs/artifacts | E1.10 → E2.7 → E3.6 |
+
+## Phase 1 / E1: Quick Wins / Critical
+
+**Цель:** закрыть известные пути нарушения confidentiality/integrity/durability; обеспечить безопасный отказ. Сначала локальные исправления и regression tests, затем более глубокая переработка E2. Большие функции продукта не должны обходить этот gate. Ответственные указаны ролями; перед началом назначить конкретных владельцев.
+
+| ID / priority | Изменение | Владелец | Зависимость | Доказательство приемки |
+|---|---|---|---|---|
+| E1.1 / P0 | Удалить cloud plaintext fallback и generic Chat decode из `ciphertext`; отдельный encrypted application type | Crypto + Messaging | Нет | Без MLS application send fail closed/pending, сервер не получает plaintext; негативный тест production send path |
+| E1.2 / P0 | Deny-by-default chat read/write/subscribe; привязать signer к transport principal; ownership KeyUpload; убрать глобальный fanout | Security + Server | Нет | Посторонний device не читает/пишет/подписывается на чужой chat; не пополняет чужой inventory; single-tenant chat ACL тоже проверен |
+| E1.3 / P0 | Не двигать applied cursor до commit; не слать receipt при failed insert; повторять ACK для duplicate; не удалять outbox на enqueue | Messaging + Storage | E1.1, параллельно E1.2 | Disk-full/commit-failure/потеря ACK/reconnect не дают ложный Delivered и пропуск seq; временное безопасное ограничение доставки явно обозначено |
+| E1.4 / P0 | Release promotion только после CI на точном SHA; `LATEST` последним; fail closed на неподписанном manifest; до готовности installer не применять небезопасную in-place установку | Release Engineering | Нет | Failing CI/invalid signature/expired manifest не меняют published/active release; retry не clobber/delete существующий published release |
+| E1.5 / P0 | Разорвать events→reply цикл; обязательные request deadlines; lifecycle control не зависит от UI queue | Networking | Нет | Full-channel + failed DM send завершается типизированной ошибкой; shutdown не зависает в этом сценарии |
+| E1.6 / P1 | Lagged store bridge восстанавливается snapshot; обработать command queue Full/Closed вместо `let _ = try_send` | Desktop + Storage | Нет | >1024 invalidations/медленный UI не убивают подписку; draft сохраняется при отказе приема команды |
+| E1.7 / P1 | Admission/byte budgets до spawn; read/write/handshake deadlines, upload quotas; hash verification blobs, ACK после durable write | Server + Networking | E1.2 для scoped quotas | Flood/slow streams и bogus hash отклоняются без unbounded tasks/RAM/disk; legacy raw fallback не выдает подмененные bytes |
+| E1.8 / P0 для legacy upgrade | Не удалять legacy MLS source до successful commit/reopen verification; фиксировать migration failure | Crypto + Storage | Нет | Read/parse/insert/commit failure сохраняет source, повтор миграции безопасен, crash не теряет ключи |
+| E1.9 / P1 | Базовые JSON error logs/operation IDs; config validation без silent default security policy; корректный SIGTERM/Ctrl-C и tracked shutdown | Platform + SRE | E1.5 | Corrupt config не запускает insecure default; shutdown под нагрузкой ограничен deadline и оставляет recoverable work; ошибки имеют code/context |
+| E1.10 / P1 | Негативные regression tests P0, deterministic release-source fixtures; SCA/secret scan/native inventory; pin Rust/actions/native digests и `--locked` | QA + Security + Release | Параллельно исправлениям, до promotion E1.4 | Один exact-SHA quality graph блокирует release; native binaries проверены по digest; build inputs закреплены; live GitHub smoke отделен; результаты приложены |
+
+**Gate E1:** выполнены перечисленные P0, включая legacy upgrade при поддержке старых данных, и обязательные E1.9/E1.10: validated config, shutdown по deadline, security/regression/build-input gates; client/server отрицательные authZ/E2EE/durability тесты проходят; ограничения временной реализации явно заданы. Запрет unsafe install снимается только после подписанного manifest и проверяемого recoverable installer, а не после добавления checkbox. E1 дает контролируемую основу для E2 и не означает Enterprise GA.
+
+## Phase 2 / E2: Core Refactoring
+
+**Цель:** заменить общие области отказа и неявные договоренности исполняемыми границами. Работу вести вертикальными slices; старые adapters заменять после contract/recovery tests, не через одновременное переписывание всего приложения.
+
+| ID | Изменение | Владелец | Зависимость | Доказательство приемки |
+|---|---|---|---|---|
+| E2.1 | Выделить domain/application ports и capability crates: identity, messaging, delivery, calls/media, attachments; app shell только композиция; headless runtime | Architecture + Feature owners | E1.1/E1.2/E1.5 | Domain тестируется без GPUI/iroh/redb; acyclic dependency rules проверяются CI; UI не имеет writer repository |
+| E2.2 | Read-only query ports, paged/versioned snapshots; ephemeral/persistent state разделены; убрать AppEvent payload как второй источник постоянных данных | Desktop + Storage | E1.6, E2.1 | Lag/resnapshot, navigation cache и large history не расходятся с БД; DB I/O вне UI/render; feature changes не требуют root god-object edits |
+| E2.3 | Coherent MessageUnitOfWork: MLS transition + immutable ciphertext + inbox/outbox + status + applied cursor; durable operation IDs и attempt FSM/CAS | Messaging + Crypto + Storage | E1.3/E1.8, E2.1 | Crash в каждой durable точке → restart без потерянного committed intent/epoch; retry не создает второй эффект; старый timeout не понижает Delivered/Read |
+| E2.4 | Authenticated MLS author/group/epoch, credential↔device binding; KeyStore OS protection, secure backup; scoped membership/roles/policy contracts | Security + Crypto | E1.2, E2.1/E2.3 | Untrusted server не меняет показываемого автора; чужой package отвергается; revoked device лишается новых операций/последующих MLS epochs после removal/rekey, ранее полученные secrets не отзываются; backup restore проверен |
+| E2.5 | Delivery/Media supervisors, CancellationToken + TaskTracker; bounded peer workers; backoff+jitter/retry budget/circuit breaker; Ready/Degraded/Failed media | Platform + Networking + Media | E1.5/E1.7/E1.9, E2.1/E2.3 | Fair progress при offline peer/slow blobs; stop→join без zombie FFmpeg/audio/tasks; faults видимы; local offline pending сохраняется |
+| E2.6a | Зафиксировать schema version, compatibility ADR и backup/restore contract до реализации installer rollback | Storage + Release | E1.8, E2.1/E2.3 | Для каждой поддерживаемой пары binary/schema определены upgrade/downgrade и recovery; необратимые шаги явно запрещают несовместимый rollback |
+| E2.6 | One-shot installer: verified version directory, durable journal, quiesce, switch, boot ack, compatible rollback; `ReleaseSource/Verifier/InstallBackend/ProcessLauncher` ports | Release Engineering | E1.4/E1.8/E1.9, E2.6a | Production installer в child-process fixture: kill на каждом шаге, partial DLL, failed boot, rerun, rollback; previous version GC только после boot ack |
+| E2.7 | Versioned schema/config, migration checksum/journal/lock; contract N/N−1; integration/fault-injection suite и реальные external dependencies | Storage + QA | E2.3/E2.6 | Upgrade/restart повторяемы, corrupt source сохраняется; downgrade только в schema compatibility window; deterministic tests без external live API |
+| E2.8 | Server storage ports + ADR HA topology, chat routing/partition order, retention/quotas; PostgreSQL schema и transactional delivery/audit outbox | Server + SRE | E1.2/E1.7, E2.1/E2.3 | Integration на реальном PostgreSQL; unique operation IDs, seq+save в одной transaction; gateway restart не теряет durable state |
+
+**Обязательные ADR:** threat model/trust boundaries; MLS transaction/recovery across stores; ACK/receipt semantics; authorization/membership versioning; server HA/durability topology; installer/schema compatibility; telemetry/privacy/retention. Каждый ADR содержит отвергнутые варианты и тест, доказывающий выбранный инвариант.
+
+**Gate E2:** recovery/contract suites проходят на production paths. Нельзя объявлять атомарность между существующими `glyph.redb`/`mls.redb` одной оберткой: либо transaction-aware единый storage provider, либо проверенный durable journal/recovery protocol. Не вводить сетевой брокер до измерения необходимости.
+
+## Phase 3 / E3: Enterprise Hardening
+
+**Цель:** доказать эксплуатационные свойства и внедрить контроль изменений/доступа. Это приемка системы с инфраструктурой, а не только библиотеки.
+
+| ID | Изменение | Владелец | Зависимость | Доказательство приемки |
+|---|---|---|---|---|
+| E3.1 | HA PostgreSQL с нужным commit guarantee; object storage; stateless gateways/worker partitions; IaC/probes/resources/draining/failure domains | SRE + Server | E2.8/E2.5/E2.7 | Failover одного узла не теряет подтвержденные записи в заявленной модели; restart/scaling тестирует порядок и dedup; measured RTO/RPO |
+| E3.2 | OTel traces+metrics+JSON logs, versioned QUIC carrier; startup/readiness/liveness; transactional audit outbox → protected sink; redaction/retention/on-prem policy | SRE + Security | E1.9, E2.3/E2.5/E2.8 | Один operation прослеживается через client/server/workers; queue lag/error alerts; нет plaintext/keys/PII leakage; audit sink outage имеет bounded durable policy |
+| E3.3 | Enterprise enrollment/SSO bindings, RBAC+ABAC, device attestation policy где требуется, revoke/rotate, service identities/POLP | Security + Identity | E2.4/E3.1 | Role/action/resource matrix, revoke propagation deadline, compromised device exercise; admin plane не доступна public principal |
+| E3.4 | Pin Rust/actions/native digests, `--locked`; SBOM/provenance/signing/rotation; scoped credentials; immutable artifact promotion и platform upgrade matrix | Release + Security | E2.6/E2.7 | Clean repeatable build inputs; advisories/license/security gates; key rotation/revocation + anti-rollback/freeze tests; signed full archives |
+| E3.5 | Encrypted backup/restore, retention/DEK destruction, client data policy и DR runbooks; отдельные disaster RPO/RTO | Storage + Security + SRE | E2.4/E2.7/E3.1 | Restore из реального backup на чистом окружении; key loss/revocation/retention проверены; границы erase и backups документированы |
+| E3.6 | Fuzz targets+corpus/jobs; chaos/load/soak при объявленном workload; supported OS/media/UI matrix; независимый security review | QA + SRE + Security | E2/E3.1–E3.5 | Executable results/bench artifacts, alert/recovery evidence; нагрузка N/2N, slow consumers, partition, disk full, SIGTERM, dependency outage |
+
+**Gate E3 / Enterprise GA:** утверждены workload/SLO/error budgets; нет открытых P0/P1 без формального ограниченного принятия риска; имеются повторяемые security/recovery/platform evidence и владельцы эксплуатации. Наличие OpenMLS, Kubernetes, OTel или SAST по отдельности этого gate не закрывает.
+
+## SLO, capacity и доказательства завершения
+
+Предложение для согласования: server availability 99,95%/30d на валидных авторизованных sync requests; durable accept p99 ≤250 ms при согласованной нагрузке, отдельно от WAN/offline latency; failover одного server узла RTO ≤5 min и RPO=0 для ACKed writes **только при соответствующей replicated commit guarantee**; backup restore RTO ≤60 min с отдельно измеренным disaster RPO. Cross-region RPO=0 не заявлять без соответствующей topology. Для desktop измерять local durable acceptance, queue age, restart recovery и media health, а не притворную always-online availability.
+
+Сначала зафиксировать hardware, connections/streams, messages/sec, bytes/sec, fanout, history и attachment distribution. Затем baseline и N/2N load/soak: p95/p99, memory ceiling, disk growth, queue age, writer contention, catch-up/recovery. Product цели 120 FPS/<75 MB/<45ms group operation сохраняются как hypotheses до benchmark. Сроки фаз оцениваются после ADR/baseline; непроверенные проценты готовности ими не заменяются.
+
+Для каждого ticket хранить source SHA, tests/artifact links, accepted workload, known limits и имя владельца. Нужны исполняемые доказательства: negative authorization matrix; crash-at-each-step inbox/outbox/MLS/installer; lost ACK/retry; full-channel deadlock; lag resync; old-attempt timeout; schema retry; key rotation; node failover; backup restore; telemetry redaction. Checklist без результатов не считается выполнением.
+
+**Проверка при создании дополнения:** `cargo test -p glyph-protocol -p glyph-store -p glyph-crypto --locked --offline` — 31 passed (crypto 10, protocol 10, store 11), `TEMP/TMP` перенаправлены в workspace `target` из-за sandbox PermissionDenied в стандартном temp. Full workspace/platform/load/security scenarios этим прогоном не проверялись. Код и прежние незакоммиченные изменения не модифицированы.
