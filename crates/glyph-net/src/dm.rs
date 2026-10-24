@@ -287,10 +287,6 @@ async fn reader_loop(
                 if *protocol_version != glyph_protocol::PROTOCOL_VERSION {
                     warn!(%peer, version = protocol_version, "protocol version mismatch in handshake");
                 }
-                let _ = inner
-                    .events
-                    .send(NetEvent::PeerOnline { endpoint_id: peer, display_name: name.clone() })
-                    .await;
                 if let Ok((_, ack_packed)) = inner.identity.sign_envelope(Payload::HandshakeAck {
                     display_name: inner.display_name.to_string(),
                     protocol_version: glyph_protocol::PROTOCOL_VERSION,
@@ -299,6 +295,12 @@ async fn reader_loop(
                     let _ = writer_tx.send(ack_packed).await;
                 }
                 state = DmState::Active;
+                // Queue the ack before announcing the session: the core may immediately
+                // send a profile, which the remote side only accepts after its handshake.
+                let _ = inner
+                    .events
+                    .send(NetEvent::PeerOnline { endpoint_id: peer, display_name: name.clone() })
+                    .await;
             }
             (DmState::AwaitingAck, Payload::HandshakeAck { display_name: name, accepted, .. }) => {
                 if *accepted {
@@ -317,10 +319,6 @@ async fn reader_loop(
             }
             (DmState::AwaitingAck, Payload::Handshake { display_name: name, .. }) => {
                 // Simultaneous opening: peer also sent Handshake
-                let _ = inner
-                    .events
-                    .send(NetEvent::PeerOnline { endpoint_id: peer, display_name: name.clone() })
-                    .await;
                 if let Ok((_, ack_packed)) = inner.identity.sign_envelope(Payload::HandshakeAck {
                     display_name: inner.display_name.to_string(),
                     protocol_version: glyph_protocol::PROTOCOL_VERSION,
@@ -329,6 +327,10 @@ async fn reader_loop(
                     let _ = writer_tx.send(ack_packed).await;
                 }
                 state = DmState::Active;
+                let _ = inner
+                    .events
+                    .send(NetEvent::PeerOnline { endpoint_id: peer, display_name: name.clone() })
+                    .await;
             }
             (DmState::Active, Payload::Ping { seq }) => {
                 if let Ok((_, pong_packed)) =

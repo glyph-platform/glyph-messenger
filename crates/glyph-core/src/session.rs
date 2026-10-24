@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -137,6 +137,7 @@ impl Session {
             node,
             mls,
             key_packages: HashMap::new(),
+            connected_peers: HashSet::new(),
             app_tx,
             cmd_rx,
             profile,
@@ -166,6 +167,7 @@ struct RunState {
     node: Node,
     mls: MlsEngine,
     key_packages: HashMap<EndpointId, Vec<Vec<u8>>>,
+    connected_peers: HashSet<EndpointId>,
     app_tx: async_channel::Sender<AppEvent>,
     cmd_rx: mpsc::Receiver<AppCommand>,
     profile: Profile,
@@ -380,16 +382,30 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
                 Payload::Profile { display_name, avatar_hash, bio, status } => {
                     upsert_online(state, envelope.sender, display_name.clone());
                     if let Ok(Some(mut c)) = state.store.get_contact(envelope.sender) {
-                        c.display_name = display_name;
+                        c.display_name = display_name.clone();
                         c.bio = bio;
                         c.status = status;
                         c.avatar_hash = avatar_hash;
                         let _ = state.store.upsert_contact(&c);
                     }
-                    if let Some(hash) = avatar_hash {
-                        fetch_media(state, hash, envelope.sender, None, Some("image/png")).await;
+                    if let Ok(chats) = state.store.chats() {
+                        for mut chat in chats {
+                            if chat.kind == ChatKind::Direct && chat.peer == Some(envelope.sender) {
+                                chat.title = display_name.clone();
+                                let _ = state.store.upsert_chat(&chat);
+                            }
+                        }
                     }
-                    emit_contacts(state).await;
+                    if let Some(hash) = avatar_hash {
+                        fetch_media_to(
+                            state,
+                            hash,
+                            envelope.sender,
+                            media_path(&state.data_dir, hash.0),
+                        )
+                        .await;
+                    }
+                    emit_snapshot(state).await;
                 }
                 Payload::FileOffer { chat_id, attachment } => {
                     fetch_media(
@@ -453,13 +469,18 @@ async fn handle_net(state: &mut RunState, event: NetEvent) {
             }
         }
         NetEvent::PeerOnline { endpoint_id, display_name } => {
+            state.connected_peers.insert(endpoint_id);
             upsert_online(state, endpoint_id, display_name.clone());
+            if let Err(err) = send_own_profile(state, Some(endpoint_id)).await {
+                warn!(peer = %endpoint_id, %err, "Failed to send current profile on connection");
+            }
             let _ = send_initial_key_packages(state, endpoint_id).await;
             flush_peer_outbox(state, endpoint_id).await;
             let _ = state.app_tx.send(AppEvent::PeerOnline { endpoint_id, display_name }).await;
             emit_contacts(state).await;
         }
         NetEvent::PeerOffline { endpoint_id } => {
+            state.connected_peers.remove(&endpoint_id);
             if let Ok(Some(mut c)) = state.store.get_contact(endpoint_id) {
                 c.presence = PresenceStatus::Offline;
                 let _ = state.store.upsert_contact(&c);
@@ -634,14 +655,7 @@ async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;
             } else {
                 let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
-                for contact in state.store.contacts().unwrap_or_default() {
-                    if let Ok((_, packed)) = state
-                        .identity
-                        .sign_envelope(Payload::Presence { status: presence, chat_id: None })
-                    {
-                        let _ = state.node.send_direct(contact.endpoint_id, packed).await;
-                    }
-                }
+                broadcast_own_profile(state).await;
             }
         }
         AppCommand::CreateGroup { title, members } => {
@@ -1038,6 +1052,12 @@ fn find_chat_for_message(state: &RunState, id: glyph_protocol::MessageId) -> Opt
 }
 
 async fn emit_snapshot(state: &RunState) {
+    if let Some(hash) = state.profile.avatar_hash {
+        let path = media_path(&state.data_dir, hash.0);
+        if path.exists() {
+            let _ = state.app_tx.send(AppEvent::MediaReady { hash: hash.0, path }).await;
+        }
+    }
     emit_chats(state).await;
     emit_contacts(state).await;
 }
@@ -1050,6 +1070,12 @@ async fn emit_chats(state: &RunState) {
 
 async fn emit_contacts(state: &RunState) {
     if let Ok(contacts) = state.store.contacts() {
+        for hash in contacts.iter().filter_map(|c| c.avatar_hash) {
+            let path = media_path(&state.data_dir, hash.0);
+            if path.exists() {
+                let _ = state.app_tx.send(AppEvent::MediaReady { hash: hash.0, path }).await;
+            }
+        }
         let _ = state.app_tx.send(AppEvent::Contacts(contacts)).await;
     }
 }
@@ -1469,6 +1495,7 @@ async fn import_store_backup(state: &mut RunState, data: StoreBackupData) -> Res
     if let Some(profile) = new_profile {
         state.profile = profile;
         let _ = state.app_tx.send(AppEvent::Profile(state.profile.clone())).await;
+        broadcast_own_profile(state).await;
     }
     emit_snapshot(state).await;
     if let Some(active) = state.active_chat {
@@ -1519,8 +1546,35 @@ async fn send_own_profile(state: &mut RunState, peer: Option<EndpointId>) -> Res
     let (_, packed) = state.identity.sign_envelope(payload)?;
     if let Some(peer) = peer {
         state.node.send_direct(peer, packed).await?;
+        let presence = match state.profile.status.trim().to_lowercase().as_str() {
+            "занят" | "busy" => PresenceStatus::Busy,
+            "не в сети" | "offline" => PresenceStatus::Offline,
+            "отошёл" | "отошел" | "away" => PresenceStatus::Away,
+            _ => PresenceStatus::Online,
+        };
+        let (_, packed) =
+            state.identity.sign_envelope(Payload::Presence { status: presence, chat_id: None })?;
+        state.node.send_direct(peer, packed).await?;
     }
     Ok(())
+}
+
+async fn broadcast_own_profile(state: &mut RunState) {
+    // Offline contacts receive the latest persisted profile when they reconnect.
+    // Do not block the session on dialing each unavailable contact during an edit.
+    let peers: Vec<_> = state
+        .store
+        .contacts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.endpoint_id)
+        .filter(|peer| state.connected_peers.contains(peer))
+        .collect();
+    for peer in peers {
+        if let Err(err) = send_own_profile(state, Some(peer)).await {
+            warn!(%peer, %err, "Failed to send updated profile");
+        }
+    }
 }
 
 async fn update_profile(
@@ -1555,24 +1609,12 @@ async fn update_profile(
             });
         }
     }
-    let presence = match status.trim().to_lowercase().as_str() {
-        "занят" | "busy" => PresenceStatus::Busy,
-        "не в сети" | "offline" => PresenceStatus::Offline,
-        _ => PresenceStatus::Online,
-    };
     state.profile.display_name = display_name;
     state.profile.bio = bio;
     state.profile.status = status;
     state.profile.avatar_hash = avatar_hash;
     state.store.set_profile(&state.profile)?;
-    for contact in state.store.contacts().unwrap_or_default() {
-        let _ = send_own_profile(state, Some(contact.endpoint_id)).await;
-        if let Ok((_, packed)) =
-            state.identity.sign_envelope(Payload::Presence { status: presence, chat_id: None })
-        {
-            let _ = state.node.send_direct(contact.endpoint_id, packed).await;
-        }
-    }
+    broadcast_own_profile(state).await;
     Ok(())
 }
 
@@ -2020,6 +2062,10 @@ async fn fetch_media(
     } else {
         media_path(&state.data_dir, hash.0)
     };
+    fetch_media_to(state, hash, from, dest).await;
+}
+
+async fn fetch_media_to(state: &RunState, hash: BlobHash, from: EndpointId, dest: PathBuf) {
     if dest.exists() {
         let _ = state.app_tx.send(AppEvent::MediaReady { hash: hash.0, path: dest }).await;
         return;
@@ -2341,6 +2387,183 @@ mod tests {
         assert_eq!(store.messages(chat.id, 10).unwrap().len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn wait_for_session_event(
+        session: &Session,
+        predicate: impl Fn(&AppEvent) -> bool,
+    ) -> AppEvent {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let event = session.events.recv().await.expect("session event stream closed");
+                if predicate(&event) {
+                    return event;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for session event")
+    }
+
+    async fn wait_for_peer_profile(session: &Session, peer: EndpointId, expected: &Profile) {
+        let mut contact_updated = false;
+        let mut avatar_ready = expected.avatar_hash.is_none();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !contact_updated || !avatar_ready {
+                let event = session.events.recv().await.expect("session event stream closed");
+                match event {
+                    AppEvent::Contacts(contacts) => {
+                        contact_updated = contacts.iter().any(|c| {
+                            c.endpoint_id == peer
+                                && c.display_name == expected.display_name
+                                && c.bio == expected.bio
+                                && c.status == expected.status
+                                && c.avatar_hash == expected.avatar_hash
+                        });
+                    }
+                    AppEvent::MediaReady { hash, path }
+                        if expected.avatar_hash == Some(BlobHash(hash)) =>
+                    {
+                        assert!(path.starts_with(&session.data_dir));
+                        assert!(path.exists());
+                        avatar_ready = true;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("peer did not receive the current profile and avatar");
+    }
+
+    #[tokio::test]
+    async fn test_profile_sync_on_connect_and_edit() {
+        let dir = std::env::temp_dir()
+            .join(format!("glyph-profile-sync-{}", Identity::generate().endpoint_id()));
+        let (alice, bob) = tokio::join!(
+            Session::start_with_dir(dir.join("alice"), Some("Alice".into())),
+            Session::start_with_dir(dir.join("bob"), Some("Bob".into())),
+        );
+        let alice = alice.unwrap();
+        let bob = bob.unwrap();
+        let event = wait_for_session_event(&bob, |ev| matches!(ev, AppEvent::Ready { .. })).await;
+        let AppEvent::Ready { ticket, .. } = event else { unreachable!() };
+        // Use loopback to keep the peer connection independent of relays and LAN routing.
+        let port = ticket
+            .addrs
+            .iter()
+            .filter_map(|addr| addr.parse::<std::net::SocketAddr>().ok())
+            .find(|addr| addr.is_ipv4())
+            .expect("node has no IPv4 address")
+            .port();
+        let identity = Identity::load_or_create(&bob.data_dir.join("identity.key")).unwrap();
+        let ticket = identity
+            .sign_ticket(InviteTicket::unsigned(
+                bob.endpoint_id,
+                None,
+                vec![format!("127.0.0.1:{port}")],
+                "Bob".into(),
+            ))
+            .unwrap();
+
+        // An unavailable contact must not stall an edit or the initial profile exchange.
+        bob.store
+            .upsert_contact(&ContactRecord::new(
+                Identity::generate().endpoint_id(),
+                "Unavailable".into(),
+            ))
+            .unwrap();
+        let avatar_path = dir.join("avatar.bin");
+        let avatar_before = b"avatar before connection";
+        std::fs::write(&avatar_path, avatar_before).unwrap();
+        bob.commands()
+            .send(AppCommand::UpdateProfile {
+                display_name: "Bob before connection".into(),
+                bio: "Updated while offline".into(),
+                status: "busy".into(),
+                avatar_path: Some(avatar_path.clone()),
+            })
+            .await
+            .unwrap();
+        let event = wait_for_session_event(&bob, |ev| matches!(ev, AppEvent::Profile(_))).await;
+        let AppEvent::Profile(before) = event else { unreachable!() };
+
+        alice.commands().send(AppCommand::AddContact(ticket)).await.unwrap();
+        wait_for_peer_profile(&alice, bob.endpoint_id, &before).await;
+        wait_for_peer_profile(&bob, alice.endpoint_id, &alice.store.profile().unwrap()).await;
+        assert_eq!(
+            std::fs::read(media_path(&alice.data_dir, before.avatar_hash.unwrap().0)).unwrap(),
+            avatar_before
+        );
+
+        let secret = ChatRecord::secret(alice.endpoint_id, bob.endpoint_id, before.display_name);
+        alice.store.upsert_chat(&secret).unwrap();
+        let group = ChatRecord::group(ChatId::random(), "Team".into(), vec![bob.endpoint_id]);
+        alice.store.upsert_chat(&group).unwrap();
+        let avatar_after = b"avatar after connection";
+        std::fs::write(&avatar_path, avatar_after).unwrap();
+        bob.commands()
+            .send(AppCommand::UpdateProfile {
+                display_name: "Bob after connection".into(),
+                bio: "Updated while connected".into(),
+                // Visibility is not connectivity: an invisible peer still receives edits.
+                status: "offline".into(),
+                avatar_path: Some(avatar_path),
+            })
+            .await
+            .unwrap();
+        let event = wait_for_session_event(&bob, |ev| matches!(ev, AppEvent::Profile(_))).await;
+        let AppEvent::Profile(after) = event else { unreachable!() };
+        assert_ne!(before.avatar_hash, after.avatar_hash);
+        wait_for_peer_profile(&alice, bob.endpoint_id, &after).await;
+        assert_eq!(
+            std::fs::read(media_path(&alice.data_dir, after.avatar_hash.unwrap().0)).unwrap(),
+            avatar_after
+        );
+        for id in [ChatId::direct(alice.endpoint_id, bob.endpoint_id), secret.id] {
+            assert_eq!(alice.store.get_chat(id).unwrap().unwrap().title, after.display_name);
+        }
+        assert_eq!(alice.store.get_chat(group.id).unwrap().unwrap().title, "Team");
+
+        alice.store.delete_chat(secret.id).unwrap();
+        bob.commands().send(AppCommand::SetPresence(PresenceStatus::Away)).await.unwrap();
+        let event = wait_for_session_event(&bob, |ev| matches!(ev, AppEvent::Profile(_))).await;
+        let AppEvent::Profile(away) = event else { unreachable!() };
+        wait_for_peer_profile(&alice, bob.endpoint_id, &away).await;
+        assert!(alice.store.get_chat(secret.id).unwrap().is_none());
+
+        bob.commands().send(AppCommand::SetPresence(PresenceStatus::Offline)).await.unwrap();
+        let event = wait_for_session_event(&bob, |ev| matches!(ev, AppEvent::Profile(_))).await;
+        let AppEvent::Profile(invisible) = event else { unreachable!() };
+        wait_for_peer_profile(&alice, bob.endpoint_id, &invisible).await;
+        if alice.store.get_contact(bob.endpoint_id).unwrap().unwrap().presence
+            != PresenceStatus::Offline
+        {
+            wait_for_session_event(&alice, |ev| {
+                matches!(ev, AppEvent::Contacts(contacts) if contacts.iter().any(|c| {
+                    c.endpoint_id == bob.endpoint_id && c.presence == PresenceStatus::Offline
+                }))
+            })
+            .await;
+        }
+        // A user who appears offline must still get the other side's next profile update.
+        alice
+            .commands()
+            .send(AppCommand::UpdateProfile {
+                display_name: "Alice updated".into(),
+                bio: "Still connected".into(),
+                status: "online".into(),
+                avatar_path: None,
+            })
+            .await
+            .unwrap();
+        let event = wait_for_session_event(&alice, |ev| matches!(ev, AppEvent::Profile(_))).await;
+        let AppEvent::Profile(updated_alice) = event else { unreachable!() };
+        wait_for_peer_profile(&bob, alice.endpoint_id, &updated_alice).await;
+        assert!(alice.store.get_chat(secret.id).unwrap().is_none());
+
+        alice.commands().send(AppCommand::Shutdown).await.unwrap();
+        bob.commands().send(AppCommand::Shutdown).await.unwrap();
     }
 
     #[tokio::test]
