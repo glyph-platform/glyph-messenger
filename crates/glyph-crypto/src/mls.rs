@@ -19,6 +19,7 @@ use redb::{ReadableTable, TableDefinition};
 const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519;
 const STORAGE_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mls_kv");
 const GROUPS_TABLE: TableDefinition<&[u8; 32], ()> = TableDefinition::new("mls_groups");
+const MIGRATIONS_TABLE: TableDefinition<&str, bool> = TableDefinition::new("mls_migrations");
 
 pub struct MlsEngine {
     provider: OpenMlsRustCrypto,
@@ -39,7 +40,7 @@ pub struct MlsAdd {
 }
 
 pub enum MlsPlaintext {
-    Application(Vec<u8>),
+    Application { sender: EndpointId, bytes: Vec<u8> },
     Handshake,
 }
 
@@ -60,43 +61,48 @@ impl MlsEngine {
             tx.commit().map_err(|e| CryptoError::Mls(e.to_string()))?;
         }
 
-        // Migrate legacy storage.bin if present
+        // Import both files and the completion marker in one transaction. A leftover
+        // source after a crash must never overwrite a newer ratchet state on restart.
         let storage_path = dir.join("storage.bin");
-        if storage_path.exists() {
-            if let Ok(bytes) = std::fs::read(&storage_path)
-                && let Ok(loaded) = deserialize_storage(&bytes)
-            {
-                let tx = db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
-                {
-                    let mut table = tx
-                        .open_table(STORAGE_TABLE)
-                        .map_err(|e| CryptoError::Mls(e.to_string()))?;
-                    for (k, v) in &loaded {
-                        let _ = table.insert(k.as_slice(), v.as_slice());
-                    }
-                }
-                let _ = tx.commit();
-            }
-            let _ = std::fs::remove_file(&storage_path);
-        }
-
-        // Migrate legacy groups.bin if present
         let groups_path = dir.join("groups.bin");
-        if groups_path.exists() {
-            if let Ok(bytes) = std::fs::read(&groups_path)
-                && let Ok(loaded) = deserialize_groups(&bytes)
+        {
+            let tx = db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
             {
-                let tx = db.begin_write().map_err(|e| CryptoError::Mls(e.to_string()))?;
-                {
-                    let mut table =
-                        tx.open_table(GROUPS_TABLE).map_err(|e| CryptoError::Mls(e.to_string()))?;
-                    for g in &loaded {
-                        let _ = table.insert(&g.0, ());
+                let mut migrations = tx.open_table(MIGRATIONS_TABLE)
+                    .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                let completed = migrations.get("legacy_v1")
+                    .map_err(|e| CryptoError::Mls(e.to_string()))?.is_some();
+                if !completed {
+                    if storage_path.exists() {
+                        let values = deserialize_storage(&std::fs::read(&storage_path)?)?;
+                        let mut table = tx.open_table(STORAGE_TABLE)
+                            .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                        for (k, v) in &values {
+                            table.insert(k.as_slice(), v.as_slice())
+                                .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                        }
                     }
+                    if groups_path.exists() {
+                        let groups = deserialize_groups(&std::fs::read(&groups_path)?)?;
+                        let mut table = tx.open_table(GROUPS_TABLE)
+                            .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                        for group in groups {
+                            table.insert(&group.0, ())
+                                .map_err(|e| CryptoError::Mls(e.to_string()))?;
+                        }
+                    }
+                    migrations.insert("legacy_v1", true)
+                        .map_err(|e| CryptoError::Mls(e.to_string()))?;
                 }
-                let _ = tx.commit();
             }
-            let _ = std::fs::remove_file(&groups_path);
+            tx.commit().map_err(|e| CryptoError::Mls(e.to_string()))?;
+        }
+        for path in [&storage_path, &groups_path] {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => tracing::warn!(error = %e, "legacy MLS source cleanup failed"),
+            }
         }
 
         // Load all values from redb into provider storage
@@ -271,9 +277,11 @@ impl MlsEngine {
         let processed = group
             .process_message(&self.provider, protocol)
             .map_err(|e| CryptoError::Mls(e.to_string()))?;
+        let sender = EndpointId::from_slice(processed.credential().serialized_content())
+            .map_err(|_| CryptoError::Mls("invalid MLS sender credential".into()))?;
         let res = match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
-                Ok(MlsPlaintext::Application(app.into_bytes()))
+                Ok(MlsPlaintext::Application { sender, bytes: app.into_bytes() })
             }
             ProcessedMessageContent::ProposalMessage(proposal) => {
                 group
@@ -411,11 +419,14 @@ fn atomic_write_secure(path: &Path, data: &[u8]) -> Result<()> {
 fn deserialize_storage(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
     let mut cursor = 0;
     if bytes.len() < 8 {
-        return Ok(HashMap::new());
+        return Err(CryptoError::Mls("truncated mls storage header".into()));
     }
     let count = u64::from_be_bytes(bytes[cursor..cursor + 8].try_into().unwrap()) as usize;
     cursor += 8;
-    let mut map = HashMap::with_capacity(count);
+    if count > (bytes.len() - 8) / 16 {
+        return Err(CryptoError::Mls("invalid mls storage count".into()));
+    }
+    let mut map = HashMap::new();
     for _ in 0..count {
         if cursor + 16 > bytes.len() {
             return Err(CryptoError::Mls("truncated mls storage".into()));
@@ -424,7 +435,7 @@ fn deserialize_storage(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
         cursor += 8;
         let v_len = u64::from_be_bytes(bytes[cursor..cursor + 8].try_into().unwrap()) as usize;
         cursor += 8;
-        if cursor + k_len + v_len > bytes.len() {
+        if k_len > bytes.len() - cursor || v_len > bytes.len() - cursor - k_len {
             return Err(CryptoError::Mls("truncated mls storage record".into()));
         }
         let k = bytes[cursor..cursor + k_len].to_vec();
@@ -433,15 +444,21 @@ fn deserialize_storage(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Vec<u8>>> {
         cursor += v_len;
         map.insert(k, v);
     }
+    if cursor != bytes.len() {
+        return Err(CryptoError::Mls("trailing mls storage bytes".into()));
+    }
     Ok(map)
 }
 
 fn deserialize_groups(bytes: &[u8]) -> Result<HashSet<ChatId>> {
     let mut set = HashSet::new();
     if bytes.len() < 8 {
-        return Ok(set);
+        return Err(CryptoError::Mls("truncated mls groups header".into()));
     }
     let count = u64::from_be_bytes(bytes[..8].try_into().unwrap()) as usize;
+    if count != (bytes.len() - 8) / 32 || (bytes.len() - 8) % 32 != 0 {
+        return Err(CryptoError::Mls("invalid mls groups length".into()));
+    }
     let mut cursor = 8;
     for _ in 0..count {
         if cursor + 32 > bytes.len() {
@@ -473,7 +490,7 @@ mod tests {
         bob.join_welcome(chat, &added.welcome, &added.ratchet_tree).unwrap();
         let ct = alice.encrypt(chat, b"secret glyph").unwrap();
         match bob.decrypt(chat, &ct).unwrap() {
-            MlsPlaintext::Application(pt) => assert_eq!(pt, b"secret glyph"),
+            MlsPlaintext::Application { bytes, .. } => assert_eq!(bytes, b"secret glyph"),
             MlsPlaintext::Handshake => panic!("expected application plaintext"),
         }
         let _ = std::fs::remove_dir_all(dir_a);
@@ -499,7 +516,7 @@ mod tests {
 
             let ct1 = alice.encrypt(chat, b"message 1 from alice").unwrap();
             match bob.decrypt(chat, &ct1).unwrap() {
-                MlsPlaintext::Application(pt) => assert_eq!(pt, b"message 1 from alice"),
+                MlsPlaintext::Application { bytes, .. } => assert_eq!(bytes, b"message 1 from alice"),
                 _ => panic!("expected application plaintext"),
             }
         } // Both Alice and Bob are dropped here (simulating application exit)
@@ -515,14 +532,14 @@ mod tests {
             // Bob sends message to Alice
             let ct2 = bob_reopened.encrypt(chat, b"message 2 from bob").unwrap();
             match alice_reopened.decrypt(chat, &ct2).unwrap() {
-                MlsPlaintext::Application(pt) => assert_eq!(pt, b"message 2 from bob"),
+                MlsPlaintext::Application { bytes, .. } => assert_eq!(bytes, b"message 2 from bob"),
                 _ => panic!("expected application plaintext"),
             }
 
             // Alice replies back to Bob
             let ct3 = alice_reopened.encrypt(chat, b"message 3 from alice").unwrap();
             match bob_reopened.decrypt(chat, &ct3).unwrap() {
-                MlsPlaintext::Application(pt) => assert_eq!(pt, b"message 3 from alice"),
+                MlsPlaintext::Application { bytes, .. } => assert_eq!(bytes, b"message 3 from alice"),
                 _ => panic!("expected application plaintext"),
             }
         }

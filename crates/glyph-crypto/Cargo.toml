@@ -18,3 +18,4 @@ parking_lot.workspace = true
 redb.workspace = true
 thiserror.workspace = true
 tls_codec.workspace = true
+tracing.workspace = true
