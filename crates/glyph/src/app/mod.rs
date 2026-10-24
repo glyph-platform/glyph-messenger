@@ -1,4 +1,4 @@
-pub mod actions;
+﻿pub mod actions;
 pub mod components;
 pub mod dialogs;
 pub mod mvi;
@@ -15,7 +15,7 @@ pub use state::*;
 pub use status::*;
 
 use glyph_core::Session;
-use glyph_ui::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
+use lawn_ui::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
     Styled, Window, WindowBounds, WindowOptions, div, prelude::*, px,
@@ -188,8 +188,8 @@ impl Render for GlyphApp {
                     this.store.overlay.dismiss_top_and_restore_focus(window, cx);
                     return;
                 }
-                if glyph_ui::base::active_focus_trap(window, cx).is_some() {
-                    window.dispatch_action(Box::new(glyph_ui::base::actions::Cancel), cx);
+                if lawn_ui::base::active_focus_trap(window, cx).is_some() {
+                    window.dispatch_action(Box::new(lawn_ui::base::actions::Cancel), cx);
                     return;
                 }
                 if window.has_active_dialog(cx)
@@ -214,8 +214,8 @@ impl Render for GlyphApp {
                     this.store.overlay.dismiss_top_and_restore_focus(window, cx);
                     return;
                 }
-                if glyph_ui::base::active_focus_trap(window, cx).is_some() {
-                    window.dispatch_action(Box::new(glyph_ui::base::actions::Cancel), cx);
+                if lawn_ui::base::active_focus_trap(window, cx).is_some() {
+                    window.dispatch_action(Box::new(lawn_ui::base::actions::Cancel), cx);
                     return;
                 }
                 if window.has_active_dialog(cx)
@@ -261,7 +261,7 @@ impl Render for GlyphApp {
             }))
             .child(self.render_title_bar(window, cx))
             .child(
-                glyph_ui::h_flex()
+                lawn_ui::h_flex()
                     .size_full()
                     .flex_1()
                     .overflow_hidden()

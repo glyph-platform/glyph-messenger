@@ -8,13 +8,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use glyph_core::{ChatId, ChatRecord, ContactRecord, EndpointId};
-use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::empty::{
+use lawn_ui::IconName;
+use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use glyph_ui::input::InputState;
-use glyph_ui::{ActiveTheme, Icon, Sizable, v_flex};
+use lawn_ui::input::InputState;
+use lawn_ui::{ActiveTheme, Icon, Sizable, v_flex};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Subscription, Window, div, prelude::*,

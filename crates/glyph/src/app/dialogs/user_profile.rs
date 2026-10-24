@@ -1,12 +1,12 @@
 ﻿use std::path::PathBuf;
 
-use glyph_ui::IconName;
-use glyph_ui::avatar::Avatar;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use glyph_ui::form::Field;
-use glyph_ui::input::{Input, InputState};
-use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use lawn_ui::IconName;
+use lawn_ui::avatar::Avatar;
+use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use lawn_ui::form::Field;
+use lawn_ui::input::{Input, InputState};
+use lawn_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
     Window, div, img, prelude::*, px,

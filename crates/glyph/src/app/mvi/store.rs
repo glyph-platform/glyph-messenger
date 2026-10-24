@@ -1,6 +1,6 @@
 ﻿use glyph_core::AppCommand;
-use glyph_ui::input::{InputState, TextareaState};
-use glyph_ui::message_scroller::MessageScrollerState;
+use lawn_ui::input::{InputState, TextareaState};
+use lawn_ui::message_scroller::MessageScrollerState;
 use gpui::{AnyWindowHandle, Entity, Subscription};
 use tokio::sync::mpsc;
 use tray_item::TrayItem;

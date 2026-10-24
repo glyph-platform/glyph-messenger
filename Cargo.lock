@@ -2894,13 +2894,13 @@ dependencies = [
  "glyph-net",
  "glyph-protocol",
  "glyph-sync",
- "glyph-ui",
  "gpui-base",
  "gpui-fast",
  "gpui-transit",
  "hex",
  "image",
  "iroh",
+ "lawn-ui",
  "linkify",
  "open",
  "parking_lot",
@@ -3068,19 +3068,6 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "glyph-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui-base",
- "gpui-fast",
- "gpui-fast-platform",
- "gpui-kit-assets",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -5029,6 +5016,20 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
+]
+
+[[package]]
+name = "lawn-ui"
+version = "0.1.0"
+source = "git+https://github.com/os-medusa/lawn-ui.git#03e7a59904111e52da341882c507ea5186651d33"
+dependencies = [
+ "anyhow",
+ "gpui-base",
+ "gpui-fast",
+ "gpui-fast-platform",
+ "gpui-kit-assets",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

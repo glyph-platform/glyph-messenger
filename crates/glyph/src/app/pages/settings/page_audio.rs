@@ -1,9 +1,9 @@
-use glyph_core::AppCommand;
+﻿use glyph_core::AppCommand;
 use glyph_protocol::{AudioChannelsMode, AudioQualityMode, VideoQualityMode};
-use glyph_ui::IconName;
-use glyph_ui::button::Button;
-use glyph_ui::h_flex;
-use glyph_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::h_flex;
+use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui::{App, ParentElement, SharedString, Styled};
 use tokio::sync::mpsc;
 

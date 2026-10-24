@@ -1,4 +1,4 @@
-use glyph_ui::ActiveTheme;
+﻿use lawn_ui::ActiveTheme;
 use gpui::{App, ParentElement, Styled, div};
 
 use super::capsule::TitleBarCapsule;

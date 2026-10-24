@@ -1,5 +1,5 @@
-use glyph_ui::badge::Badge;
-use glyph_ui::{TabsList, TabsTrigger};
+﻿use lawn_ui::badge::Badge;
+use lawn_ui::{TabsList, TabsTrigger};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 use gpui_transit::MviComponent;
 

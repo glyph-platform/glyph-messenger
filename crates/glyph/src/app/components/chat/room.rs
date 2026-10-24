@@ -7,14 +7,14 @@ use glyph_core::{
     AppCommand, ChatId, ChatKind, ChatRecord, ChatType, ContactRecord, EndpointId, MessageRecord,
     SyncState,
 };
-use glyph_ui::IconName;
-use glyph_ui::button::Button;
-use glyph_ui::empty::{
+use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use glyph_ui::input::{InputEvent, TextareaState};
-use glyph_ui::message_scroller::{MessageScroller, MessageScrollerState};
-use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+use lawn_ui::input::{InputEvent, TextareaState};
+use lawn_ui::message_scroller::{MessageScroller, MessageScrollerState};
+use lawn_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription, Window, div,

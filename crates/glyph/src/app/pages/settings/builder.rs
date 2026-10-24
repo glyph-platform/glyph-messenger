@@ -1,5 +1,5 @@
-use glyph_core::AppCommand;
-use glyph_ui::setting::{SelectIndex, Settings};
+﻿use glyph_core::AppCommand;
+use lawn_ui::setting::{SelectIndex, Settings};
 use gpui::{App, Window, px};
 use tokio::sync::mpsc;
 

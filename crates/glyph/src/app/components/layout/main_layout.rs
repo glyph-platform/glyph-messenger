@@ -1,7 +1,7 @@
-use std::rc::Rc;
+﻿use std::rc::Rc;
 
-use glyph_ui::base::{ResizeHandleRenderer, Sheet as SheetHost};
-use glyph_ui::{
+use lawn_ui::base::{ResizeHandleRenderer, Sheet as SheetHost};
+use lawn_ui::{
     ActiveTheme, Button, IconName, Sheet, SheetSide, h_resizable, resizable_panel, v_flex,
 };
 use gpui::{
@@ -361,7 +361,7 @@ impl GlyphApp {
 mod tests {
     use super::*;
     use glyph_core::{AppCommand, ChatId, ChatRecord};
-    use glyph_ui::{Root, WindowExt};
+    use lawn_ui::{Root, WindowExt};
     use gpui::{AppContext, ElementId, Entity, Modifiers, TestAppContext, VisualTestContext, size};
     use gpui_base::test_support::{ElementSnapshot, find};
     use tokio::sync::mpsc;
@@ -382,7 +382,7 @@ mod tests {
             .unwrap();
         let (commands, receiver) = mpsc::channel(64);
         cx.update(|cx| {
-            glyph_ui::init(cx);
+            lawn_ui::init(cx);
             register_keybindings(cx);
             cx.set_global(Preferences { check_updates_on_startup: false, ..Default::default() });
             cx.set_global(AudioTestState::default());

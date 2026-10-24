@@ -1,4 +1,4 @@
-﻿use glyph_ui::ActiveTheme;
+﻿use lawn_ui::ActiveTheme;
 use gpui::{App, Div, Styled, div, px};
 
 /// Returns a styled modal card container for `OverlayNavigator`.

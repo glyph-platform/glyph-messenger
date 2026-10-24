@@ -10,7 +10,6 @@ members = [
     "crates/glyph",
     "crates/glyph-sync",
     "crates/glyph-server",
-    "crates/glyph-ui",
 ]
 
 [workspace.package]
@@ -31,7 +30,7 @@ glyph-media = { path = "crates/glyph-media" }
 glyph-core = { path = "crates/glyph-core" }
 glyph-sync = { path = "crates/glyph-sync" }
 glyph-server = { path = "crates/glyph-server" }
-glyph-ui = { path = "crates/glyph-ui" }
+lawn-ui = { git = "https://github.com/os-medusa/lawn-ui.git" }
 gpui-transit = { git = "https://github.com/glyph-messenger/gpui-transit.git" }
 gpui = { package = "gpui-fast", version = "0.1.10", default-features = false, features = ["font-kit", "wayland", "windows-manifest"] }
 gpui-fast-platform = "0.1.10"

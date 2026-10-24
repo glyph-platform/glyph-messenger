@@ -1,8 +1,8 @@
-use glyph_ui::IconName;
-use glyph_ui::button::Button;
-use glyph_ui::input::Input;
-use glyph_ui::menu::PopupMenuItem;
-use glyph_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+﻿use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::input::Input;
+use lawn_ui::menu::PopupMenuItem;
+use lawn_ui::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 
 use super::{SidebarFeature, SidebarOutput, SidebarTab};

@@ -1,7 +1,7 @@
 ﻿use glyph_core::{AppCommand, CallPhase};
-use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+use lawn_ui::IconName;
+use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, img, prelude::*, px,
 };

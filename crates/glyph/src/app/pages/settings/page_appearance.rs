@@ -1,13 +1,13 @@
-use glyph_ui::IconName;
-use glyph_ui::Side;
-use glyph_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+﻿use lawn_ui::IconName;
+use lawn_ui::Side;
+use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui::{App, SharedString};
 
 use crate::prefs::{
     AppearanceMode, LayoutStyle, MAX_FONT, MAX_RADIUS, MIN_FONT, MIN_RADIUS, Preferences,
     WindowControlsStyle,
 };
-use glyph_ui::setting::NumberFieldOptions;
+use lawn_ui::setting::NumberFieldOptions;
 
 pub fn appearance_page(_cx: &App) -> SettingPage {
     SettingPage::new("Внешний вид")

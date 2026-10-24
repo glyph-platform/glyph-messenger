@@ -1,4 +1,4 @@
-﻿use glyph_ui::{ActiveTheme, StyledExt, h_flex};
+﻿use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
     px,

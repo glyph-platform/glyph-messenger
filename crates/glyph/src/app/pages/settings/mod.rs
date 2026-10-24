@@ -1,4 +1,4 @@
-pub mod audio_fields;
+﻿pub mod audio_fields;
 pub mod builder;
 pub mod ffmpeg_panel;
 pub mod page_appearance;
@@ -28,9 +28,9 @@ pub use audio_fields::{CameraPreviewView, MicMeterView};
 #[allow(unused_imports)]
 pub use builder::settings_ui;
 
-use glyph_ui::IconName;
-use glyph_ui::button::Button;
-use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::mvi::Intent;

@@ -1,4 +1,4 @@
-mod app;
+﻿mod app;
 mod call_window;
 mod prefs;
 pub mod updater;
@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use gpui::{AssetSource, SharedString};
 use tracing_subscriber::EnvFilter;
 
-glyph_ui::assets::icon_assets!(
+lawn_ui::assets::icon_assets!(
     ExtraIcons,
     [
         Users,
@@ -46,11 +46,11 @@ impl AssetSource for GlyphAssets {
         if let Some(bytes) = ExtraIcons.load(path)? {
             return Ok(Some(bytes));
         }
-        glyph_ui::assets::AllAssets.load(path)
+        lawn_ui::assets::AllAssets.load(path)
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        let mut paths = glyph_ui::assets::AllAssets.list(path)?;
+        let mut paths = lawn_ui::assets::AllAssets.list(path)?;
         paths.extend(ExtraIcons.list(path)?);
         paths.sort();
         paths.dedup();
@@ -162,9 +162,9 @@ fn main() {
         })
         .expect("park tokio");
 
-    glyph_ui::application().with_assets(GlyphAssets).run(move |cx| {
+    lawn_ui::application().with_assets(GlyphAssets).run(move |cx| {
         updater::init(handle.clone());
-        glyph_ui::init(cx);
+        lawn_ui::init(cx);
         prefs::Preferences::init(cx);
         let ticket = prefs::Preferences::global(cx).server_ticket.clone();
         if !ticket.trim().is_empty() && std::env::var("GLYPH_SERVER_TICKET").is_err() {
@@ -252,8 +252,8 @@ impl gpui::Render for StartupErrorView {
         _window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        use glyph_ui::button::{Button, ButtonVariants};
-        use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+        use lawn_ui::button::{Button, ButtonVariants};
+        use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
         use gpui::prelude::*;
 
         let theme = cx.theme();
@@ -337,7 +337,7 @@ fn show_startup_error(cx: &mut gpui::App, err: glyph_core::CoreError) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(400.), px(220.))),
-            ..glyph_ui::TitleBar::window_options()
+            ..lawn_ui::TitleBar::window_options()
         },
         |window, cx| {
             crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
@@ -347,7 +347,7 @@ fn show_startup_error(cx: &mut gpui::App, err: glyph_core::CoreError) {
             });
             let view = cx.new(|_| StartupErrorView { err: err_str, is_already_running });
             window.activate_window();
-            cx.new(|cx| glyph_ui::Root::new(view, window, cx))
+            cx.new(|cx| lawn_ui::Root::new(view, window, cx))
         },
     );
 }

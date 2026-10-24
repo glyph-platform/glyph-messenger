@@ -1,8 +1,8 @@
 ﻿use glyph_core::{ContactRecord, EndpointId, PresenceStatus};
-use glyph_ui::IconName;
-use glyph_ui::avatar::Avatar;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use lawn_ui::IconName;
+use lawn_ui::avatar::Avatar;
+use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, IntoElement, ParentElement, Render,
     Styled, Window, div, prelude::*, px,

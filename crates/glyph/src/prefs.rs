@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -6,7 +6,7 @@ use std::time::Duration;
 use glyph_protocol::{
     AudioChannelsMode, AudioQualityMode, FfmpegFilterPipeline, MediaConfig, VideoQualityMode,
 };
-use glyph_ui::{Side, Theme, ThemeMode, WindowExt};
+use lawn_ui::{Side, Theme, ThemeMode, WindowExt};
 use gpui::{App, AppContext, Global, RenderImage, SharedString, Window, px};
 use image::{Frame, RgbaImage};
 use serde::{Deserialize, Serialize};

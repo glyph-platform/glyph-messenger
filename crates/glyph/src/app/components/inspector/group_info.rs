@@ -1,9 +1,9 @@
 ﻿use std::collections::HashSet;
 
 use glyph_core::{ChatRecord, ContactRecord, EndpointId, PresenceStatus};
-use glyph_ui::avatar::Avatar;
-use glyph_ui::badge::Badge;
-use glyph_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+use lawn_ui::avatar::Avatar;
+use lawn_ui::badge::Badge;
+use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, Styled, Window, div, prelude::*, px,

@@ -2,10 +2,10 @@
     AppCommand, BlobHash, ChatId, ChatKind, ChatRecord, ContactRecord, EndpointId, MessageId,
     MessageRecord, MessageStatus, PresenceStatus, Profile, StoreBackupData, unix_now_ms,
 };
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::checkbox::Checkbox;
-use glyph_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use glyph_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
+use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::checkbox::Checkbox;
+use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;

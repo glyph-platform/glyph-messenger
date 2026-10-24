@@ -1,5 +1,5 @@
-﻿use glyph_ui::tooltip::Tooltip;
-use glyph_ui::{ActiveTheme, StyledExt, h_flex};
+﻿use lawn_ui::tooltip::Tooltip;
+use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StyleRefinement, Styled, Window, prelude::*,

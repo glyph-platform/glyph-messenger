@@ -1,9 +1,9 @@
-﻿use glyph_ui::IconName;
-use glyph_ui::button::{Button, ButtonVariants};
-use glyph_ui::empty::{
+﻿use lawn_ui::IconName;
+use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use glyph_ui::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use lawn_ui::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 
 use crate::app::state::GlyphApp;

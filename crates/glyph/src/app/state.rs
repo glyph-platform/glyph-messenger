@@ -1,13 +1,13 @@
-use std::ops::{Deref, DerefMut};
+﻿use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use glyph_core::{AppCommand, AppEvent, CallPhase, ChatId, ChatRecord, ContactRecord, EndpointId};
-use glyph_ui::Side;
-use glyph_ui::WindowExt;
-use glyph_ui::input::{InputEvent, InputState, TextareaState};
-use glyph_ui::message_scroller::MessageScrollerState;
+use lawn_ui::Side;
+use lawn_ui::WindowExt;
+use lawn_ui::input::{InputEvent, InputState, TextareaState};
+use lawn_ui::message_scroller::MessageScrollerState;
 use gpui::{App, ClipboardItem, Context, Focusable, Pixels, RenderImage, Window, prelude::*, px};
 use image::{Frame, RgbaImage};
 use tokio::sync::mpsc;
@@ -1403,9 +1403,9 @@ impl GlyphApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        use glyph_ui::IconName;
-        use glyph_ui::button::{Button, ButtonVariants};
-        use glyph_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+        use lawn_ui::IconName;
+        use lawn_ui::button::{Button, ButtonVariants};
+        use lawn_ui::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
         use gpui::{IntoElement, ParentElement, Styled, div, px};
 
         let title = self
@@ -1757,8 +1757,8 @@ impl GlyphApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use glyph_ui::button::ButtonVariant;
-        use glyph_ui::dialog::DialogButtonProps;
+        use lawn_ui::button::ButtonVariant;
+        use lawn_ui::dialog::DialogButtonProps;
 
         let (prompt_title, prompt_desc, ok_text) = if is_group {
             (

@@ -1,7 +1,7 @@
-use glyph_ui::IconName;
-use glyph_ui::button::Button;
-use glyph_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use glyph_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
+﻿use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{App, IntoElement, ParentElement, SharedString, Styled, div};
 
 use crate::app::pages::settings::relay_table::render_relay_servers_table;
