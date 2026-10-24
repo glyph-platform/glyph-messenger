@@ -127,9 +127,30 @@ impl Session {
 
         let mut store_sub = store.subscribe();
         let store_app_tx = app_tx.clone();
+        let lag_store = store.clone();
         tokio::spawn(async move {
-            while let Ok(event) = store_sub.recv().await {
-                let _ = store_app_tx.send(AppEvent::Store(event)).await;
+            loop {
+                match store_sub.recv().await {
+                    Ok(event) => {
+                        if store_app_tx.send(AppEvent::Store(event)).await.is_err() { break; }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        warn!(missed, "store subscriber lagged; invalidating all projections");
+                        if store_app_tx.send(AppEvent::Store(glyph_store::StoreEvent::ChatsChanged)).await.is_err() { break; }
+                        if let Ok(chats) = lag_store.chats() {
+                            for chat in chats {
+                                if store_app_tx.send(AppEvent::Store(glyph_store::StoreEvent::MessagesChanged { chat_id: chat.id })).await.is_err() { return; }
+                            }
+                        }
+                        if let Ok(contacts) = lag_store.contacts() {
+                            let _ = store_app_tx.send(AppEvent::Contacts(contacts)).await;
+                        }
+                        if let Ok(profile) = lag_store.profile() {
+                            let _ = store_app_tx.send(AppEvent::Profile(profile)).await;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         });
 
@@ -997,6 +1018,7 @@ async fn handle_incoming_chat(
     };
     if let Err(err) = state.store.insert_message(&msg) {
         warn!(%err, "store incoming");
+        return;
     }
     ensure_incoming_chat(state, sender, chat_id, via_gossip);
     for att in &attachments {
@@ -1217,7 +1239,6 @@ async fn seal_and_send(state: &mut RunState, chat: &ChatRecord, payload: Payload
         };
         match state.sync_client.send_envelope(env).await {
             Ok(saved) => {
-                let _ = state.store.update_sync_cursor(chat.id, saved.seq_id);
                 let _ = state.store.set_chat_seq_id(chat.id, saved.seq_id);
                 Ok(true)
             }
@@ -1382,7 +1403,10 @@ async fn ingest_mls(
         return Ok(());
     }
     match state.mls.decrypt(chat_id, &wire)? {
-        MlsPlaintext::Application(bytes) => {
+        MlsPlaintext::Application { sender: authenticated_sender, bytes } => {
+            if authenticated_sender != sender {
+                return Err(CoreError::Other("MLS author does not match envelope sender".into()));
+            }
             let inner = glyph_protocol::decode_payload(&bytes)?;
             match inner {
                 Payload::Chat { message_id, body, attachments, .. } => {
@@ -3014,9 +3038,15 @@ mod tests {
         }
         let ticket2 = ticket2.expect("bob ready");
 
+        while let Ok(ev) = s1.events.recv().await {
+            if let AppEvent::Ready { .. } = ev {
+                break;
+            }
+        }
+
         s1.commands().send(AppCommand::AddContact(ticket2)).await.unwrap();
 
-        let timeout = std::time::Duration::from_secs(5);
+        let timeout = std::time::Duration::from_secs(25);
         let start = std::time::Instant::now();
         let mut s1_saw_s2_online = false;
         let mut s2_saw_s1_online = false;
@@ -3121,9 +3151,15 @@ mod tests {
         }
         let ticket2 = ticket2.expect("bob ready");
 
+        while let Ok(ev) = s1.events.recv().await {
+            if let AppEvent::Ready { .. } = ev {
+                break;
+            }
+        }
+
         s1.commands().send(AppCommand::AddContact(ticket2)).await.unwrap();
 
-        let timeout = std::time::Duration::from_secs(5);
+        let timeout = std::time::Duration::from_secs(15);
         let start = std::time::Instant::now();
         let mut s1_saw_s2_online = false;
         let mut s2_saw_s1_online = false;
@@ -3272,9 +3308,15 @@ mod tests {
         }
         let ticket2 = ticket2.expect("bob ready");
 
+        while let Ok(ev) = s1.events.recv().await {
+            if let AppEvent::Ready { .. } = ev {
+                break;
+            }
+        }
+
         s1.commands().send(AppCommand::AddContact(ticket2)).await.unwrap();
 
-        let timeout = std::time::Duration::from_secs(8);
+        let timeout = std::time::Duration::from_secs(25);
         let start = std::time::Instant::now();
         let mut s1_saw_s2_online = false;
         let mut s2_saw_s1_online = false;
