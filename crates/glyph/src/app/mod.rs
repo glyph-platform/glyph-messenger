@@ -1,15 +1,20 @@
-﻿pub mod actions;
-pub mod components;
+pub mod actions;
 pub mod dialogs;
+pub mod features;
 pub mod mvi;
-pub mod pages;
 pub mod routes;
+pub mod shell;
 pub mod state;
 pub mod status;
 
+#[allow(unused_imports)]
 pub use actions::*;
+#[allow(unused_imports)]
+pub use features::*;
 pub use mvi::*;
-pub use pages::*;
+pub use routes::*;
+#[allow(unused_imports)]
+pub use shell::*;
 pub use state::*;
 #[allow(unused_imports)]
 pub use status::*;
@@ -203,7 +208,7 @@ impl Render for GlyphApp {
                     this.store.inspector_stack.clear(cx);
                     return;
                 }
-                if this.current_page != AppPage::Chats {
+                if this.state().current_page != AppPage::Chats {
                     this.dispatch(Intent::SwitchPage(AppPage::Chats), window, cx);
                     return;
                 }
@@ -229,7 +234,7 @@ impl Render for GlyphApp {
                     this.store.inspector_stack.clear(cx);
                     return;
                 }
-                if this.current_page != AppPage::Chats {
+                if this.state().current_page != AppPage::Chats {
                     this.dispatch(Intent::SwitchPage(AppPage::Chats), window, cx);
                     return;
                 }
@@ -267,7 +272,7 @@ impl Render for GlyphApp {
                     .overflow_hidden()
                     .child(self.render_navigation_rail(window, cx))
                     .child(div().size_full().flex_1().overflow_hidden().child(
-                        match self.current_page {
+                        match self.state().current_page {
                             AppPage::Chats => {
                                 self.render_main_layout(window, cx).into_any_element()
                             }

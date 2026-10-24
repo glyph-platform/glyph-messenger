@@ -1,4 +1,4 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -548,7 +548,7 @@ pub fn refresh_audio_devices(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-pub use crate::app::pages::settings::{CameraPreviewView, MicMeterView};
+pub use crate::app::features::settings::{CameraPreviewView, MicMeterView};
 
 #[derive(Clone)]
 pub struct AudioTestState {
@@ -1052,7 +1052,7 @@ pub fn stop_all_audio_tests(cx: &mut App) {
 #[allow(unused_imports)]
 pub use crate::app::dialogs::backup::*;
 #[allow(unused_imports)]
-pub use crate::app::pages::settings::settings_ui;
+pub use crate::app::features::settings::settings_ui;
 
 #[cfg(test)]
 mod tests {

@@ -1,8 +1,32 @@
 use glyph_core::{ChatId, EndpointId};
 use gpui_transit::NavRoute;
 
-#[allow(unused_imports)]
-pub use crate::app::pages::AppPage as AppSectionRoute;
+/// Top-level app section / page navigation route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, NavRoute)]
+pub enum AppPage {
+    #[default]
+    Chats,
+    Network,
+    Vault,
+    Calls,
+    Settings,
+}
+
+impl AppPage {
+    #[allow(dead_code)]
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::Chats => "Чаты",
+            Self::Network => "P2P Сеть",
+            Self::Vault => "Медиатека",
+            Self::Calls => "Звонки",
+            Self::Settings => "Настройки",
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub type AppSectionRoute = AppPage;
 
 /// Route configuration for the central conversation panel (`SlotNavigator`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug, NavRoute)]

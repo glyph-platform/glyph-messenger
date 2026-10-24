@@ -1,8 +1,8 @@
-﻿use glyph_core::{
+use glyph_core::{
     AppCommand, BlobHash, ChatId, ChatKind, ChatRecord, ContactRecord, EndpointId, MessageId,
     MessageRecord, MessageStatus, PresenceStatus, Profile, StoreBackupData, unix_now_ms,
 };
-use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::button::Button;
 use lawn_ui::checkbox::Checkbox;
 use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};

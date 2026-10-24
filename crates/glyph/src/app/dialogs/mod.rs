@@ -1,4 +1,5 @@
 pub mod add_contact;
+pub mod app_ext;
 pub mod backup;
 pub mod clear_data;
 pub mod ffmpeg_filters;

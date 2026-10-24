@@ -1,12 +1,12 @@
-﻿use std::collections::HashSet;
+use std::collections::HashSet;
 
 use glyph_core::{ChatRecord, ContactRecord, EndpointId, PresenceStatus};
 use lawn_ui::IconName;
 use lawn_ui::avatar::Avatar;
 use lawn_ui::badge::Badge;
-use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::button::Button;
 use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use lawn_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, IntoElement, ParentElement, Render,
     Styled, Window, div, prelude::*, px,

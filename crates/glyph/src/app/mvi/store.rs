@@ -1,6 +1,5 @@
-﻿use glyph_core::AppCommand;
-use lawn_ui::input::{InputState, TextareaState};
-use lawn_ui::message_scroller::MessageScrollerState;
+use glyph_core::AppCommand;
+use lawn_ui::input::InputState;
 use gpui::{AnyWindowHandle, Entity, Subscription};
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
@@ -19,16 +18,6 @@ pub struct Store {
 
     // GPUI entity handles needed for presentation and effects
     pub search: Entity<InputState>,
-    pub composer: Entity<TextareaState>,
-    pub messages_scroller: Entity<MessageScrollerState>,
-    #[allow(dead_code)]
-    pub ticket_input: Entity<InputState>,
-    #[allow(dead_code)]
-    pub profile_name: Entity<InputState>,
-    #[allow(dead_code)]
-    pub profile_bio: Entity<InputState>,
-    #[allow(dead_code)]
-    pub group_title: Entity<InputState>,
     pub call_model: Entity<CallViewModel>,
     pub call_window: Option<AnyWindowHandle>,
     pub overlay: gpui_transit::OverlayNavigator<
@@ -37,12 +26,12 @@ pub struct Store {
     >,
     pub chat_slot: gpui_transit::SlotNavigator<
         crate::app::routes::ChatRoomRoute,
-        crate::app::components::chat::ChatRoomFeature,
+        crate::app::features::chat_room::ChatRoomFeature,
     >,
-    pub sidebar: Entity<crate::app::components::sidebar::SidebarFeature>,
+    pub sidebar: Entity<crate::app::features::chat_list::SidebarFeature>,
     pub inspector_stack: gpui_transit::StackNavigator<
         crate::app::routes::InspectorRoute,
-        crate::app::components::inspector::InspectorHost,
+        crate::app::features::inspector::InspectorHost,
     >,
 
     pub _tray: Option<TrayItem>,
@@ -50,20 +39,13 @@ pub struct Store {
 }
 
 impl Store {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         db: glyph_core::Store,
         state: AppState,
         commands: mpsc::Sender<AppCommand>,
         search: Entity<InputState>,
-        composer: Entity<TextareaState>,
-        messages_scroller: Entity<MessageScrollerState>,
-        ticket_input: Entity<InputState>,
-        profile_name: Entity<InputState>,
-        profile_bio: Entity<InputState>,
-        group_title: Entity<InputState>,
         call_model: Entity<CallViewModel>,
-        sidebar: Entity<crate::app::components::sidebar::SidebarFeature>,
+        sidebar: Entity<crate::app::features::chat_list::SidebarFeature>,
         subscriptions: Vec<Subscription>,
     ) -> Self {
         Self {
@@ -71,12 +53,6 @@ impl Store {
             state,
             commands,
             search,
-            composer,
-            messages_scroller,
-            ticket_input,
-            profile_name,
-            profile_bio,
-            group_title,
             call_model,
             call_window: None,
             overlay: gpui_transit::OverlayNavigator::new(),

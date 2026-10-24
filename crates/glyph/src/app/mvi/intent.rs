@@ -1,11 +1,11 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 
 use glyph_core::{AppEvent, CallPhase, ChatId, EndpointId};
 use gpui::Pixels;
 
 use crate::app::actions::TrayAction;
-use crate::app::components::sidebar::SidebarTab;
-use crate::app::pages::AppPage;
+use crate::app::features::chat_list::SidebarTab;
+use crate::app::routes::AppPage;
 use crate::app::status::UserStatus;
 
 /// All user intentions and external stimuli that can drive state transitions in Glyph.

@@ -1,4 +1,4 @@
-﻿mod app;
+mod app;
 mod call_window;
 mod prefs;
 pub mod updater;
@@ -252,7 +252,7 @@ impl gpui::Render for StartupErrorView {
         _window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        use lawn_ui::button::{Button, ButtonVariants};
+        use lawn_ui::button::Button;
         use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
         use gpui::prelude::*;
 

@@ -1,7 +1,7 @@
-﻿use std::collections::HashSet;
+use std::collections::HashSet;
 
 use glyph_core::{ContactRecord, EndpointId};
-use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::button::Button;
 use lawn_ui::checkbox::Checkbox;
 use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use lawn_ui::form::Field;

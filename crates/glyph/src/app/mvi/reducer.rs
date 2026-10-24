@@ -1,12 +1,12 @@
-﻿use glyph_core::{AppCommand, AppEvent, ChatId, PresenceStatus};
+use glyph_core::{AppCommand, AppEvent, ChatId, PresenceStatus};
 use gpui::px;
 
 use crate::app::actions::TrayAction;
-use crate::app::components::sidebar::SidebarTab;
+use crate::app::features::chat_list::SidebarTab;
 use crate::app::mvi::effect::{DialogKind, Effect};
 use crate::app::mvi::intent::Intent;
 use crate::app::mvi::model::AppState;
-use crate::app::pages::AppPage;
+use crate::app::routes::AppPage;
 use crate::app::status::UserStatus;
 
 /// Pure reducer function mapping `(state, intent)` to a new state and a list of side effects.
@@ -59,7 +59,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         }
         Intent::OpenSettingsPage(page_ix) => {
             effects.push(Effect::EnsureAudioDevicesLoaded);
-            if page_ix != crate::app::pages::settings::PAGE_AUDIO {
+            if page_ix != crate::app::features::settings::PAGE_AUDIO {
                 effects.push(Effect::StopAudioTests);
             }
             state.settings_selected_page = page_ix;
@@ -69,7 +69,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
         Intent::OpenFfmpegFilters => {
             effects.extend(reduce(
                 state,
-                Intent::OpenSettingsPage(crate::app::pages::settings::PAGE_FFMPEG),
+                Intent::OpenSettingsPage(crate::app::features::settings::PAGE_FFMPEG),
             ));
         }
         Intent::CloseActiveOverlayOrPage => {
@@ -110,9 +110,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 }
                 if has_text {
                     effects.push(Effect::SendCommand(AppCommand::SendText { chat_id, body: text }));
-                    effects.push(Effect::ClearComposer);
                 }
-                effects.push(Effect::ScrollMessagesToEnd);
             }
         }
         Intent::PickMedia => {
@@ -150,7 +148,6 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             if state.active == Some(chat_id) {
                 state.active = state.chats.first().map(|c| c.id);
                 state.messages.clear();
-                effects.push(Effect::ResetMessageScroller(0));
                 if let Some(new_id) = state.active {
                     effects.push(Effect::SendCommand(AppCommand::OpenChat(new_id)));
                 }
@@ -273,7 +270,6 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                     if !state.chats.iter().any(|c| c.id == active_id) {
                         state.active = state.chats.first().map(|c| c.id);
                         state.messages.clear();
-                        effects.push(Effect::ResetMessageScroller(0));
                         if let Some(new_id) = state.active {
                             effects.push(Effect::SendCommand(AppCommand::OpenChat(new_id)));
                         }
@@ -302,15 +298,12 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             }
             AppEvent::Messages { chat_id, messages } => {
                 if state.active == Some(chat_id) {
-                    let count = messages.len();
                     state.messages = messages;
-                    effects.push(Effect::ResetMessageScroller(count));
                 }
             }
             AppEvent::IncomingMessage { chat_id, message } => {
                 if state.active == Some(chat_id) {
                     state.messages.push(message);
-                    effects.push(Effect::AppendMessageScroller(1));
                 }
             }
             AppEvent::MessageDeliveryFailed { chat_id, message_id } => {
@@ -318,7 +311,6 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                     && let Some(pos) = state.messages.iter().position(|m| m.id == message_id)
                 {
                     state.messages[pos].status = glyph_core::MessageStatus::Failed;
-                    effects.push(Effect::RemeasureMessageScroller(pos..pos + 1));
                 }
                 state.status = "Сообщение не доставлено · Нажмите «Отправить снова»".into();
             }
@@ -354,11 +346,6 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             }
             AppEvent::MediaReady { hash, path } => {
                 state.media.insert(hash, path);
-                for (idx, msg) in state.messages.iter().enumerate() {
-                    if msg.attachments.iter().any(|a| a.blob_hash.0 == hash) {
-                        effects.push(Effect::RemeasureMessageScroller(idx..idx + 1));
-                    }
-                }
             }
             AppEvent::Call(phase) => {
                 effects.extend(reduce(state, Intent::HandleCallPhase(phase)));
@@ -369,7 +356,6 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
             AppEvent::ChatOpened(chat_id) => {
                 state.active = Some(chat_id);
                 state.messages.clear();
-                effects.push(Effect::ResetMessageScroller(0));
             }
             AppEvent::CallStats { .. }
             | AppEvent::CallMediaSync { .. }
@@ -413,19 +399,7 @@ fn select_chat_internal(
     }
     state.active = Some(id);
     state.messages.clear();
-    effects.push(Effect::ResetMessageScroller(0));
     effects.push(Effect::SendCommand(AppCommand::OpenChat(id)));
-
-    let placeholder = if let Some(chat) = state.chats.iter().find(|c| c.id == id) {
-        if chat.chat_type == glyph_core::ChatType::P2PSecret {
-            "Секретный P2P чат (сообщения не сохраняются на сервере)…"
-        } else {
-            "Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)"
-        }
-    } else {
-        "Напишите сообщение… (Enter — отправить, Shift+Enter — новая строка)"
-    };
-    effects.push(Effect::SyncComposerPlaceholder(placeholder));
 }
 
 #[cfg(test)]
@@ -443,14 +417,12 @@ mod tests {
         assert_eq!(state.navigation_history, vec![chat_id]);
         assert_eq!(state.navigation_index, 0);
 
-        // Check effects: ResetMessageScroller, OpenChat command, SyncComposerPlaceholder
-        assert!(effects.iter().any(|e| matches!(e, Effect::ResetMessageScroller(0))));
+        // Check effects: OpenChat command
         assert!(
             effects.iter().any(
                 |e| matches!(e, Effect::SendCommand(AppCommand::OpenChat(id)) if *id == chat_id)
             )
         );
-        assert!(effects.iter().any(|e| matches!(e, Effect::SyncComposerPlaceholder(_))));
     }
 
     #[test]
@@ -489,8 +461,6 @@ mod tests {
         let effects = reduce(&mut state, Intent::SendMessage { text: "Привет, мир!".to_string() });
 
         assert!(effects.iter().any(|e| matches!(e, Effect::SendCommand(AppCommand::SendText { body, .. }) if body == "Привет, мир!")));
-        assert!(effects.iter().any(|e| matches!(e, Effect::ClearComposer)));
-        assert!(effects.iter().any(|e| matches!(e, Effect::ScrollMessagesToEnd)));
     }
 
     #[test]

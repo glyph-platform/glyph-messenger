@@ -1,5 +1,3 @@
-﻿use std::ops::Range;
-
 use glyph_core::{AppCommand, CallPhase, ChatId, EndpointId};
 use gpui::SharedString;
 
@@ -36,14 +34,6 @@ pub enum Effect {
 
     // --- Inputs & Focus ---
     FocusSearch,
-    SyncComposerPlaceholder(&'static str),
-    ClearComposer,
-
-    // --- Scroller Management ---
-    ResetMessageScroller(usize),
-    AppendMessageScroller(usize),
-    RemeasureMessageScroller(Range<usize>),
-    ScrollMessagesToEnd,
 
     // --- File Dialog ---
     PickMediaFileDialog,

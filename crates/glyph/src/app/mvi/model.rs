@@ -1,4 +1,4 @@
-﻿use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use glyph_core::{
@@ -6,8 +6,8 @@ use glyph_core::{
 };
 use gpui::{Pixels, SharedString, px};
 
-use crate::app::components::sidebar::SidebarTab;
-use crate::app::pages::AppPage;
+use crate::app::features::chat_list::SidebarTab;
+use crate::app::routes::AppPage;
 use crate::app::status::UserStatus;
 
 /// Pure application model holding all domain and UI presentation state.

@@ -1,10 +1,10 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 
 use glyph_core::{AppCommand, DataDirStats, clear_cache, format_bytes, inspect_data_dir};
 use lawn_ui::IconName;
-use lawn_ui::button::{Button, ButtonVariants};
+use lawn_ui::button::Button;
 use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use lawn_ui::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{App, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*};
 use tokio::sync::mpsc;
 
