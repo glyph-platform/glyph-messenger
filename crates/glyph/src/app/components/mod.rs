@@ -1,10 +1,13 @@
-pub mod activity_bar;
 pub mod call;
 pub mod chat;
 pub mod inspector;
 pub mod layout;
+pub mod navigation_rail;
 pub mod sidebar;
 pub mod title_bar;
+
+#[allow(unused_imports)]
+pub use navigation_rail as activity_bar;
 
 #[allow(unused_imports)]
 pub use call::*;

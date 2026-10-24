@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(control(cx, editor.clone()).focused(), Some(true));
         assert_eq!(draft(&fixture, cx), "Draft kept while resizing");
 
-        click(cx, "activity-bar-settings");
+        click(cx, "navigation-rail-settings");
         cx.update(|_, cx| {
             assert_eq!(fixture.view.read(cx).current_page, crate::app::pages::AppPage::Settings)
         });

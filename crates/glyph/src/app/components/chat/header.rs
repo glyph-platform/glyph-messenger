@@ -234,26 +234,61 @@ impl ChatRoomFeature {
                     .items_center()
                     .when(is_direct || active_chat.kind == ChatKind::Group, |el| {
                         let disp_call = dispatcher.clone();
-                        let disp_video = dispatcher.clone();
+                        let disp_menu = dispatcher.clone();
                         el.child(
-                            Button::new("btn-call-audio")
-                                .outline()
-                                .pill()
-                                .icon(IconName::Phone)
-                                .label("Звонок")
-                                .tooltip("Аудиозвонок (Ctrl+Shift+E)")
-                                .on_click(
-                                    disp_call.on_click(ChatRoomIntent::StartCall { video: false }),
-                                ),
-                        )
-                        .child(
-                            Button::new("btn-call-video")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Video)
-                                .tooltip("Видеозвонок")
-                                .on_click(
-                                    disp_video.on_click(ChatRoomIntent::StartCall { video: true }),
+                            h_flex()
+                                .id("btn-call-split")
+                                .items_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
+                                .overflow_hidden()
+                                .child(
+                                    Button::new("btn-call-audio")
+                                        .ghost()
+                                        .h(gpui::rems(36. / 14.))
+                                        .px_3()
+                                        .rounded_none()
+                                        .icon(IconName::Phone)
+                                        .label("Звонок")
+                                        .tooltip("Аудиозвонок (Ctrl+Shift+E)")
+                                        .on_click(
+                                            disp_call.on_click(ChatRoomIntent::StartCall { video: false }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(1.))
+                                        .h(gpui::rems(18. / 14.))
+                                        .bg(cx.theme().border)
+                                        .flex_shrink_0(),
+                                )
+                                .child(
+                                    Button::new("btn-call-dropdown")
+                                        .ghost()
+                                        .h(gpui::rems(36. / 14.))
+                                        .px_2()
+                                        .rounded_none()
+                                        .icon(IconName::ChevronDown)
+                                        .tooltip("Параметры звонка")
+                                        .dropdown_menu({
+                                            let disp = disp_menu.clone();
+                                            move |menu, _, _| {
+                                                let d_video = disp.clone();
+                                                let d_audio = disp.clone();
+                                                menu.item(
+                                                    PopupMenuItem::new("Видеозвонок")
+                                                        .icon(IconName::Video)
+                                                        .on_click(d_video.on_click(ChatRoomIntent::StartCall { video: true })),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new("Аудиозвонок")
+                                                        .icon(IconName::Phone)
+                                                        .on_click(d_audio.on_click(ChatRoomIntent::StartCall { video: false })),
+                                                )
+                                            }
+                                        }),
                                 ),
                         )
                     })

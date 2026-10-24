@@ -10,8 +10,12 @@ use crate::app::pages::AppPage;
 use crate::app::state::GlyphApp;
 
 impl GlyphApp {
-    /// Renders the persistent desktop Activity Bar (Navigation Rail) on the left side of the window.
-    pub fn render_activity_bar(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// Renders the persistent desktop Navigation Rail on the left side of the window.
+    pub fn render_navigation_rail(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let current_page = self.current_page;
         let total_unread: u32 = self.chats.iter().map(|c| c.unread).sum();
         let online_count = self.online.len();
@@ -27,7 +31,7 @@ impl GlyphApp {
 
         // Top navigation items
         let is_chats = current_page == AppPage::Chats;
-        let mut chats_btn = Button::new("activity-bar-chats")
+        let mut chats_btn = Button::new("navigation-rail-chats")
             .ghost()
             .w(gpui::rems(40. / 14.))
             .h(gpui::rems(40. / 14.))
@@ -54,7 +58,7 @@ impl GlyphApp {
         }
 
         let is_network = current_page == AppPage::Network;
-        let mut network_btn = Button::new("activity-bar-network")
+        let mut network_btn = Button::new("navigation-rail-network")
             .ghost()
             .w(gpui::rems(40. / 14.))
             .h(gpui::rems(40. / 14.))
@@ -77,7 +81,7 @@ impl GlyphApp {
         }
 
         let is_vault = current_page == AppPage::Vault;
-        let vault_btn = Button::new("activity-bar-vault")
+        let vault_btn = Button::new("navigation-rail-vault")
             .ghost()
             .w(gpui::rems(40. / 14.))
             .h(gpui::rems(40. / 14.))
@@ -89,7 +93,7 @@ impl GlyphApp {
             }));
 
         let is_calls = current_page == AppPage::Calls;
-        let calls_btn = Button::new("activity-bar-calls")
+        let calls_btn = Button::new("navigation-rail-calls")
             .ghost()
             .w(gpui::rems(40. / 14.))
             .h(gpui::rems(40. / 14.))
@@ -101,7 +105,7 @@ impl GlyphApp {
             }));
 
         let is_settings = current_page == AppPage::Settings;
-        let settings_btn = Button::new("activity-bar-settings")
+        let settings_btn = Button::new("navigation-rail-settings")
             .ghost()
             .w(gpui::rems(40. / 14.))
             .h(gpui::rems(40. / 14.))
@@ -137,7 +141,7 @@ impl GlyphApp {
                 .into_any_element()
         };
 
-        let profile_btn = Button::new("activity-bar-profile")
+        let profile_btn = Button::new("navigation-rail-profile")
             .ghost()
             .w(gpui::rems(40. / 14.))
             .h(gpui::rems(40. / 14.))
@@ -148,7 +152,7 @@ impl GlyphApp {
             .child(avatar_el);
 
         v_flex()
-            .id("activity-bar")
+            .id("navigation-rail")
             .w(gpui::rems(64. / 14.))
             .h_full()
             .py_3()
@@ -162,26 +166,20 @@ impl GlyphApp {
                     .w_full()
                     .gap_3()
                     .items_center()
-                    .child(
-                        div()
-                            .size(gpui::rems(32. / 14.))
-                            .mb_3()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(cx.theme().radius)
-                            .bg(cx.theme().primary)
-                            .text_color(cx.theme().primary_foreground)
-                            .text_base()
-                            .font_semibold()
-                            .child("G"),
-                    )
+                    .child(div().mb_3().child(profile_btn))
                     .child(chats_btn)
                     .child(network_btn)
                     .child(vault_btn)
                     .child(calls_btn),
             )
-            .child(v_flex().w_full().gap_3().items_center().child(settings_btn).child(profile_btn))
+            .child(v_flex().w_full().gap_3().items_center().child(settings_btn))
             .into_any_element()
+    }
+
+    /// Backwards-compatible alias for [`Self::render_navigation_rail`].
+    #[inline]
+    #[allow(dead_code)]
+    pub fn render_activity_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.render_navigation_rail(window, cx)
     }
 }

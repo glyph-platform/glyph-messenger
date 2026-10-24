@@ -265,7 +265,7 @@ impl Render for GlyphApp {
                     .size_full()
                     .flex_1()
                     .overflow_hidden()
-                    .child(self.render_activity_bar(window, cx))
+                    .child(self.render_navigation_rail(window, cx))
                     .child(div().size_full().flex_1().overflow_hidden().child(
                         match self.current_page {
                             AppPage::Chats => {

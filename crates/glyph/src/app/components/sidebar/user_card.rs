@@ -11,6 +11,7 @@ use gpui::{
 use super::{SidebarFeature, SidebarOutput};
 
 impl SidebarFeature {
+    #[allow(dead_code)]
     pub fn render_user_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let app_view = cx.entity().clone();
 

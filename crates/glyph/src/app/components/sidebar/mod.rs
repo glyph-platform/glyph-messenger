@@ -357,8 +357,6 @@ impl Render for SidebarFeature {
             }
         };
 
-        let user_card = self.render_user_card(cx);
-
         v_flex()
             .id("chats-sidebar")
             .size_full()
@@ -373,17 +371,6 @@ impl Render for SidebarFeature {
                     .px_2()
                     .py_1p5()
                     .child(list_content),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .px_2()
-                    .py_1p5()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().tokens.sidebar)
-                    .child(user_card),
             )
             .into_any_element()
     }
