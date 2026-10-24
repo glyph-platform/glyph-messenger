@@ -46,7 +46,12 @@ impl Node {
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
 
         let candidates = crate::relay::build_relay_candidates(&config.relay_urls);
-        let relay_map = crate::relay::create_relay_map(&candidates);
+        let Some(primary_relay) = candidates.first() else {
+            return Err(NetError::Other("no valid relay candidates configured".into()));
+        };
+        let relay_map = crate::relay::create_relay_map(std::slice::from_ref(primary_relay));
+
+        info!(relay = %primary_relay, "starting with primary relay only");
 
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(config.identity.secret().clone())
@@ -62,7 +67,22 @@ impl Node {
             .bind()
             .await?;
 
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(4), endpoint.online()).await;
+        let primary_online = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            endpoint.online(),
+        )
+        .await
+        .is_ok();
+        if !primary_online {
+            let added = crate::relay::enable_fallback_relays(&relay_map, &candidates);
+            tracing::warn!(
+                relay = %primary_relay,
+                fallback_count = added,
+                "primary relay did not connect within startup timeout; enabling fallbacks"
+            );
+            endpoint.network_change().await;
+        }
+
         let endpoint_id = config.identity.endpoint_id();
         info!(%endpoint_id, "endpoint bound");
 

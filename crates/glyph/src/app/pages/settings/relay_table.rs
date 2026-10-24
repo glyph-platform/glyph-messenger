@@ -71,7 +71,7 @@ struct AddRelayState {
     input: Entity<InputState>,
 }
 
-/// Renders the P2P Relay Servers interactive priority table.
+/// Renders the P2P relay server list.
 pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> AnyElement {
     // Keyed state for adding a custom relay
     let add_state = window.use_keyed_state("settings-add-relay-field", cx, |window, cx| {
@@ -144,7 +144,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                     input.set_value("", window, cx);
                                 });
                                 window.push_notification(
-                                    "Relay-сервер добавлен в таблицу приоритетов",
+                                    "Relay-сервер добавлен в список резервных серверов",
                                     cx,
                                 );
                             } else {
@@ -162,12 +162,12 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                 .small()
                 .icon(IconName::RotateCw)
                 .label("Сбросить по умолчанию")
-                .tooltip("Восстановить исходный список и порядок серверов")
+                .tooltip("Восстановить исходный список резервных серверов")
                 .on_click(move |_, window, cx| {
                     Preferences::update(cx, |prefs| {
                         prefs.reset_relays_to_default();
                     });
-                    window.push_notification("Порядок relay-серверов сброшен к исходному", cx);
+                    window.push_notification("Список резервных relay-серверов сброшен", cx);
                 }),
         );
 
@@ -183,7 +183,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
         .text_xs()
         .font_semibold()
         .text_color(theme.muted_foreground)
-        .child(div().w_20().child("Приоритет"))
+        .child(div().w_20().child("Позиция"))
         .child(div().flex_1().child("Адрес Relay-сервера"))
         .child(div().w_48().child("Регион / Роль"))
         .child(div().w_32().text_right().child("Порядок / Действия"));
@@ -308,7 +308,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                 .tooltip(if ix == 1 {
                                     "Нельзя поднять выше основного релея #1"
                                 } else {
-                                    "Повысить приоритет (переместить выше)"
+                                    "Переместить выше в списке"
                                 })
                                 .on_click(move |_, _, cx| {
                                     Preferences::update(cx, |prefs| {
@@ -322,7 +322,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                 .xsmall()
                                 .icon(IconName::ChevronDown)
                                 .disabled(is_last)
-                                .tooltip("Понизить приоритет (переместить ниже)")
+                                .tooltip("Переместить ниже в списке")
                                 .on_click(move |_, _, cx| {
                                     Preferences::update(cx, |prefs| {
                                         prefs.move_relay_down(ix);
@@ -372,7 +372,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                         Preferences::update(cx, |prefs| {
                             prefs.move_relay(from, to);
                         });
-                        window.push_notification("Приоритет relay-сервера изменён", cx);
+                        window.push_notification("Позиция relay-сервера изменена", cx);
                     }
                 })
                 .into_any_element()
@@ -400,7 +400,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child("💡 Чем выше relay-сервер в списке, тем выше его приоритет. Сервер #1 (ретранслятор.мснжер.рф) закреплён и опрашивается первым. При потере соединения Glyph автоматически переключается на следующий доступный relay."),
+                .child("💡 Glyph сначала подключается к закреплённому серверу сообщества. Если за 4 секунды соединение не установлено или позже обрывается, приложение включает резервные relay-серверы. Среди доступных серверов iroh выбирает home relay по задержке; порядок резервного списка этот выбор не задаёт."),
         );
 
     v_flex()

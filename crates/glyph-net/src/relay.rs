@@ -131,6 +131,21 @@ pub fn create_relay_map(candidates: &[RelayUrl]) -> RelayMap {
     RelayMap::from_iter(candidates.iter().cloned())
 }
 
+/// Adds the fallback candidates (all candidates after the pinned primary) to the relay map.
+///
+/// The endpoint starts with only the primary relay configured so that iroh cannot choose a
+/// fallback based on latency before the primary has had a chance to connect.
+pub fn enable_fallback_relays(relay_map: &RelayMap, candidates: &[RelayUrl]) -> usize {
+    let mut added = 0;
+    for relay in candidates.iter().skip(1) {
+        if !relay_map.contains(relay) {
+            relay_map.insert(relay.clone(), Arc::new(RelayConfig::from(relay.clone())));
+            added += 1;
+        }
+    }
+    added
+}
+
 /// Spawns the relay failover supervisor task.
 ///
 /// It monitors `endpoint.home_relay_status()` and `endpoint.watch_addr()`.
