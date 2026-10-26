@@ -34,7 +34,7 @@ pub fn updates_page(_cx: &App) -> SettingPage {
                             )
                     }),
                 )
-                .description("Официальный репозиторий: glyph-messenger/glyph-release")
+                .description("Официальный репозиторий: glyph-platform/glyph-release")
                 .keywords(["version", "версия", "релиз", "github"]),
             ),
         )

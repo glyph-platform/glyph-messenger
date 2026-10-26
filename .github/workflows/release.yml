@@ -37,7 +37,7 @@ jobs:
       - name: Verify RELEASE_TOKEN secret
         run: |
           if [ -z "${{ secrets.RELEASE_TOKEN }}" ]; then
-            echo "::error::Secret RELEASE_TOKEN is not configured! Please configure a Personal Access Token with write permissions for glyph-messenger/glyph-release in repository Settings -> Secrets and variables -> Actions -> Repository secrets."
+            echo "::error::Secret RELEASE_TOKEN is not configured! Please configure a Personal Access Token with write permissions for glyph-platform/glyph-release in repository Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
 
@@ -91,7 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           echo "Checking repository ${TARGET_REPO}..."
           if ! gh api "repos/${TARGET_REPO}/commits" --silent 2>/dev/null; then
             echo "Repository ${TARGET_REPO} has no commits yet. Initializing with README.md..."
@@ -102,11 +102,11 @@ jobs:
             echo "Successfully initialized ${TARGET_REPO} with main branch."
           fi
 
-      - name: Record release commit in glyph-messenger/glyph-release
+      - name: Record release commit in glyph-platform/glyph-release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ steps.meta.outputs.tag }}"
           echo "Updating LATEST in ${TARGET_REPO} for release ${TAG}..."
           LATEST_SHA=$(gh api "repos/${TARGET_REPO}/contents/LATEST" --jq .sha 2>/dev/null || echo "")
@@ -122,11 +122,11 @@ jobs:
               -f content="$CONTENT_B64"
           fi
 
-      - name: Create draft release in glyph-messenger/glyph-release
+      - name: Create draft release in glyph-platform/glyph-release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ steps.meta.outputs.tag }}"
           TITLE="${{ steps.meta.outputs.title }}"
 
@@ -172,27 +172,27 @@ jobs:
           GLYPH_BUILD_RUN_NUMBER: ${{ github.run_number }}
           GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
           GLYPH_BUILD_TAG: ${{ needs.init-release.outputs.tag }}
-        run: cargo build --release -p glyph
+        run: cargo build --release -p glyph-messenger
 
       - name: Package Linux archive
         run: |
           mkdir -p dist
-          cp target/release/glyph dist/glyph
-          chmod +x dist/glyph
-          tar -czf dist/glyph-linux-x86_64.tar.gz -C dist glyph
+          cp target/release/glyph-messenger dist/glyph-messenger
+          chmod +x dist/glyph-messenger
+          tar -czf dist/glyph-messenger-linux-x86_64.tar.gz -C dist glyph-messenger
           cd dist
-          sha256sum glyph-linux-x86_64.tar.gz > glyph-linux-x86_64.tar.gz.sha256
+          sha256sum glyph-messenger-linux-x86_64.tar.gz > glyph-messenger-linux-x86_64.tar.gz.sha256
 
       - name: Upload Linux archive to glyph-release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ needs.init-release.outputs.tag }}"
           echo "Uploading Linux assets to $TARGET_REPO release $TAG..."
           gh release upload "$TAG" \
-            dist/glyph-linux-x86_64.tar.gz \
-            dist/glyph-linux-x86_64.tar.gz.sha256 \
+            dist/glyph-messenger-linux-x86_64.tar.gz \
+            dist/glyph-messenger-linux-x86_64.tar.gz.sha256 \
             --repo "$TARGET_REPO" \
             --clobber
 
@@ -240,27 +240,27 @@ jobs:
           GLYPH_BUILD_GIT_SHA: ${{ github.sha }}
           GLYPH_BUILD_TAG: ${{ needs.init-release.outputs.tag }}
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-        run: cargo build --release -p glyph
+        run: cargo build --release -p glyph-messenger
 
       - name: Package Windows archive
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist
-          Copy-Item target/release/glyph.exe -Destination dist/glyph.exe
+          Copy-Item target/release/glyph-messenger.exe -Destination dist/glyph-messenger.exe
           Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination dist/
-          Compress-Archive -Path dist/* -DestinationPath dist/glyph-windows-x86_64.zip
-          $hash = (Get-FileHash dist/glyph-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  glyph-windows-x86_64.zip" | Out-File -FilePath dist/glyph-windows-x86_64.zip.sha256 -Encoding ascii
+          Compress-Archive -Path dist/* -DestinationPath dist/glyph-messenger-windows-x86_64.zip
+          $hash = (Get-FileHash dist/glyph-messenger-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  glyph-messenger-windows-x86_64.zip" | Out-File -FilePath dist/glyph-messenger-windows-x86_64.zip.sha256 -Encoding ascii
 
       - name: Upload Windows archive to glyph-release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          $targetRepo = "glyph-messenger/glyph-release"
+          $targetRepo = "glyph-platform/glyph-release"
           $tag = "${{ needs.init-release.outputs.tag }}"
           Write-Host "Uploading Windows assets to $targetRepo release $tag..."
-          gh release upload $tag dist/glyph-windows-x86_64.zip dist/glyph-windows-x86_64.zip.sha256 --repo $targetRepo --clobber
+          gh release upload $tag dist/glyph-messenger-windows-x86_64.zip dist/glyph-messenger-windows-x86_64.zip.sha256 --repo $targetRepo --clobber
 
   publish-release:
     name: Publish Release to glyph-release
@@ -271,7 +271,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ needs.init-release.outputs.tag }}"
           mkdir -p dist
           gh release download "$TAG" --repo "$TARGET_REPO" --pattern "*.sha256" --dir dist
@@ -283,7 +283,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ needs.init-release.outputs.tag }}"
           gh release upload "$TAG" dist/SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
 
@@ -302,8 +302,8 @@ jobs:
           ### Downloads
           | Platform | File |
           |---|---|
-          | Linux (x86_64) | \`glyph-linux-x86_64.tar.gz\` |
-          | Windows (x86_64) | \`glyph-windows-x86_64.zip\` |
+          | Linux (x86_64) | \`glyph-messenger-linux-x86_64.tar.gz\` |
+          | Windows (x86_64) | \`glyph-messenger-windows-x86_64.zip\` |
 
           ### Checksums (SHA-256)
           \`\`\`
@@ -316,13 +316,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ needs.init-release.outputs.tag }}"
           TITLE="${{ needs.init-release.outputs.title }}"
 
           # Clean up intermediate .sha256 files from the release
-          gh release delete-asset "$TAG" glyph-linux-x86_64.tar.gz.sha256 --repo "$TARGET_REPO" --yes || true
-          gh release delete-asset "$TAG" glyph-windows-x86_64.zip.sha256 --repo "$TARGET_REPO" --yes || true
+          gh release delete-asset "$TAG" glyph-messenger-linux-x86_64.tar.gz.sha256 --repo "$TARGET_REPO" --yes || true
+          gh release delete-asset "$TAG" glyph-messenger-windows-x86_64.zip.sha256 --repo "$TARGET_REPO" --yes || true
 
           # Update release notes and publish (remove draft status)
           gh release edit "$TAG" \
@@ -343,7 +343,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          TARGET_REPO="glyph-messenger/glyph-release"
+          TARGET_REPO="glyph-platform/glyph-release"
           TAG="${{ needs.init-release.outputs.tag }}"
           echo "A build job failed. Deleting draft release $TAG from $TARGET_REPO..."
           gh release delete "$TAG" --repo "$TARGET_REPO" --yes || true

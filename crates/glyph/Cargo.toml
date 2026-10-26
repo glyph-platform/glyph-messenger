@@ -1,13 +1,13 @@
 [package]
-name = "glyph"
+name = "glyph-messenger"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Glyph — a peer-to-peer messenger"
+description = "Glyph Messenger — a peer-to-peer messenger"
 
 [[bin]]
-name = "glyph"
+name = "glyph-messenger"
 path = "src/main.rs"
 
 [dependencies]

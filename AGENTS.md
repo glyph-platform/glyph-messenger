@@ -130,11 +130,11 @@ Before concluding any UI or feature modification, always verify your changes:
 
 - **Check syntax & types**:
   ```bash
-  cargo check -p glyph
+  cargo check -p glyph-messenger
   ```
 - **Run tests (offline / locked)**:
   ```bash
-  cargo test -p glyph --offline --locked -- --skip updater::tests::test_live_github_api_check
+  cargo test -p glyph-messenger --offline --locked -- --skip updater::tests::test_live_github_api_check
   ```
 - **Format code**:
   ```bash
@@ -159,14 +159,14 @@ Completing a GitHub task includes creating a local commit for the verified task 
 2. Before closing the task, create a local commit containing only its changes. Review the diff and existing staged changes first; isolate the task changes without committing, discarding, or unstaging unrelated work. Do not use blanket staging or `git commit -a` in a dirty workspace. If task changes share files with unrelated edits, select only the relevant hunks or use an isolated index. Include the issue number in the commit message and report the resulting commit hash.
 3. When the user authorizes closing the task, close the issue with reason `completed`:
    ```bash
-   gh issue close <issue-number> --repo glyph-messenger/glyph --reason completed
+   gh issue close <issue-number> --repo glyph-platform/glyph-messenger --reason completed
    ```
-4. Update the matching issue card in **Glyph roadmap**: https://github.com/orgs/glyph-messenger/projects/3/ to **Done**. Identify the card by its exact issue URL, not by title or list position.
+4. Update the matching issue card in **Glyph roadmap**: https://github.com/orgs/glyph-platform/projects/3/ to **Done**. Identify the card by its exact issue URL, not by title or list position.
 5. Discover the current project ID, Status field ID, Done option ID, and item ID before updating. Do not hardcode GraphQL IDs:
    ```bash
-   gh project view 3 --owner glyph-messenger --format json
-   gh project field-list 3 --owner glyph-messenger --format json
-   gh project item-list 3 --owner glyph-messenger --format json --limit 100 --jq '.items[] | select(.content.url == "https://github.com/glyph-messenger/glyph/issues/<issue-number>") | {id, status, title}'
+   gh project view 3 --owner glyph-platform --format json
+   gh project field-list 3 --owner glyph-platform --format json
+   gh project item-list 3 --owner glyph-platform --format json --limit 100 --jq '.items[] | select(.content.url == "https://github.com/glyph-platform/glyph-messenger/issues/<issue-number>") | {id, status, title}'
    gh project item-edit --id <item-id> --project-id <project-id> --field-id <status-field-id> --single-select-option-id <done-option-id>
    ```
    Ensure the issue is included in the returned items; paginate or increase the limit if necessary. If the card is missing or permissions prevent an update, report that explicitly instead of claiming the project status changed.

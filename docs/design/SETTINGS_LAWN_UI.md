@@ -18,8 +18,8 @@
 Проверка:
 
 - `cargo test --offline --locked --all-targets` для lawn-ui: 41 тест библиотеки и 7 дополнительных тестов.
-- `cargo test -p glyph --offline --locked -- --skip updater::tests::test_live_github_api_check`: 33 теста. Сетевой тест проверки GitHub отдельно не запускался.
+- `cargo test -p glyph-messenger --offline --locked -- --skip updater::tests::test_live_github_api_check`: 33 теста. Сетевой тест проверки GitHub отдельно не запускался.
 - UI integration tests проверяют поиск, сохранение ввода, навигацию мышью и клавиатурой, выбор и закрытие меню, ограничения числовых полей, полную ширину панелей и окно 420 px при масштабе 150%.
-- `cargo build -p glyph --offline --locked` проходит с опубликованной Git-зависимостью.
+- `cargo build -p glyph-messenger --offline --locked` проходит с опубликованной Git-зависимостью.
 - Clippy для обоих проектов завершается успешно с существующими предупреждениями.
 - Все шесть разделов просмотрены в настоящем окне с отдельной демонстрационной базой; аппаратные тесты микрофона и камеры не запускались.

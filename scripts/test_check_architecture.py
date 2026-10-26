@@ -11,14 +11,14 @@ from check_architecture import check_metadata, main
 
 def fixture(extra_edges=None, extra_workspace=()):
     edges = {
-        "glyph": ["glyph-core"],
+        "glyph-messenger": ["glyph-core"],
         "glyph-core": ["glyph-domain", "glyph-store"],
         "glyph-domain": [],
         "glyph-store": ["redb"],
         "redb": [],
     }
     edges.update(extra_edges or {})
-    workspace = {"glyph", "glyph-core", "glyph-domain", "glyph-store", *extra_workspace}
+    workspace = {"glyph-messenger", "glyph-core", "glyph-domain", "glyph-store", *extra_workspace}
     # IDs deliberately differ from names, as they do in actual Cargo metadata.
     package_id = lambda name: f"path+file:///fixture/{name}#0.1.0"
     return {
@@ -64,7 +64,7 @@ class ArchitectureTests(unittest.TestCase):
     def test_ui_storage_edge_is_rejected_but_transitive_adapter_storage_is_allowed(self):
         for dependency in ["glyph-store", "redb"]:
             with self.subTest(dependency=dependency):
-                errors = check_metadata(fixture({"glyph": ["glyph-core", dependency]}))
+                errors = check_metadata(fixture({"glyph-messenger": ["glyph-core", dependency]}))
                 self.assertTrue(any("UI depends directly on storage" in error for error in errors))
 
     def test_workspace_cycle_is_reported_with_path(self):

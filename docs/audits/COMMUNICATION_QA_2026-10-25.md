@@ -9,7 +9,7 @@ Both screen-sharing failures described below have been fixed and re-tested.
 - Open the camera lazily, only for camera video or a screen-sharing camera overlay.
 - Added a deterministic partial-frame cancellation regression test.
 
-Final validation: **121 unit/integration tests and 4 documentation tests passed**, including both screen-sharing scenarios, shared-media controls, chat recreation, the voice-call flow and the network tests. One live GitHub updater test was excluded. `cargo check -p glyph --offline --locked` passed. Changed Rust files pass rustfmt and diff whitespace checks; whole-workspace formatting still reports unrelated existing differences.
+Final validation: **121 unit/integration tests and 4 documentation tests passed**, including both screen-sharing scenarios, shared-media controls, chat recreation, the voice-call flow and the network tests. One live GitHub updater test was excluded. `cargo check -p glyph-messenger --offline --locked` passed. Changed Rust files pass rustfmt and diff whitespace checks; whole-workspace formatting still reports unrelated existing differences.
 
 Final log: `target/communication-fix-validation.log`. The original failures and their reproduction are retained below as the pre-fix baseline. Actual file playback/perceptual synchronization and visual UI acceptance remain outside this verification.
 
@@ -45,7 +45,7 @@ Relevant implementation: `crates/glyph-net/src/call.rs`, `crates/glyph-net/src/c
 - `glyph-media`: 37 passed.
 - `glyph-domain`: 12 passed.
 - New `communication_smoke`: 1 passed, 2 failed. Total across these suites: 110 passed, 2 failed, 1 excluded.
-- `cargo check -p glyph --offline --locked`: passed.
+- `cargo check -p glyph-messenger --offline --locked`: passed.
 - `cargo fmt --all --check`: failed on pre-existing formatting differences across the working tree. New test passes standalone rustfmt check.
 
 The restricted initial run failed to create profile keys under the default temporary directory and could not connect peers. Moving TEMP/TMP under the workspace resolved key creation; granting network access resolved the existing peer tests. Those environment failures are not counted as product regressions.

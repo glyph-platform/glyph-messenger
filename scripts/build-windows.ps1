@@ -75,14 +75,14 @@ try {
 
     $targetDir = Join-Path $repoRoot 'target'
     $target = 'x86_64-pc-windows-msvc'
-    $cargoArgs = @('build', '--release', '-p', 'glyph', '--locked', '--target', $target, '--target-dir', $targetDir)
+    $cargoArgs = @('build', '--release', '-p', 'glyph-messenger', '--locked', '--target', $target, '--target-dir', $targetDir)
     if ($Offline) { $cargoArgs += '--offline' }
 
     Write-Host 'Building Glyph for Windows x64...'
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed (exit code $LASTEXITCODE)." }
 
-    $binary = Join-Path $targetDir "$target\release\glyph.exe"
+    $binary = Join-Path $targetDir "$target\release\glyph-messenger.exe"
     if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
         throw "Build output not found: $binary"
     }

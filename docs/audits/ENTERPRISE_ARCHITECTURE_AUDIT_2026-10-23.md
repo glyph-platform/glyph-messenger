@@ -7,7 +7,7 @@
 > - **Внедрена верификация отправителя MLS**: в `MlsPlaintext::Application { sender, bytes }` проверяется соответствие учетных данных отправителя.
 > - **Устранено падение при отставании подписчика R4 / E1.6**: реализована авто-ресинхронизация при `RecvError::Lagged`, удалено преждевременное смещение курсора в `seal_and_send`.
 > - **Архитектура UI**: `crates/glyph-ui` удалена, внедрены `lawn-ui` и Feature-Sliced Design.
-> Актуальные задачи и статусы ведутся в [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-messenger/projects/3). Этот аудит фиксирует исторический срез, а не текущий бэклог.
+> Актуальные задачи и статусы ведутся в [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-platform/projects/3). Этот аудит фиксирует исторический срез, а не текущий бэклог.
 
 Дата: 23 октября 2026. База: `8be0a0e7c72c8ceb8128c546197f6fc5871d5409` **плюс незакоммиченные изменения рабочего дерева** на момент проверки. Номера строк относятся к этому срезу.
 
@@ -17,7 +17,7 @@
 
 Обозначения: **P0** — блокер выпуска/допуска к доверенным данным; **P1** — обязательное исправление до Enterprise GA; **P2** — развитие после закрытия базовых рисков. P0 не означает, что каждый сценарий воспроизведен эксплуатационным тестом.
 
-На дату аудита продуктовые фазы назывались **Product P1–P5**, фазы архитектурной трансформации — **E1–E3**. Полная программа и зависимости теперь ведутся в [#63](https://github.com/glyph-messenger/glyph/issues/63).
+На дату аудита продуктовые фазы назывались **Product P1–P5**, фазы архитектурной трансформации — **E1–E3**. Полная программа и зависимости теперь ведутся в [#63](https://github.com/glyph-platform/glyph-messenger/issues/63).
 
 ## 1. Executive Summary: пять блокеров
 
@@ -39,7 +39,7 @@
 
 [ARCHITECTURE.md](../architecture/ARCHITECTURE.md) обещает, что UI работает только с core. Фактически `glyph/Cargo.toml:17–21` содержит прямые зависимости net/media/sync, core переэкспортирует конкретный `Store` (`glyph-core/src/lib.rs:31–35`), а UI хранит его вместе с навигацией, entities и transport sender (`glyph/src/app/mvi/store.rs:15–49`). Главное нарушение — конкретные storage/network типы и функции доступны через границу, которая должна задавать прикладные контракты. Само наличие зависимости не доказывает ошибку; здесь она подтверждается вызовами БД в UI.
 
-Три владельца копий истории — `AppState.messages`, `ChatRoomState.messages` и БД. `state.rs:378–405,1485–1508,1574–1587` обновляет их через разные пути; reducer также добавляет `IncomingMessage` (`mvi/reducer.rs:309`). На GPUI thread выполняются синхронные requery и полные списки чатов; `Store::chats` сканирует/сортирует все записи (`glyph-store/src/store.rs:203–216`). Это незавершенный переход к SSOT, уже правильно описанный в [Спецификация #25](https://github.com/glyph-messenger/glyph/issues/25).
+Три владельца копий истории — `AppState.messages`, `ChatRoomState.messages` и БД. `state.rs:378–405,1485–1508,1574–1587` обновляет их через разные пути; reducer также добавляет `IncomingMessage` (`mvi/reducer.rs:309`). На GPUI thread выполняются синхронные requery и полные списки чатов; `Store::chats` сканирует/сортирует все записи (`glyph-store/src/store.rs:203–216`). Это незавершенный переход к SSOT, уже правильно описанный в [Спецификация #25](https://github.com/glyph-platform/glyph-messenger/issues/25).
 
 **TO-BE: modular monolith с ports/adapters на клиенте; отдельно масштабируемый server delivery plane.** Крупная переработка обязательна. Выделение десятка сетевых микросервисов без границ данных добавит распределенные отказы. Сначала изолировать модель, порты, ownership и транзакции; процесс выделять при наличии отдельного SLA, профиля нагрузки или требований изоляции.
 
@@ -137,7 +137,7 @@ Security gates: Rustfmt, Clippy и type-check supported feature/platform matrix;
 
 Release `publish-release` зависит от build jobs, а не CI (`release.yml:267`); `LATEST` меняется до сборок (`:105–123`). Existing release может стать draft, assets clobber, failed cleanup может его удалить. Требуется pipeline: exact source SHA → quality/security gates → immutable signed candidate → platform/upgrade smoke → promotion → pointer update **последним**. Serialize promotion, retries по digest; опубликованный release не перезаписывать/не удалять при failed rerun. Branch protections и environment approvals вне репозитория не проверялись.
 
-**C2 / P0 — установка.** `self_replace` executable (`updater.rs:752`) и отдельные DLL copy (`:773`) не являются атомарной заменой bundle; manifest write error игнорируется (`:797`). Cleanup удаляет `.old_update` до boot-success (`main.rs:104`; updater.rs:690). Вернуть целевую one-shot installer модель из [Спецификация #30](https://github.com/glyph-messenger/glyph/issues/30): versioned staging directory → verify → quiesce parent → journal → switch active version → restart → durable boot acknowledgement → GC. Автоматический rollback/roll-forward с schema compatibility; не откатывать бинарник на несовместимую БД. Installation по directory/manifest allowlist; запрет выхода за root, нежелательных links и resource bombs.
+**C2 / P0 — установка.** `self_replace` executable (`updater.rs:752`) и отдельные DLL copy (`:773`) не являются атомарной заменой bundle; manifest write error игнорируется (`:797`). Cleanup удаляет `.old_update` до boot-success (`main.rs:104`; updater.rs:690). Вернуть целевую one-shot installer модель из [Спецификация #30](https://github.com/glyph-platform/glyph-messenger/issues/30): versioned staging directory → verify → quiesce parent → journal → switch active version → restart → durable boot acknowledgement → GC. Автоматический rollback/roll-forward с schema compatibility; не откатывать бинарник на несовместимую БД. Installation по directory/manifest allowlist; запрет выхода за root, нежелательных links и resource bombs.
 
 **C3 / P1 — ресурсы updater.** Весь архив копится в RAM (`updater.rs:397–402`), ZIP/TAR не имеют общего unpack budget (`:570,602–634`). Существующие enclosed/path checks сохранить. Ввести streaming download/hash в файл, hard size limit, max entries/unpacked bytes/ratio, free space check и deadline metadata. Не считать trimming working set доказательством ограниченной памяти.
 
@@ -153,7 +153,7 @@ Release `publish-release` зависит от build jobs, а не CI (`release.y
 
 ## 3. Перенесённые требования
 
-Целевые контракты, инварианты, программа трансформации и измеримые условия приёмки перенесены в [программу #63](https://github.com/glyph-messenger/glyph/issues/63). Этот файл сохраняет исторические findings и результаты исходной проверки.
+Целевые контракты, инварианты, программа трансформации и измеримые условия приёмки перенесены в [программу #63](https://github.com/glyph-platform/glyph-messenger/issues/63). Этот файл сохраняет исторические findings и результаты исходной проверки.
 
 ## 4. Что проверено исполнением
 

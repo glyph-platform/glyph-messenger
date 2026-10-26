@@ -1,4 +1,4 @@
-﻿use std::io::Read;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -6,11 +6,11 @@ use lawn_ui::WindowExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const REPO_OWNER: &str = "glyph-messenger";
+pub const REPO_OWNER: &str = "glyph-platform";
 pub const REPO_NAME: &str = "glyph-release";
-pub const REPO_URL: &str = "https://github.com/glyph-messenger/glyph-release";
+pub const REPO_URL: &str = "https://github.com/glyph-platform/glyph-release";
 pub const GITHUB_API_RELEASES_URL: &str =
-    "https://api.github.com/repos/glyph-messenger/glyph-release/releases";
+    "https://api.github.com/repos/glyph-platform/glyph-release/releases";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ReleaseAsset {
@@ -331,7 +331,7 @@ pub async fn check_for_updates(include_prereleases: bool) -> Result<UpdateStatus
 pub fn find_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        if let Some(a) = assets.iter().find(|a| a.name == "glyph-linux-x86_64.tar.gz") {
+        if let Some(a) = assets.iter().find(|a| a.name == "glyph-messenger-linux-x86_64.tar.gz") {
             return Some(a);
         }
         assets.iter().find(|a| a.name.contains("linux") && a.name.ends_with(".tar.gz"))
@@ -340,7 +340,7 @@ pub fn find_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     #[cfg(target_os = "windows")]
     {
         #[cfg(target_arch = "x86_64")]
-        if let Some(a) = assets.iter().find(|a| a.name == "glyph-windows-x86_64.zip") {
+        if let Some(a) = assets.iter().find(|a| a.name == "glyph-messenger-windows-x86_64.zip") {
             return Some(a);
         }
         assets
@@ -737,7 +737,8 @@ pub fn apply_update_to_target_dir(
         None
     };
 
-    let binary_name = if cfg!(target_os = "windows") { "glyph.exe" } else { "glyph" };
+    let binary_name =
+        if cfg!(target_os = "windows") { "glyph-messenger.exe" } else { "glyph-messenger" };
 
     // 1. Replace the main executable using self_replace
     let staged_binary = staging_dir.join(binary_name);
@@ -984,22 +985,22 @@ mod tests {
                 "tag_name": "v0.1.0-pre.4",
                 "name": "Glyph v0.1.0-pre.4 (b13728c)",
                 "body": "Test release notes",
-                "html_url": "https://github.com/glyph-messenger/glyph-release/releases/tag/v0.1.0-pre.4",
+                "html_url": "https://github.com/glyph-platform/glyph-release/releases/tag/v0.1.0-pre.4",
                 "draft": false,
                 "prerelease": true,
                 "published_at": "2026-09-23T14:36:26Z",
                 "assets": [
                     {
                         "id": 583952962,
-                        "name": "glyph-linux-x86_64.tar.gz",
+                        "name": "glyph-messenger-linux-x86_64.tar.gz",
                         "size": 22786677,
-                        "browser_download_url": "https://example.com/glyph-linux-x86_64.tar.gz"
+                        "browser_download_url": "https://example.com/glyph-messenger-linux-x86_64.tar.gz"
                     },
                     {
                         "id": 583952967,
-                        "name": "glyph-windows-x86_64.zip",
+                        "name": "glyph-messenger-windows-x86_64.zip",
                         "size": 13722112,
-                        "browser_download_url": "https://example.com/glyph-windows-x86_64.zip"
+                        "browser_download_url": "https://example.com/glyph-messenger-windows-x86_64.zip"
                     },
                     {
                         "id": 583952963,
@@ -1015,7 +1016,7 @@ mod tests {
         assert_eq!(releases.len(), 1);
         assert_eq!(releases[0].tag_name, "v0.1.0-pre.4");
         assert_eq!(releases[0].assets.len(), 3);
-        assert_eq!(releases[0].assets[0].name, "glyph-linux-x86_64.tar.gz");
+        assert_eq!(releases[0].assets[0].name, "glyph-messenger-linux-x86_64.tar.gz");
     }
 
     #[test]
@@ -1034,7 +1035,7 @@ mod tests {
 
     #[test]
     fn test_extract_tar_gz() {
-        // Create a small tar.gz in memory containing "glyph"
+        // Create a small tar.gz in memory containing "glyph-messenger"
         let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         {
             let mut tar = tar::Builder::new(&mut enc);
@@ -1043,12 +1044,12 @@ mod tests {
             header.set_size(content.len() as u64);
             header.set_mode(0o755);
             header.set_cksum();
-            tar.append_data(&mut header, "glyph", &content[..]).unwrap();
+            tar.append_data(&mut header, "glyph-messenger", &content[..]).unwrap();
             tar.finish().unwrap();
         }
         let gz_bytes = enc.finish().unwrap();
 
-        let extracted = extract_tar_gz_binary(&gz_bytes, "glyph").unwrap();
+        let extracted = extract_tar_gz_binary(&gz_bytes, "glyph-messenger").unwrap();
         assert_eq!(extracted, b"#!/bin/sh\necho glyph\n");
 
         assert!(extract_tar_gz_binary(&gz_bytes, "nonexistent").is_err());
@@ -1056,19 +1057,19 @@ mod tests {
 
     #[test]
     fn test_extract_zip() {
-        // Create a small zip in memory containing "glyph.exe"
+        // Create a small zip in memory containing "glyph-messenger.exe"
         let mut zip_buf = std::io::Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut zip_buf);
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
-            zip.start_file("glyph.exe", options).unwrap();
+            zip.start_file("glyph-messenger.exe", options).unwrap();
             zip.write_all(b"windows glyph binary").unwrap();
             zip.finish().unwrap();
         }
         let zip_bytes = zip_buf.into_inner();
 
-        let extracted = extract_zip_binary(&zip_bytes, "glyph.exe").unwrap();
+        let extracted = extract_zip_binary(&zip_bytes, "glyph-messenger.exe").unwrap();
         assert_eq!(extracted, b"windows glyph binary");
 
         assert!(extract_zip_binary(&zip_bytes, "nonexistent.exe").is_err());
@@ -1105,13 +1106,13 @@ mod tests {
             assets: vec![
                 ReleaseAsset {
                     id: 2,
-                    name: "glyph-linux-x86_64.tar.gz".into(),
+                    name: "glyph-messenger-linux-x86_64.tar.gz".into(),
                     size: 100,
                     browser_download_url: "https://example.com/file.tar.gz".into(),
                 },
                 ReleaseAsset {
                     id: 3,
-                    name: "glyph-windows-x86_64.zip".into(),
+                    name: "glyph-messenger-windows-x86_64.zip".into(),
                     size: 100,
                     browser_download_url: "https://example.com/file.zip".into(),
                 },
@@ -1137,7 +1138,7 @@ mod tests {
             let mut zip = zip::ZipWriter::new(&mut zip_buf);
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
-            zip.start_file("glyph.exe", options).unwrap();
+            zip.start_file("glyph-messenger.exe", options).unwrap();
             zip.write_all(b"binary").unwrap();
             zip.start_file("avcodec-61.dll", options).unwrap();
             zip.write_all(b"ffmpeg dll").unwrap();
@@ -1149,11 +1150,11 @@ mod tests {
 
         let files = extract_archive_to_dir(&zip_bytes, true, &temp_dir).unwrap();
         assert_eq!(files.len(), 3);
-        assert!(files.contains(&"glyph.exe".to_string()));
+        assert!(files.contains(&"glyph-messenger.exe".to_string()));
         assert!(files.contains(&"avcodec-61.dll".to_string()));
         assert!(files.contains(&"data/info.txt".to_string()));
 
-        assert!(temp_dir.join("glyph.exe").is_file());
+        assert!(temp_dir.join("glyph-messenger.exe").is_file());
         assert!(temp_dir.join("avcodec-61.dll").is_file());
         assert!(temp_dir.join("data/info.txt").is_file());
 
@@ -1173,7 +1174,8 @@ mod tests {
         std::fs::create_dir_all(&staging_v1).unwrap();
         std::fs::create_dir_all(&staging_v2).unwrap();
 
-        let binary_name = if cfg!(target_os = "windows") { "glyph.exe" } else { "glyph" };
+        let binary_name =
+            if cfg!(target_os = "windows") { "glyph-messenger.exe" } else { "glyph-messenger" };
         let current_exe = install_dir.join(binary_name);
         std::fs::write(&current_exe, b"initial exe").unwrap();
 

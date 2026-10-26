@@ -38,7 +38,7 @@
 
 ## Контракты адаптивности и сохранности ввода
 
-Требования и приёмка отслеживаются в [U1.2 — черновики и Composer](https://github.com/glyph-messenger/glyph/issues/12), [U1.7 — геометрия панелей](https://github.com/glyph-messenger/glyph/issues/17) и [U1.8 — сетевые состояния](https://github.com/glyph-messenger/glyph/issues/18). Они не являются отдельным списком работ в документации.
+Требования и приёмка отслеживаются в [U1.2 — черновики и Composer](https://github.com/glyph-platform/glyph-messenger/issues/12), [U1.7 — геометрия панелей](https://github.com/glyph-platform/glyph-messenger/issues/17) и [U1.8 — сетевые состояния](https://github.com/glyph-platform/glyph-messenger/issues/18). Они не являются отдельным списком работ в документации.
 
 В текущем коде постановка текста и вложения резервирует места в очереди атомарно и сохраняет ввод при отказе очереди. Локальный `SendAccepted` подтверждает постановку в канал, а не durable `CommandAccepted` от outbox. Персистентные черновики и подтверждение дисковой фиксации остаются требованиями карточки U1.2.
 
@@ -46,7 +46,7 @@
 
 ## Проверка и тестирование
 
-- Тестирование выполняется через `cargo nextest run -p glyph --locked`.
+- Тестирование выполняется через `cargo nextest run -p glyph-messenger --locked`.
 - Headless UI тесты проверяют ввод, геометрию панелей, фокусные ловушки диалогов и каскадный `Escape`.
 - Проверка доступности выполняется с использованием экранных дикторов (Windows Narrator, NVDA).
 - Проверяются обе темы (светлая/тёмная) на соответствие стандарту контрастности WCAG 2.1 AA.

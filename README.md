@@ -1,11 +1,11 @@
-# Glyph
+# Glyph Messenger
 
 Desktop messenger with a hybrid delivery architecture: **Cloud Sync** for reliable offline message delivery and **P2P Secret mode** for purely direct peer-to-peer communication, voice, and video calls.
 
 Clients talk over [iroh](https://iroh.computer) QUIC connections, encode payloads with Cap'n Proto, and protect messages with MLS (RFC 9420) end-to-end encryption.
 
 ```bash
-cargo run -p glyph
+cargo run -p glyph-messenger
 ```
 
 ## What you get
@@ -46,10 +46,10 @@ Two local users on the same machine:
 
 ```bash
 # terminal 1
-GLYPH_DATA_DIR=/tmp/glyph-a cargo run -p glyph
+GLYPH_DATA_DIR=/tmp/glyph-a cargo run -p glyph-messenger
 
 # terminal 2
-GLYPH_DATA_DIR=/tmp/glyph-b cargo run -p glyph
+GLYPH_DATA_DIR=/tmp/glyph-b cargo run -p glyph-messenger
 ```
 
 To connect clients to your sync server, set `GLYPH_SERVER_TICKET="glyph1:…"` or enter the ticket in the app's **Settings → Network / Server**.
@@ -83,7 +83,7 @@ See [Architecture Guide](docs/architecture/ARCHITECTURE.md) and [Documentation H
 
 ## Releases & Automated Builds
 
-Pre-built binaries for Linux (`x86_64`) and Windows (`x86_64`) are automatically published to [glyph-messenger/glyph-release](https://github.com/glyph-messenger/glyph-release/releases):
+Pre-built binaries for Linux (`x86_64`) and Windows (`x86_64`) are automatically published to [glyph-platform/glyph-release](https://github.com/glyph-platform/glyph-release/releases):
 - **Pre-releases**: automatically published on every push to the `main` branch.
 - **Stable releases**: automatically published on pushes to `release` branches or version tags.
 

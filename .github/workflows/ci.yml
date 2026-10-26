@@ -54,4 +54,4 @@ jobs:
       - name: Test doctests
         run: cargo test --doc --workspace
       - name: Check UI
-        run: cargo check -p glyph
+        run: cargo check -p glyph-messenger

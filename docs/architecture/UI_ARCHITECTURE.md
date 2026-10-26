@@ -241,6 +241,6 @@ sequenceDiagram
 
 ## 6. Связь с реализацией
 
-> Задачи, приоритеты и текущие статусы ведутся в [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-messenger/projects/3). Здесь сохранены технические требования; их описание не означает, что они реализованы или проверены.
+> Задачи, приоритеты и текущие статусы ведутся в [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-platform/projects/3). Здесь сохранены технические требования; их описание не означает, что они реализованы или проверены.
 
-Связанные карточки: [черновики и Composer](https://github.com/glyph-messenger/glyph/issues/12), [виртуализация](https://github.com/glyph-messenger/glyph/issues/21), [адресация звонков](https://github.com/glyph-messenger/glyph/issues/11), [геометрия панелей](https://github.com/glyph-messenger/glyph/issues/17), [масштаб и контраст](https://github.com/glyph-messenger/glyph/issues/16), [доменные границы](https://github.com/glyph-messenger/glyph/issues/24).
+Связанные карточки: [черновики и Composer](https://github.com/glyph-platform/glyph-messenger/issues/12), [виртуализация](https://github.com/glyph-platform/glyph-messenger/issues/21), [адресация звонков](https://github.com/glyph-platform/glyph-messenger/issues/11), [геометрия панелей](https://github.com/glyph-platform/glyph-messenger/issues/17), [масштаб и контраст](https://github.com/glyph-platform/glyph-messenger/issues/16), [доменные границы](https://github.com/glyph-platform/glyph-messenger/issues/24).

@@ -18,7 +18,7 @@ import sys
 
 DOMAIN_PACKAGES = {"glyph-domain"}
 DOMAIN_FORBIDDEN = {
-    "glyph",
+    "glyph-messenger",
     "glyph-core",
     "glyph-crypto",
     "glyph-media",
@@ -85,7 +85,7 @@ def check_metadata(metadata: dict) -> list[str]:
 
     errors = []
     workspace_names = {packages[package_id] for package_id in workspace}
-    for required in sorted(DOMAIN_PACKAGES | {"glyph", "glyph-core"}):
+    for required in sorted(DOMAIN_PACKAGES | {"glyph-messenger", "glyph-core"}):
         if required not in workspace_names:
             errors.append(f"Required architecture package is absent from workspace: {required}")
 
@@ -114,11 +114,11 @@ def check_metadata(metadata: dict) -> list[str]:
                         errors.append("Domain depends on infrastructure: " + " -> ".join(dependency_path))
                     else:
                         queue.append((dependency, dependency_path))
-        if name == "glyph":
+        if name == "glyph-messenger":
             for dependency in sorted(graph[root]):
                 if packages[dependency] in {"glyph-store", "redb"}:
                     errors.append(
-                        f"UI depends directly on storage: glyph -> {packages[dependency]}; "
+                        f"UI depends directly on storage: glyph-messenger -> {packages[dependency]}; "
                         "use the glyph-core application ports."
                     )
     return errors

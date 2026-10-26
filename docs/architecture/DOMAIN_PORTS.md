@@ -1,6 +1,6 @@
 # Domain boundaries and application ports
 
-This document describes the initial extraction of client domain contracts for [E2.1 / issue #24](https://github.com/glyph-messenger/glyph/issues/24). Glyph remains a modular monolith: the desktop application composes the local adapters and capabilities in one process. The cloud delivery server remains a separate executable.
+This document describes the initial extraction of client domain contracts for [E2.1 / issue #24](https://github.com/glyph-platform/glyph-messenger/issues/24). Glyph remains a modular monolith: the desktop application composes the local adapters and capabilities in one process. The cloud delivery server remains a separate executable.
 
 ## Dependency direction
 

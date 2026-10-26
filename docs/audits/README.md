@@ -1,6 +1,6 @@
 # Аудиты архитектуры, безопасности и UX Glyph
 
-Раздел содержит исторические технические аудиты кодовой базы Glyph от 23 октября 2026 года и результаты QA. Вердикты относятся к дате соответствующего среза; актуальные задачи и статусы ведутся в [GitHub Projects](https://github.com/orgs/glyph-messenger/projects/3).
+Раздел содержит исторические технические аудиты кодовой базы Glyph от 23 октября 2026 года и результаты QA. Вердикты относятся к дате соответствующего среза; актуальные задачи и статусы ведутся в [GitHub Projects](https://github.com/orgs/glyph-platform/projects/3).
 
 ## Состав раздела
 
@@ -49,17 +49,17 @@
    - В коммите `3400c0f` библиотека `crates/glyph-ui` была полностью удалена (-12 252 строки) и заменена на современную компонентную систему `lawn-ui`.
    - В коммите `9640483` пользовательский интерфейс десктопного клиента переведен на методологию Feature-Sliced Design (FSD): разделение на `shell/`, `features/` (`chat_list`, `chat_room`, `calls`, `inspector`, `network`, `settings`, `vault`), `dialogs/` и `routes.rs`. Монолитный файл `state.rs` декомпозирован с 2058 до 405 строк на специализированные модули расширений `app_ext.rs`, устранен антипаттерн `Deref`/`DerefMut`.
 
-> Задачи, приоритеты и текущие статусы ведутся в [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-messenger/projects/3). Здесь сохранены технические требования; их описание не означает, что они реализованы или проверены.
+> Задачи, приоритеты и текущие статусы ведутся в [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-platform/projects/3). Здесь сохранены технические требования; их описание не означает, что они реализованы или проверены.
 
 ---
 
 ## Планы в GitHub
 
-Оперативный список задач и статусы: [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-messenger/projects/3). Исторические выводы и подтверждённые изменения сохранены выше. Полные планы и спецификации:
+Оперативный список задач и статусы: [GitHub Projects — Glyph roadmap](https://github.com/orgs/glyph-platform/projects/3). Исторические выводы и подтверждённые изменения сохранены выше. Полные планы и спецификации:
 
-- [Спецификация #63](https://github.com/glyph-messenger/glyph/issues/63) — Генеральная дорожная карта с двухуровневыми фазами E1–E3 / U1–U3 и сквозными воротами приемки (Alpha / Beta / GA).
-- [Спецификация #64](https://github.com/glyph-messenger/glyph/issues/64) — Техническое задание v2.0.0 на реализацию требований фаз E1 и U1.
+- [Спецификация #63](https://github.com/glyph-platform/glyph-messenger/issues/63) — Генеральная дорожная карта с двухуровневыми фазами E1–E3 / U1–U3 и сквозными воротами приемки (Alpha / Beta / GA).
+- [Спецификация #64](https://github.com/glyph-platform/glyph-messenger/issues/64) — Техническое задание v2.0.0 на реализацию требований фаз E1 и U1.
 
 ---
 
-[← Назад к Базе знаний (docs/README.md)](../README.md) | [Программа #63](https://github.com/glyph-messenger/glyph/issues/63)
+[← Назад к Базе знаний (docs/README.md)](../README.md) | [Программа #63](https://github.com/glyph-platform/glyph-messenger/issues/63)
