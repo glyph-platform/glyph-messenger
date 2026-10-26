@@ -195,6 +195,15 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 effects.push(Effect::SendCommand(AppCommand::StartCall { chat_id, video }));
             }
         }
+        Intent::CallContact { peer, video } => {
+            if !state.call.is_idle() {
+                effects.push(Effect::FocusCallWindow);
+            } else if let Some(me) = state.endpoint_id {
+                effects.push(Effect::CallContact { me, peer, video });
+            } else {
+                effects.push(Effect::PushNotification("Подождите завершения подключения.".into()));
+            }
+        }
         Intent::AcceptCall => {
             effects.push(Effect::SendCommand(AppCommand::AcceptCall));
         }

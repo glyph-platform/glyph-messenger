@@ -12,7 +12,7 @@ use super::{
     FRAME_SAMPLES, SAMPLE_RATE, TAG_AUDIO_OPUS, TAG_MEDIA_HELLO, TAG_SCREEN_SHARE_STATE,
     TAG_VIDEO_FRAME, TAG_VIDEO_PLI,
 };
-use crate::error::Result;
+use crate::error::{NetError, Result};
 use crate::events::NetEvent;
 use crate::framing::{read_frame, write_frame};
 use crate::media::{
@@ -25,7 +25,7 @@ pub(super) async fn pump_media(
     peer: EndpointId,
     conn: Connection,
     mut send: SendStream,
-    mut recv: RecvStream,
+    recv: RecvStream,
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     events: async_channel::Sender<NetEvent>,
@@ -42,6 +42,7 @@ pub(super) async fn pump_media(
     mut screen_share_rx: tokio::sync::mpsc::Receiver<bool>,
 ) -> Result<()> {
     let media_cfg = media_config.read().clone();
+    let mut incoming = MediaFrameReader::new(recv);
     let (video_w, video_h) = media_cfg.video_quality.dimensions();
     let is_stereo = matches!(media_cfg.audio_channels, AudioChannelsMode::Stereo);
     let opus_channels =
@@ -315,7 +316,7 @@ pub(super) async fn pump_media(
             }
 
             // Inbound frame from peer on reliable bi-stream (Video & control signaling)
-            frame = read_frame(&mut recv) => {
+            frame = incoming.next() => {
                 match frame {
                     Ok(bytes) => {
                         if bytes.is_empty() {
@@ -401,6 +402,39 @@ pub(super) async fn pump_media(
     Ok(())
 }
 
+/// Keep partial stream reads alive when audio ticks or other select branches win.
+/// Cancelling read_frame itself would consume bytes and lose frame boundaries.
+struct MediaFrameReader {
+    frames: tokio::sync::mpsc::Receiver<Result<Vec<u8>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl MediaFrameReader {
+    fn new<R: tokio::io::AsyncRead + Unpin + Send + 'static>(mut recv: R) -> Self {
+        let (tx, frames) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(async move {
+            loop {
+                let frame = read_frame(&mut recv).await;
+                let failed = frame.is_err();
+                if tx.send(frame).await.is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self { frames, task }
+    }
+
+    async fn next(&mut self) -> Result<Vec<u8>> {
+        self.frames.recv().await.ok_or(NetError::Closed)?
+    }
+}
+
+impl Drop for MediaFrameReader {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 struct AudioGuard {
     stop: Arc<AtomicBool>,
 }
@@ -447,4 +481,29 @@ fn spawn_audio(
         .ok();
 
     (cap_cons, system_cons, play_prod, AudioGuard { stop })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn partial_video_frame_survives_interrupted_receive() {
+        let (mut writer, reader) = tokio::io::duplex(64);
+        let mut incoming = MediaFrameReader::new(reader);
+        let payload = vec![TAG_VIDEO_FRAME; 4096];
+        writer.write_all(&(payload.len() as u32).to_be_bytes()).await.unwrap();
+        writer.write_all(&payload[..3]).await.unwrap();
+        // Simulate another select branch winning after a prefix and partial body.
+        assert!(tokio::time::timeout(Duration::from_millis(10), incoming.next()).await.is_err());
+        let expected = payload.clone();
+        let send = tokio::spawn(async move {
+            writer.write_all(&payload[3..]).await.unwrap();
+            write_frame(&mut writer, &[TAG_SCREEN_SHARE_STATE, 0]).await.unwrap();
+        });
+        assert_eq!(incoming.next().await.unwrap(), expected);
+        assert_eq!(incoming.next().await.unwrap(), [TAG_SCREEN_SHARE_STATE, 0]);
+        send.await.unwrap();
+    }
 }

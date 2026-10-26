@@ -1,15 +1,14 @@
 use glyph_core::{ChatKind, ChatType, PresenceStatus};
+use gpui::{
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, prelude::*, px,
+};
+use gpui_transit::MviContextExt;
 use lawn_ui::IconName;
 use lawn_ui::avatar::Avatar;
 use lawn_ui::button::Button;
 use lawn_ui::menu::PopupMenuItem;
 use lawn_ui::tooltip::Tooltip;
 use lawn_ui::{ActiveTheme, Icon, StyledExt, WindowExt, h_flex, v_flex};
-use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, img, prelude::*,
-    px,
-};
-use gpui_transit::MviContextExt;
 
 use super::room::{ChatRoomFeature, ChatRoomIntent, ChatRoomOutput};
 use crate::app::state::format_last_seen;
@@ -128,23 +127,11 @@ impl ChatRoomFeature {
 
         let dispatcher = cx.dispatcher();
 
-        let avatar_el = if let Some(path) = peer_avatar {
-            div()
-                .size(px(36.))
-                .rounded_full()
-                .overflow_hidden()
-                .border_1()
-                .border_color(cx.theme().border)
-                .flex_shrink_0()
-                .child(img(path).size_full())
-                .into_any_element()
-        } else {
-            div()
-                .size(px(36.))
-                .flex_shrink_0()
-                .child(Avatar::new().name(title.clone()).size(px(36.)))
-                .into_any_element()
-        };
+        let avatar_el = Avatar::new()
+            .name(title.clone())
+            .lg()
+            .when_some(peer_avatar, |avatar, path| avatar.image(path))
+            .when(is_direct, |avatar| avatar.status_color(peer_dot_color));
 
         h_flex()
             .w_full()
@@ -160,6 +147,7 @@ impl ChatRoomFeature {
             .child(
                 Button::new("chat-room-header-clickable")
                     .ghost()
+                    .text_left()
                     .accessibility_label(format!("Информация: {title}"))
                     .h_auto()
                     .px_0()
@@ -187,22 +175,7 @@ impl ChatRoomFeature {
                             cx.emit(ChatRoomOutput::OpenGroupInfo(this.state.chat.id));
                         }
                     }))
-                    .child(div().relative().flex_shrink_0().child(avatar_el).when(
-                        is_direct,
-                        |el| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .right_0()
-                                    .size(px(10.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(cx.theme().background)
-                                    .bg(peer_dot_color),
-                            )
-                        },
-                    ))
+                    .child(avatar_el)
                     .child(
                         v_flex()
                             .flex_1()
@@ -254,7 +227,9 @@ impl ChatRoomFeature {
                                         .label("Звонок")
                                         .tooltip("Аудиозвонок (Ctrl+Shift+E)")
                                         .on_click(
-                                            disp_call.on_click(ChatRoomIntent::StartCall { video: false }),
+                                            disp_call.on_click(ChatRoomIntent::StartCall {
+                                                video: false,
+                                            }),
                                         ),
                                 )
                                 .child(
@@ -280,18 +255,36 @@ impl ChatRoomFeature {
                                                 menu.item(
                                                     PopupMenuItem::new("Видеозвонок")
                                                         .icon(IconName::Video)
-                                                        .on_click(d_video.on_click(ChatRoomIntent::StartCall { video: true })),
+                                                        .on_click(d_video.on_click(
+                                                            ChatRoomIntent::StartCall {
+                                                                video: true,
+                                                            },
+                                                        )),
                                                 )
                                                 .item(
                                                     PopupMenuItem::new("Аудиозвонок")
                                                         .icon(IconName::Phone)
-                                                        .on_click(d_audio.on_click(ChatRoomIntent::StartCall { video: false })),
+                                                        .on_click(d_audio.on_click(
+                                                            ChatRoomIntent::StartCall {
+                                                                video: false,
+                                                            },
+                                                        )),
                                                 )
                                             }
                                         }),
                                 ),
                         )
                     })
+                    .child(
+                        Button::new("btn-search-conversation")
+                            .ghost()
+                            .icon(IconName::Search)
+                            .accessibility_label("Поиск в переписке")
+                            .tooltip("Поиск в переписке (Ctrl+Shift+F)")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_message_search(window, cx)
+                            })),
+                    )
                     .child(
                         Button::new("btn-chat-media")
                             .outline()

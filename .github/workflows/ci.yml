@@ -6,6 +6,26 @@ on:
   pull_request:
 
 jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    # Use the runner's system linker for this standalone domain build.
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+      RUSTFLAGS: '-C debuginfo=1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+      - name: Test architecture guard
+        run: python -m unittest discover -s scripts -p 'test_check_architecture.py'
+      - name: Check dependency graph and domain boundaries
+        run: python scripts/check_architecture.py
+      - name: Test domain without native adapters
+        run: cargo test -p glyph-domain --locked
+
   test:
     runs-on: ubuntu-latest
     steps:

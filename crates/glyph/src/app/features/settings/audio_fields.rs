@@ -1,13 +1,13 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 
+use gpui::{
+    AnyElement, App, Context, ImageSource, IntoElement, ParentElement, Render, RenderImage, Styled,
+    Window, div, img, prelude::*, rems,
+};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::checkbox::Checkbox;
 use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
-use gpui::{
-    AnyElement, App, Context, ImageSource, IntoElement, ParentElement, Render, RenderImage, Styled,
-    Window, div, img, prelude::*, px,
-};
 
 use crate::prefs::{
     AudioTestState, Preferences, set_mic_loopback, trigger_camera_test, trigger_mic_test,
@@ -32,13 +32,14 @@ impl Render for MicMeterView {
         v_flex()
             .gap_1()
             .w_full()
+            .min_w_0()
             .child(
                 h_flex()
                     .justify_between()
                     .items_center()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(gpui::rems(12. / 14.))
                             .text_color(if is_silence {
                                 theme.warning
                             } else if is_testing {
@@ -58,7 +59,7 @@ impl Render for MicMeterView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(gpui::rems(12. / 14.))
                             .font_medium()
                             .text_color(if !is_testing || !is_ready {
                                 theme.muted_foreground
@@ -67,7 +68,7 @@ impl Render for MicMeterView {
                             } else if level > 0.85 {
                                 theme.danger
                             } else if level > 0.05 {
-                                theme.chart_bullish
+                                theme.success
                             } else {
                                 theme.muted_foreground
                             })
@@ -83,7 +84,7 @@ impl Render for MicMeterView {
             .child(
                 div()
                     .w_full()
-                    .h(px(8.))
+                    .h(rems(8. / 14.))
                     .rounded_full()
                     .bg(theme.muted.opacity(0.4))
                     .overflow_hidden()
@@ -99,7 +100,7 @@ impl Render for MicMeterView {
                             } else if level > 0.85 {
                                 theme.danger
                             } else if level > 0.60 {
-                                theme.chart_bullish
+                                theme.success
                             } else {
                                 theme.primary
                             }),
@@ -117,9 +118,10 @@ pub(crate) fn render_output_test_field(cx: &App) -> AnyElement {
     h_flex()
         .gap_3()
         .items_center()
+        .flex_wrap()
         .child(if is_testing {
             Button::new("btn-stop-audio-test")
-                .danger()
+                .outline()
                 .icon(IconName::VolumeX)
                 .label("Остановить")
                 .on_click(|_, window, cx| {
@@ -136,11 +138,16 @@ pub(crate) fn render_output_test_field(cx: &App) -> AnyElement {
         })
         .when(is_testing, |this| {
             if is_playing {
-                this.child(div().text_xs().text_color(theme.primary).child("Воспроизведение…"))
+                this.child(
+                    div()
+                        .text_size(gpui::rems(12. / 14.))
+                        .text_color(theme.primary)
+                        .child("Воспроизведение…"),
+                )
             } else {
                 this.child(
                     div()
-                        .text_xs()
+                        .text_size(gpui::rems(12. / 14.))
                         .text_color(theme.muted_foreground)
                         .child("Подключение динамиков…"),
                 )
@@ -168,19 +175,19 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
         m
     };
 
-    let theme = cx.theme();
-
     v_flex()
         .gap_3()
         .w_full()
+        .min_w_0()
         .child(
             h_flex()
                 .gap_3()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
                 .child(if is_testing {
                     Button::new("btn-stop-mic-test")
-                        .danger()
+                        .outline()
                         .icon(IconName::MicOff)
                         .label("Остановить")
                         .on_click(|_, window, cx| {
@@ -188,7 +195,7 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
                         })
                 } else {
                     Button::new("btn-start-mic-test")
-                        .primary()
+                        .outline()
                         .icon(IconName::Mic)
                         .label("Проверить микрофон")
                         .on_click(|_, window, cx| {
@@ -196,20 +203,12 @@ pub(crate) fn render_mic_test_field(cx: &mut App) -> AnyElement {
                         })
                 })
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(Checkbox::new("chk-mic-loopback").checked(loopback).on_click(
-                            |checked, _, cx| {
-                                set_mic_loopback(*checked, cx);
-                            },
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child("Слышать себя"),
-                        ),
+                    Checkbox::new("chk-mic-loopback")
+                        .checked(loopback)
+                        .label("Слышать себя")
+                        .on_change(|checked, _, cx| {
+                            set_mic_loopback(*checked, cx);
+                        }),
                 ),
         )
         .child(meter)
@@ -234,14 +233,14 @@ impl Render for CameraPreviewView {
         let height = self.height;
         let fps = self.fps;
 
-        v_flex().w_full().gap_2().child(
+        v_flex().w_full().min_w_0().gap_2().child(
             div()
                 .w_full()
-                .h(px(260.))
+                .h(rems(260. / 14.))
                 .rounded(theme.radius_lg)
                 .bg(theme.popover)
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.card_outline)
                 .overflow_hidden()
                 .relative()
                 .child(if let Some(img_render) = preview.as_ref() {
@@ -257,10 +256,14 @@ impl Render for CameraPreviewView {
                         .items_center()
                         .justify_center()
                         .gap_2()
-                        .child(Icon::new(IconName::Video).size(px(32.)).text_color(theme.primary))
+                        .child(
+                            Icon::new(IconName::Video)
+                                .size(theme.font_size * (32. / 14.))
+                                .text_color(theme.muted_foreground),
+                        )
                         .child(
                             div()
-                                .text_sm()
+                                .text_base()
                                 .font_medium()
                                 .text_color(theme.foreground)
                                 .child("Инициализация камеры…"),
@@ -273,19 +276,19 @@ impl Render for CameraPreviewView {
                         .gap_2()
                         .child(
                             Icon::new(IconName::VideoOff)
-                                .size(px(36.))
+                                .size(theme.font_size * (36. / 14.))
                                 .text_color(theme.muted_foreground.opacity(0.6)),
                         )
                         .child(
                             div()
-                                .text_sm()
+                                .text_base()
                                 .font_medium()
                                 .text_color(theme.muted_foreground)
                                 .child("Камера выключена"),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(gpui::rems(12. / 14.))
                                 .text_color(theme.muted_foreground.opacity(0.7))
                                 .child("Нажмите «Проверить камеру», чтобы начать предпросмотр"),
                         )
@@ -294,42 +297,47 @@ impl Render for CameraPreviewView {
                     this.child(
                         h_flex()
                             .absolute()
-                            .top(px(10.))
-                            .left(px(10.))
-                            .gap_1_5()
-                            .items_center()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(theme.background.opacity(0.85))
-                            .border_1()
-                            .border_color(theme.border.opacity(0.7))
-                            .child(div().size(px(6.)).rounded_full().bg(theme.chart_bullish))
+                            .top(rems(10. / 14.))
+                            .left(rems(10. / 14.))
+                            .right(rems(10. / 14.))
+                            .justify_between()
+                            .flex_wrap()
+                            .gap_2()
                             .child(
-                                div()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(theme.foreground)
-                                    .child("В эфире"),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .absolute()
-                            .top(px(10.))
-                            .right(px(10.))
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(theme.background.opacity(0.85))
-                            .border_1()
-                            .border_color(theme.border.opacity(0.7))
+                                h_flex()
+                                    .gap_1_5()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_full()
+                                    .bg(theme.background.opacity(0.85))
+                                    .border_1()
+                                    .border_color(theme.border.opacity(0.7))
+                                    .child(
+                                        div().size(rems(6. / 14.)).rounded_full().bg(theme.success),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(gpui::rems(12. / 14.))
+                                            .font_medium()
+                                            .text_color(theme.foreground)
+                                            .child("Предпросмотр"),
+                                    ),
+                            )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(theme.muted_foreground)
-                                    .child(format!("{width}x{height} · {fps} FPS")),
+                                h_flex()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_full()
+                                    .bg(theme.background.opacity(0.85))
+                                    .border_1()
+                                    .border_color(theme.border.opacity(0.7))
+                                    .child(
+                                        div()
+                                            .text_size(gpui::rems(12. / 14.))
+                                            .font_medium()
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!("{width}x{height} · {fps} FPS")),
+                                    ),
                             ),
                     )
                 }),
@@ -363,14 +371,16 @@ pub(crate) fn render_camera_test_field(cx: &mut App) -> AnyElement {
     v_flex()
         .gap_3()
         .w_full()
+        .min_w_0()
         .child(
             h_flex()
                 .gap_3()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
                 .child(if is_testing {
                     Button::new("btn-stop-camera-test")
-                        .danger()
+                        .outline()
                         .icon(IconName::VideoOff)
                         .label("Остановить")
                         .on_click(|_, window, cx| {
@@ -378,7 +388,7 @@ pub(crate) fn render_camera_test_field(cx: &mut App) -> AnyElement {
                         })
                 } else {
                     Button::new("btn-start-camera-test")
-                        .primary()
+                        .outline()
                         .icon(IconName::Video)
                         .label("Проверить камеру")
                         .on_click(|_, window, cx| {
@@ -387,7 +397,7 @@ pub(crate) fn render_camera_test_field(cx: &mut App) -> AnyElement {
                 })
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(gpui::rems(12. / 14.))
                         .text_color(theme.muted_foreground)
                         .child(format!("Качество: {}", video_mode.label())),
                 ),
@@ -412,28 +422,35 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
 
     v_flex()
         .w_full()
+        .min_w_0()
         .gap_2_5()
         .child(
             h_flex()
                 .w_full()
+                .items_stretch()
+                .flex_wrap()
                 .gap_3()
                 .child(
                     // Audio telemetry card
                     v_flex()
                         .flex_1()
+                        .flex_basis(rems(240. / 14.))
+                        .min_w_0()
                         .p_3()
-                        .rounded(theme.radius)
-                        .bg(theme.muted.opacity(0.35))
+                        .rounded(theme.radius_2xl)
+                        .bg(theme.control_fill)
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(theme.card_outline)
                         .gap_1_5()
                         .child(
                             h_flex()
                                 .items_center()
                                 .justify_between()
+                                .flex_wrap()
+                                .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .font_semibold()
                                         .text_color(theme.foreground)
                                         .child("Исходящее аудио"),
@@ -442,24 +459,29 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                                     div()
                                         .px_1_5()
                                         .py_0p5()
-                                        .rounded(px(4.))
-                                        .bg(theme.primary.opacity(0.12))
-                                        .text_xs()
-                                        .text_color(theme.primary)
+                                        .rounded(theme.radius_sm)
+                                        .bg(theme.muted)
+                                        .text_size(gpui::rems(12. / 14.))
+                                        .text_color(theme.foreground)
                                         .child(format!("{audio_bitrate} кбит/с")),
                                 ),
                         )
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(format!(
-                            "Каналы: {} · Дискретизация: 48 кГц",
-                            if channels_count >= 2 {
-                                "Стерео (2 кан.)"
-                            } else {
-                                "Моно (1 кан.)"
-                            }
-                        )))
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(gpui::rems(12. / 14.))
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "Каналы: {} · Дискретизация: 48 кГц",
+                                    if channels_count >= 2 {
+                                        "Стерео (2 кан.)"
+                                    } else {
+                                        "Моно (1 кан.)"
+                                    }
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(gpui::rems(12. / 14.))
                                 .text_color(theme.muted_foreground)
                                 .child("Кодек: Opus (RFC 6716 · 20 мс)"),
                         ),
@@ -468,19 +490,23 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                     // Video telemetry card
                     v_flex()
                         .flex_1()
+                        .flex_basis(rems(240. / 14.))
+                        .min_w_0()
                         .p_3()
-                        .rounded(theme.radius)
-                        .bg(theme.muted.opacity(0.35))
+                        .rounded(theme.radius_2xl)
+                        .bg(theme.control_fill)
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(theme.card_outline)
                         .gap_1_5()
                         .child(
                             h_flex()
                                 .items_center()
                                 .justify_between()
+                                .flex_wrap()
+                                .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .font_semibold()
                                         .text_color(theme.foreground)
                                         .child("Исходящее видео"),
@@ -489,21 +515,24 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                                     div()
                                         .px_1_5()
                                         .py_0p5()
-                                        .rounded(px(4.))
-                                        .bg(theme.chart_bullish.opacity(0.12))
-                                        .text_xs()
-                                        .text_color(theme.chart_bullish)
+                                        .rounded(theme.radius_sm)
+                                        .bg(theme.muted)
+                                        .text_size(gpui::rems(12. / 14.))
+                                        .text_color(theme.foreground)
                                         .child(format!("{video_w}x{video_h}")),
                                 ),
                         )
                         .child(
-                            div().text_xs().text_color(theme.muted_foreground).child(format!(
-                                "Кадры: 30 FPS · Битрейт: до {video_bitrate} кбит/с"
-                            )),
+                            div()
+                                .text_size(gpui::rems(12. / 14.))
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "Кадры: 30 FPS · Битрейт: до {video_bitrate} кбит/с"
+                                )),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(gpui::rems(12. / 14.))
                                 .text_color(theme.muted_foreground)
                                 .child("Кодек: OpenH264 / VP8 (Hardware)"),
                         ),
@@ -514,26 +543,34 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
             h_flex()
                 .w_full()
                 .p_2_5()
-                .rounded(theme.radius)
+                .rounded(theme.radius_2xl)
                 .bg(theme.background)
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.card_outline)
                 .items_center()
                 .justify_between()
+                .flex_wrap()
+                .gap_2()
                 .child(
                     h_flex()
+                        .flex_1()
+                        .min_w_0()
                         .gap_2()
                         .items_center()
                         .child(
                             div()
-                                .text_xs()
+                                .flex_shrink_0()
+                                .text_size(gpui::rems(12. / 14.))
                                 .font_medium()
                                 .text_color(theme.muted_foreground)
                                 .child("FFmpeg цепочка:"),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(gpui::rems(12. / 14.))
                                 .text_color(if pipeline.enabled {
                                     theme.foreground
                                 } else {
@@ -547,20 +584,20 @@ pub(crate) fn render_media_telemetry_field(cx: &App) -> AnyElement {
                         .px_2()
                         .py_0p5()
                         .rounded_full()
-                        .bg(theme.chart_bullish.opacity(0.12))
-                        .text_xs()
+                        .bg(theme.muted)
+                        .text_size(gpui::rems(12. / 14.))
                         .font_medium()
-                        .text_color(theme.chart_bullish)
+                        .text_color(theme.foreground)
                         .child("Эталонный профиль")
                 } else {
                     div()
                         .px_2()
                         .py_0p5()
                         .rounded_full()
-                        .bg(theme.primary.opacity(0.12))
-                        .text_xs()
+                        .bg(theme.muted)
+                        .text_size(gpui::rems(12. / 14.))
                         .font_medium()
-                        .text_color(theme.primary)
+                        .text_color(theme.foreground)
                         .child("Пользовательский")
                 }),
         )

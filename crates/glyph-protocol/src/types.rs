@@ -112,17 +112,9 @@ pub enum PresenceStatus {
     Busy,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReceiptKind {
-    Delivered,
-    Read,
-}
+pub use glyph_domain::messaging::ReceiptKind;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum CallMedia {
-    Audio,
-    AudioVideo,
-}
+pub use glyph_domain::calls::CallMedia;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CallMediaAction {

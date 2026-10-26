@@ -36,7 +36,7 @@ impl GlyphApp {
         let shared_media_items = match &route {
             InspectorRoute::SharedMedia(chat_id) => self
                 .store
-                .db
+                .queries
                 .messages(*chat_id, 500)
                 .unwrap_or_default()
                 .into_iter()
@@ -147,10 +147,10 @@ impl GlyphApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        use gpui::{IntoElement, ParentElement, Styled, div, px};
         use lawn_ui::IconName;
         use lawn_ui::button::Button;
         use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
-        use gpui::{IntoElement, ParentElement, Styled, div, px};
 
         let title = self
             .store

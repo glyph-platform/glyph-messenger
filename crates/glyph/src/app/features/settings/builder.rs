@@ -1,6 +1,7 @@
 use glyph_core::AppCommand;
+use gpui::{App, Window};
+use lawn_ui::ActiveTheme;
 use lawn_ui::setting::{SelectIndex, Settings};
-use gpui::{App, Window, px};
 use tokio::sync::mpsc;
 
 use crate::app::features::settings::page_appearance::appearance_page;
@@ -14,15 +15,15 @@ use crate::app::features::settings::page_updates::updates_page;
 pub fn settings_ui<F>(
     commands: mpsc::Sender<AppCommand>,
     selected_page: usize,
-    nav_token: usize,
+    _nav_token: usize,
     on_select_page: F,
     cx: &App,
 ) -> Settings
 where
     F: Fn(usize, &mut Window, &mut App) + 'static,
 {
-    Settings::new(format!("glyph-settings-{}", nav_token))
-        .sidebar_width(px(220.))
+    Settings::new("glyph-settings")
+        .sidebar_width(cx.theme().font_size * (240. / 14.))
         .default_selected_index(SelectIndex { page_ix: selected_page, group_ix: None })
         .on_select_page(on_select_page)
         .page(appearance_page(cx))

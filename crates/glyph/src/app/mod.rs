@@ -20,11 +20,11 @@ pub use state::*;
 pub use status::*;
 
 use glyph_core::Session;
-use lawn_ui::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
     Styled, Window, WindowBounds, WindowOptions, div, prelude::*, px,
 };
+use lawn_ui::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
 use tray_item::{IconSource, TrayItem};
 
 pub fn hide_window(window: &Window) {
@@ -126,10 +126,10 @@ pub fn start(cx: &mut App, session: Session) {
                     }
                     false
                 });
-                let db = session.store.clone();
+                let queries = session.queries();
                 let view = cx.new(|cx| {
                     crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
-                    let mut app = GlyphApp::new(commands, db, window, cx);
+                    let mut app = GlyphApp::new(commands, queries, window, cx);
                     app.subscribe_events(events, cx);
                     app.subscribe_video_frames(video_frames, cx);
                     app.set_tray(tray);
@@ -251,6 +251,13 @@ impl Render for GlyphApp {
             }))
             .on_action(cx.listener(|this, _: &NewGroup, window, cx| {
                 this.dispatch(Intent::OpenNewGroup, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindInConversation, window, cx| {
+                if this.state().current_page == AppPage::Chats
+                    && let Some(room) = this.store.chat_slot.active_entity()
+                {
+                    room.update(cx, |room, cx| room.open_message_search(window, cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.focus_search(window, cx);

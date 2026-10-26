@@ -1,240 +1,201 @@
-use lawn_ui::IconName;
-use lawn_ui::badge::Badge;
-use lawn_ui::button::Button;
-use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
+use crate::app::{mvi::Intent, state::GlyphApp};
+use glyph_core::CallPhase;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
-
-use crate::app::mvi::Intent;
-use crate::app::features::settings::audio_fields::{
-    render_camera_test_field, render_mic_test_field, render_output_test_field,
-};
-use crate::app::state::GlyphApp;
+use lawn_ui::badge::Badge;
+use lawn_ui::card::Card;
+use lawn_ui::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use lawn_ui::{ActiveTheme, Avatar, Button, IconName, StyledExt, h_flex, v_flex};
 
 impl GlyphApp {
-    /// Renders the Calls & Media Testing page.
-    pub fn render_calls_page(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let is_in_call = !self.state().call.is_idle();
-        let online_contacts: Vec<_> = self
-            .state()
-            .contacts
-            .iter()
-            .filter(|c| self.state().online.contains(&c.endpoint_id))
-            .collect();
-
-        let header = h_flex()
-            .id("calls-page-header")
-            .h(px(52.))
-            .px_6()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child("Звонки и аудио/видео устройства"),
-                    )
-                    .child(Badge::new().child(if is_in_call {
-                        "Вызов активен"
-                    } else {
-                        "Ожидание"
-                    })),
-            )
-            .child(if is_in_call {
-                Button::new("btn-hangup-call")
-                    .danger()
-                    .small()
-                    .icon(IconName::PhoneOff)
-                    .label("Завершить вызов")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.dispatch(Intent::HangupCall, window, cx);
-                    }))
-            } else {
-                Button::new("btn-start-call")
-                    .primary()
-                    .small()
-                    .icon(IconName::Phone)
-                    .label("Начать звонок")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.dispatch(Intent::StartCall { video: false }, window, cx);
-                    }))
-            });
-
-        // Active Call Card if in call
-        let call_card = if is_in_call {
-            v_flex()
-                .p_4()
-                .gap_3()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().primary.opacity(0.08))
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Текущий вызов"),
-                        )
-                        .child(Badge::new().child(format!("{:?}", self.state().call))),
-                )
-                .into_any_element()
-        } else {
-            div().into_any_element()
+    /// Calls own communication. Device selection and diagnostics live in Settings.
+    pub fn render_calls_page(&self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let active = !self.state().call.is_idle();
+        let incoming = matches!(self.state().call, CallPhase::Incoming { .. });
+        let call_label = match self.state().call {
+            CallPhase::Idle => "Нет активного звонка",
+            CallPhase::Outgoing { .. } => "Ожидаем ответа",
+            CallPhase::Incoming { .. } => "Входящий звонок",
+            CallPhase::Active { .. } => "Разговор идёт",
         };
-
-        // Hardware test section
-        let lab_card = v_flex()
-            .p_5()
-            .gap_4()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().tokens.sidebar)
-            .child(
-                div()
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(cx.theme().foreground)
-                    .child("Диагностика оборудования (микрофон, динамики, камера)"),
-            )
-            .child(render_mic_test_field(cx))
-            .child(render_output_test_field(cx))
-            .child(render_camera_test_field(cx));
-
-        // Online peers ready to call
-        let peers_section = v_flex()
-            .p_5()
+        let peer = self.state().call.peer();
+        let peer_name = peer
+            .and_then(|id| self.state().contacts.iter().find(|c| c.endpoint_id == id))
+            .map(|c| c.display_name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| peer.map(|id| id.fmt_short()).unwrap_or_default());
+        let header = h_flex()
+            .px_6()
+            .py_4()
             .gap_3()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .flex_wrap()
+            .justify_between()
             .child(
-                div()
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(cx.theme().foreground)
-                    .child(format!("Контакты онлайн для звонка ({})", online_contacts.len())),
+                v_flex().gap_1().child(div().text_lg().font_semibold().child("Звонки")).child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Выберите контакт для аудио- или видеозвонка"),
+                ),
+            )
+            .child(
+                Button::new("calls-device-settings")
+                    .outline()
+                    .icon(IconName::Settings)
+                    .label("Устройства…")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings_page(
+                            crate::app::features::settings::PAGE_AUDIO,
+                            window,
+                            cx,
+                        )
+                    })),
             );
-
-        let peers_content = if online_contacts.is_empty() {
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child("В данный момент нет доступных контактов в сети.")
-                .into_any_element()
-        } else {
-            let mut list = v_flex().gap_2();
-            for contact in online_contacts {
-                let peer_id = contact.endpoint_id;
-                let name = if !contact.display_name.trim().is_empty() {
-                    contact.display_name.clone()
-                } else {
-                    format!("Узел {}", &peer_id.to_string()[..8])
-                };
-
-                list = list.child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .p_2p5()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().tokens.sidebar)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div().size(px(8.)).rounded_full().bg(cx.theme().chart_bullish),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_medium()
-                                        .text_color(cx.theme().foreground)
-                                        .child(name),
+        let mut body = v_flex().gap_6().p_6();
+        if active {
+            let controls = h_flex()
+                .gap_2()
+                .flex_wrap()
+                .when(incoming, |row| {
+                    row.child(Button::new("calls-accept").primary().label("Принять").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.dispatch(Intent::AcceptCall, window, cx)
+                        }),
+                    ))
+                })
+                .when(!incoming, |row| {
+                    row.child(
+                        Button::new("calls-return")
+                            .outline()
+                            .label("К звонку…")
+                            .on_click(cx.listener(|this, _, _, cx| this.focus_call_window(cx))),
+                    )
+                })
+                .child(
+                    Button::new("btn-hangup-call")
+                        .destructive()
+                        .label(if incoming { "Отклонить" } else { "Завершить" })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(
+                                if incoming { Intent::RejectCall } else { Intent::HangupCall },
+                                window,
+                                cx,
+                            )
+                        })),
+                );
+            body = body.child(
+                Card::new()
+                    .p_5()
+                    .gap_4()
+                    .child(
+                        h_flex().gap_3().child(Avatar::new().name(peer_name.clone())).child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().font_semibold().truncate().child(peer_name))
+                                .child(Badge::new().child(call_label)),
+                        ),
+                    )
+                    .child(controls),
+            );
+        }
+        let mut contacts = self.state().contacts.iter().collect::<Vec<_>>();
+        contacts.sort_by(|a, b| {
+            self.state()
+                .online
+                .contains(&b.endpoint_id)
+                .cmp(&self.state().online.contains(&a.endpoint_id))
+                .then(a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+        });
+        if contacts.is_empty() {
+            body =
+                body.child(
+                    Empty::new()
+                        .header(
+                            EmptyHeader::new()
+                                .title(EmptyTitle::new().child("Кому позвоним?"))
+                                .description(
+                                    EmptyDescription::new()
+                                        .child("Добавьте контакт, чтобы начать разговор."),
                                 ),
                         )
                         .child(
-                            h_flex()
-                                .gap_2()
+                            Button::new("calls-add-contact")
+                                .outline()
+                                .label("Добавить контакт…")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_add_contact(window, cx)
+                                })),
+                        ),
+                );
+        } else {
+            body = body.child(div().font_semibold().child("Контакты"));
+            for contact in contacts {
+                let peer = contact.endpoint_id;
+                let online = self.state().online.contains(&peer);
+                let name = if contact.display_name.trim().is_empty() {
+                    peer.fmt_short()
+                } else {
+                    contact.display_name.clone()
+                };
+                body = body.child(
+                    h_flex()
+                        .gap_3()
+                        .py_2()
+                        .flex_wrap()
+                        .child(Avatar::new().name(name.clone()))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().font_medium().truncate().child(name))
                                 .child(
-                                    Button::new(format!("voice-call-{}", peer_id))
-                                        .ghost()
-                                        .small()
-                                        .icon(IconName::Phone)
-                                        .label("Голос")
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.dispatch(
-                                                Intent::StartChatWithContact(peer_id),
-                                                window,
-                                                cx,
-                                            );
-                                            this.dispatch(
-                                                Intent::StartCall { video: false },
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                )
-                                .child(
-                                    Button::new(format!("video-call-{}", peer_id))
-                                        .ghost()
-                                        .small()
-                                        .icon(IconName::Video)
-                                        .label("Видео")
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.dispatch(
-                                                Intent::StartChatWithContact(peer_id),
-                                                window,
-                                                cx,
-                                            );
-                                            this.dispatch(
-                                                Intent::StartCall { video: true },
-                                                window,
-                                                cx,
-                                            );
-                                        })),
+                                    div().text_sm().text_color(cx.theme().muted_foreground).child(
+                                        if online { "В сети" } else { "Не в сети" },
+                                    ),
                                 ),
+                        )
+                        .child(
+                            Button::new(format!("voice-call-{peer}"))
+                                .outline()
+                                .icon(IconName::Phone)
+                                .label("Аудио")
+                                .disabled(active || !online)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.dispatch(
+                                        Intent::CallContact { peer, video: false },
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("video-call-{peer}"))
+                                .ghost()
+                                .icon(IconName::Video)
+                                .label("Видео")
+                                .disabled(active || !online)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.dispatch(
+                                        Intent::CallContact { peer, video: true },
+                                        window,
+                                        cx,
+                                    );
+                                })),
                         ),
                 );
             }
-            list.into_any_element()
-        };
-
-        let body = v_flex()
-            .id("calls-body-scroll")
-            .flex_1()
-            .p_6()
-            .gap_6()
-            .overflow_y_scroll()
-            .child(call_card)
-            .child(peers_section.child(peers_content))
-            .child(lab_card);
-
+        }
         v_flex()
-            .id("calls-page-container")
             .size_full()
+            .min_w_0()
             .bg(cx.theme().background)
             .child(header)
-            .child(body)
+            .child(div().id("calls-body-scroll").flex_1().min_h_0().overflow_y_scroll().child(body))
             .into_any_element()
     }
 }

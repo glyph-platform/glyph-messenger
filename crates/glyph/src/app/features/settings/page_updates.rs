@@ -1,8 +1,8 @@
+use gpui::{App, ParentElement, Styled, div};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use lawn_ui::{StyledExt, h_flex};
-use gpui::{App, ParentElement, Styled, div};
 
 use crate::app::features::settings::updater_field::render_updater_field;
 use crate::prefs::Preferences;
@@ -21,7 +21,7 @@ pub fn updates_page(_cx: &App) -> SettingPage {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(div().text_sm().font_medium().child(cur_ver.display()))
+                            .child(div().text_base().font_medium().child(cur_ver.display()))
                             .child(
                                 Button::new("btn-open-repo")
                                     .ghost()

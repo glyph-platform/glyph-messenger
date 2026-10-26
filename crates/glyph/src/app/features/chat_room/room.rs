@@ -7,20 +7,20 @@ use glyph_core::{
     AppCommand, ChatId, ChatKind, ChatRecord, ChatType, ContactRecord, EndpointId, MessageRecord,
     SyncState,
 };
-use lawn_ui::IconName;
-use lawn_ui::button::Button;
-use lawn_ui::empty::{
-    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
-};
-use lawn_ui::input::{InputEvent, TextareaState};
-use lawn_ui::message_scroller::{MessageScroller, MessageScrollerState};
-use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription, Window, div,
     prelude::*,
 };
 use gpui_transit::{MviComponent, NavFocusable, NavLifecycle, ScreenLifecycle};
+use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::empty::{
+    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
+use lawn_ui::input::{InputEvent, InputState, TextareaState};
+use lawn_ui::message_scroller::{MessageScroller, MessageScrollerState};
+use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 use tokio::sync::mpsc;
 
 use super::message_item::render_message_row;
@@ -82,6 +82,10 @@ pub struct ChatRoomFeature {
     pub state: ChatRoomState,
     pub scroller: Entity<MessageScrollerState>,
     pub composer: Entity<TextareaState>,
+    pub(crate) message_search: Entity<InputState>,
+    pub(super) search_open: bool,
+    pub(super) search_scroller: Entity<MessageScrollerState>,
+    pub(super) search_matches: Vec<usize>,
     #[allow(dead_code)]
     pub focus_handle: FocusHandle,
     pub commands: mpsc::Sender<AppCommand>,
@@ -112,12 +116,23 @@ impl ChatRoomFeature {
         };
         let composer = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
 
+        let message_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Поиск в переписке…"));
+        let search_scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let mut subscriptions = Vec::new();
+        subscriptions
+            .push(cx.observe(&message_search, |this, _, cx| this.refresh_message_search(cx)));
+        subscriptions.push(cx.observe(&search_scroller, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&scroller, |_this, _state, cx| cx.notify()));
         subscriptions.push(cx.observe(&composer, |_this, _state, cx| cx.notify()));
         let composer_focus = composer.read(cx).focus_handle(cx);
-        subscriptions.push(cx.on_focus_in(&composer_focus, window, |_this, _window, cx| cx.notify()));
-        subscriptions.push(cx.on_focus_out(&composer_focus, window, |_this, _event, _window, cx| cx.notify()));
+        subscriptions
+            .push(cx.on_focus_in(&composer_focus, window, |_this, _window, cx| cx.notify()));
+        subscriptions.push(cx.on_focus_out(
+            &composer_focus,
+            window,
+            |_this, _event, _window, cx| cx.notify(),
+        ));
         subscriptions.push(cx.subscribe_in(
             &composer,
             window,
@@ -145,6 +160,10 @@ impl ChatRoomFeature {
             state,
             scroller,
             composer,
+            message_search,
+            search_open: false,
+            search_scroller,
+            search_matches: Vec::new(),
             focus_handle: cx.focus_handle(),
             commands,
             _subscriptions: subscriptions,
@@ -194,6 +213,13 @@ impl MviComponent for ChatRoomFeature {
     }
 
     fn dispatch(&mut self, intent: Self::Intent, _window: &mut Window, cx: &mut Context<Self>) {
+        let refresh_search = matches!(
+            &intent,
+            ChatRoomIntent::AppendMessage(_)
+                | ChatRoomIntent::SetMessages(_)
+                | ChatRoomIntent::MessageDeliveryFailed(_)
+                | ChatRoomIntent::MediaReady { .. }
+        );
         match intent {
             ChatRoomIntent::AppendMessage(msg) => {
                 if !self.state.messages.iter().any(|m| m.id == msg.id) {
@@ -312,26 +338,37 @@ impl MviComponent for ChatRoomFeature {
                 cx.emit(ChatRoomOutput::DeleteChat(self.state.chat.id));
             }
         }
+        if refresh_search && self.search_open {
+            self.refresh_message_search(cx);
+        }
     }
 }
 
 impl Render for ChatRoomFeature {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_empty = self.state.messages.is_empty();
+        let is_empty = if self.search_open {
+            self.search_matches.is_empty()
+        } else {
+            self.state.messages.is_empty()
+        };
         let is_cloud = self.state.chat.chat_type.is_cloud();
         let is_server_disconnected = !matches!(self.state.sync_status, SyncState::Connected);
         let show_server_banner = is_cloud && is_server_disconnected;
         let header = self.render_header(cx);
         let composer = self.render_composer(window, cx);
 
-        let messages = Rc::new(self.state.messages.clone());
+        let messages = Rc::new(if self.search_open {
+            self.search_matches.iter().map(|ix| self.state.messages[*ix].clone()).collect()
+        } else {
+            self.state.messages.clone()
+        });
         let contacts = Rc::new(self.state.contacts.clone());
         let media = Rc::new(self.state.media.clone());
         let commands = self.commands.clone();
 
         let scroller = MessageScroller::new(
             format!("room-scroller-{}", self.state.chat.id),
-            self.scroller.clone(),
+            if self.search_open { self.search_scroller.clone() } else { self.scroller.clone() },
             move |index, _window, cx| {
                 let Some(msg) = messages.get(index) else {
                     return div().into_any_element();
@@ -416,6 +453,9 @@ impl Render for ChatRoomFeature {
                     .min_w_0()
                     .bg(cx.theme().background)
                     .child(header)
+                    .when(self.search_open, |column| column.key_context("GlyphMessageSearch")
+                        .on_action(cx.listener(|this, _: &crate::app::actions::CloseMessageSearch, window, cx| this.close_message_search(window, cx)))
+                        .child(self.render_message_search(cx)))
                     .when(show_server_banner, |el| el.child(self.render_server_banner(cx)))
                     .child(div().id("messages-container").flex_1().min_h_0().size_full().child(
                         if is_empty {
@@ -438,9 +478,9 @@ impl Render for ChatRoomFeature {
                                                             ),
                                                     ),
                                             )
-                                            .title(EmptyTitle::new().child("Сообщений пока нет"))
+                                            .title(EmptyTitle::new().child(if self.search_open { "Совпадений нет" } else { "Сообщений пока нет" }))
                                             .description(EmptyDescription::new().child(
-                                                "Отправьте первое сообщение или прикрепите файл.",
+                                                if self.search_open { "Попробуйте другое слово. Поиск выполняется в загруженной истории." } else { "Отправьте первое сообщение или прикрепите файл." },
                                             )),
                                     ),
                                 )
@@ -477,7 +517,11 @@ impl ChatRoomFeature {
                     .gap_2()
                     .items_center()
                     .min_w_0()
-                    .child(Icon::new(IconName::CircleAlert).small().text_color(cx.theme().warning_text))
+                    .child(
+                        Icon::new(IconName::CircleAlert)
+                            .small()
+                            .text_color(cx.theme().warning_text),
+                    )
                     .child(
                         div()
                             .text_xs()

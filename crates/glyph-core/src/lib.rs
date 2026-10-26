@@ -6,6 +6,7 @@
 mod clean;
 mod error;
 mod events;
+mod queries;
 mod session;
 
 pub use clean::{
@@ -22,7 +23,8 @@ pub use glyph_protocol::{
     PresenceStatus, unix_now_ms,
 };
 pub use glyph_store::{
-    ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile, Store, StoreEvent,
+    ChatKind, ChatRecord, ContactRecord, MessageRecord, MessageStatus, Profile, StoreEvent,
 };
 pub use glyph_sync::SyncState;
+pub use queries::{ReadModel, ReadQueries};
 pub use session::{Session, data_dir, downloads_glyph_dir, is_image_attachment};

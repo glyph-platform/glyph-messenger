@@ -1,27 +1,21 @@
 use lawn_ui::Button;
 use lawn_ui::IconName;
-use lawn_ui::separator::Separator;
-use lawn_ui::tooltip::Tooltip;
-use lawn_ui::{ActiveTheme, Icon};
+
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, WindowControlArea, div, prelude::*, px,
 };
+use lawn_ui::tooltip::Tooltip;
+use lawn_ui::{ActiveTheme, Icon};
 
 use super::capsule::TitleBarCapsule;
 use crate::app::state::GlyphApp;
 use crate::prefs::Preferences;
 
 impl GlyphApp {
-    /// Renders the app navigation controls (Back, Forward, Toggle Sidebar)
+    /// Renders the app navigation controls (Back, Forward)
     /// cleanly separated on the leading (left) side of the title bar.
-    pub fn render_nav_controls(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let prefs = Preferences::global(cx);
-        let is_sidebar_right = prefs.sidebar_side.is_right();
-        let sidebar_open = self.workspace_sidebar_is_open(window, cx);
-        let sidebar_icon =
-            if is_sidebar_right { IconName::PanelRight } else { IconName::PanelLeft };
-
+    pub fn render_nav_controls(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let can_back = self.can_navigate_back();
         let btn_back = Button::new("btn-nav-back")
             .ghost()
@@ -40,26 +34,12 @@ impl GlyphApp {
             .tooltip("Вперёд (Alt+Right)")
             .on_click(cx.listener(|this, _, window, cx| this.navigate_forward(window, cx)));
 
-        let toggle_sidebar_btn = Button::new("btn-toggle-sidebar")
-            .ghost()
-            .xsmall()
-            .selected(sidebar_open)
-            .icon(sidebar_icon)
-            .tooltip(if sidebar_open {
-                "Скрыть список (Ctrl+B)"
-            } else {
-                "Показать список (Ctrl+B)"
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_workspace_sidebar(window, cx)));
-
         TitleBarCapsule::new("capsule-nav-controls")
             .gap_0p5()
             .px_1p5()
             .py_0p5()
             .child(btn_back)
             .child(btn_forward)
-            .child(Separator::vertical().h_3())
-            .child(toggle_sidebar_btn)
             .into_any_element()
     }
 

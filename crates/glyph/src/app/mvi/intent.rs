@@ -47,6 +47,7 @@ pub enum Intent {
 
     // --- Calls ---
     StartCall { video: bool },
+    CallContact { peer: glyph_core::EndpointId, video: bool },
     AcceptCall,
     RejectCall,
     FocusCallWindow,

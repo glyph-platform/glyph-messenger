@@ -19,7 +19,7 @@ impl GlyphApp {
         let Some(chat) = self.store.state.chats.iter().find(|c| c.id == chat_id).cloned() else {
             return;
         };
-        let messages = self.store.db.messages(chat_id, 100).unwrap_or_default();
+        let messages = self.store.queries.messages(chat_id, 100).unwrap_or_default();
         self.store.state.messages = messages.clone();
         let contacts = self.store.state.contacts.clone();
         let media = self.store.state.media.clone();
@@ -71,12 +71,9 @@ impl GlyphApp {
         use crate::app::features::chat_room::{ChatRoomIntent, ChatRoomOutput};
         match output {
             ChatRoomOutput::SendMessage { chat_id, text, attachment } => {
-                if let Err(error) = enqueue_chat_message(
-                    &self.store.commands,
-                    *chat_id,
-                    text,
-                    attachment.as_ref(),
-                ) {
+                if let Err(error) =
+                    enqueue_chat_message(&self.store.commands, *chat_id, text, attachment.as_ref())
+                {
                     tracing::warn!(?error, "Could not enqueue chat message");
                     window.push_notification(
                         "Не удалось отправить. Текст и вложение остались в поле ввода. Повторите попытку.",
@@ -275,7 +272,7 @@ impl GlyphApp {
             AppEvent::Store(store_ev) => match store_ev {
                 glyph_core::StoreEvent::MessagesChanged { chat_id } => {
                     if active_id == Some(*chat_id)
-                        && let Ok(messages) = self.store.db.messages(*chat_id, 100)
+                        && let Ok(messages) = self.store.queries.messages(*chat_id, 100)
                     {
                         self.store.state.messages = messages.clone();
                         active_entity.update(cx, |room, cx| {
@@ -289,7 +286,7 @@ impl GlyphApp {
                     }
                 }
                 glyph_core::StoreEvent::ChatsChanged => {
-                    if let Ok(chats) = self.store.db.chats() {
+                    if let Ok(chats) = self.store.queries.chats() {
                         let chats_clone = chats.clone();
                         active_entity.update(cx, |room, cx| {
                             let peer = room.state.chat.peer.or_else(|| {
@@ -310,7 +307,7 @@ impl GlyphApp {
                     }
                 }
                 glyph_core::StoreEvent::ContactChanged { .. } => {
-                    if let Ok(contacts) = self.store.db.contacts() {
+                    if let Ok(contacts) = self.store.queries.contacts() {
                         let online = self.store.state.online.clone();
                         active_entity.update(cx, |room, cx| {
                             room.state.contacts = contacts;

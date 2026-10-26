@@ -1,7 +1,7 @@
 use glyph_core::{AppCommand, AppEvent, CallPhase};
+use gpui::{ClipboardItem, Context, Focusable, Window, prelude::*, px};
 use lawn_ui::WindowExt;
 use lawn_ui::input::InputState;
-use gpui::{App, ClipboardItem, Context, Focusable, Window, prelude::*, px};
 use tokio::sync::mpsc;
 
 pub use crate::app::features::chat_list::{format_chat_list_time, format_last_seen};
@@ -14,7 +14,9 @@ use crate::call_window::CallViewModel;
 /// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {
     pub(crate) store: Store,
+    pub(crate) vault: gpui::Entity<crate::app::features::vault::VaultFeature>,
     pub(crate) workspace_sidebar_open: bool,
+    pub(crate) navigation_expanded: Option<bool>,
     pub(crate) workspace_inspector_sheet: Option<(gpui::EntityId, gpui::FocusHandle)>,
     pub(crate) shared_media_player: Option<([u8; 32], glyph_media::SharedMediaPlayer)>,
     pub(crate) shared_media_load_generation: u64,
@@ -32,18 +34,18 @@ impl GlyphApp {
 
     pub fn new(
         commands: mpsc::Sender<AppCommand>,
-        db: glyph_core::Store,
+        queries: glyph_core::ReadModel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Поиск…"));
 
-        let chats = db.chats().unwrap_or_default();
-        let contacts = db.contacts().unwrap_or_default();
-        let profile = db.profile().unwrap_or_default();
+        let chats = queries.chats().unwrap_or_default();
+        let contacts = queries.contacts().unwrap_or_default();
+        let profile = queries.profile().unwrap_or_default();
         let active = chats.first().map(|c| c.id);
         let messages = if let Some(first_id) = active {
-            db.messages(first_id, 100).unwrap_or_default()
+            queries.messages(first_id, 100).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -121,19 +123,15 @@ impl GlyphApp {
             ..Default::default()
         };
 
-        let store = Store::new(
-            db,
-            state,
-            commands,
-            search,
-            call_model,
-            sidebar,
-            subscriptions,
-        );
+        let store =
+            Store::new(queries, state, commands, search, call_model, sidebar, subscriptions);
 
+        let vault = cx.new(|cx| crate::app::features::vault::VaultFeature::new(window, cx));
         let mut app = Self {
             store,
+            vault,
             workspace_sidebar_open: false,
+            navigation_expanded: None,
             workspace_inspector_sheet: None,
             shared_media_player: None,
             shared_media_load_generation: 0,
@@ -200,6 +198,7 @@ impl GlyphApp {
         }
 
         self.sync_sidebar_state(cx);
+        self.sync_vault(cx);
 
         cx.notify();
     }
@@ -225,6 +224,7 @@ impl GlyphApp {
         }
 
         self.sync_sidebar_state(cx);
+        self.sync_vault(cx);
 
         cx.notify();
     }
@@ -240,26 +240,26 @@ impl GlyphApp {
         match store_ev {
             glyph_core::StoreEvent::MessagesChanged { chat_id } => {
                 if self.store.state.active == Some(*chat_id)
-                    && let Ok(messages) = self.store.db.messages(*chat_id, 100)
+                    && let Ok(messages) = self.store.queries.messages(*chat_id, 100)
                 {
                     self.store.state.messages = messages;
                 }
-                if let Ok(chats) = self.store.db.chats() {
+                if let Ok(chats) = self.store.queries.chats() {
                     self.store.state.chats = chats;
                 }
             }
             glyph_core::StoreEvent::ChatsChanged => {
-                if let Ok(chats) = self.store.db.chats() {
+                if let Ok(chats) = self.store.queries.chats() {
                     self.store.state.chats = chats;
                 }
             }
             glyph_core::StoreEvent::ContactChanged { .. } => {
-                if let Ok(contacts) = self.store.db.contacts() {
+                if let Ok(contacts) = self.store.queries.contacts() {
                     self.store.state.contacts = contacts;
                 }
             }
             glyph_core::StoreEvent::ProfileChanged => {
-                if let Ok(profile) = self.store.db.profile() {
+                if let Ok(profile) = self.store.queries.profile() {
                     self.store.state.display_name = profile.display_name.clone();
                     self.store.state.user_status = UserStatus::from_str(&profile.status);
                     self.store.state.profile = profile;
@@ -279,6 +279,22 @@ impl GlyphApp {
             match effect {
                 Effect::SendCommand(cmd) => {
                     let _ = self.store.commands.try_send(cmd);
+                }
+                Effect::CallContact { me, peer, video } => {
+                    if let Err(error) = crate::app::features::calls::commands::enqueue_contact_call(
+                        &self.store.commands,
+                        me,
+                        peer,
+                        video,
+                    ) {
+                        tracing::warn!(%error, "enqueue contact call");
+                        if let Some(window) = window.as_deref_mut() {
+                            window.push_notification(
+                                "Не удалось начать звонок. Повторите попытку.",
+                                cx,
+                            );
+                        }
+                    }
                 }
                 Effect::PushNotification(msg) => {
                     if let Some(w) = window.as_deref_mut() {
@@ -396,10 +412,5 @@ impl GlyphApp {
     #[allow(dead_code)]
     pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Intent::NavigateForward, window, cx);
-    }
-
-    #[allow(dead_code)]
-    pub fn layout_style(&self, cx: &App) -> crate::prefs::LayoutStyle {
-        crate::prefs::Preferences::global(cx).layout_style
     }
 }

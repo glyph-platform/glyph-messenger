@@ -1,11 +1,11 @@
-﻿use lawn_ui::IconName;
+use gpui::{
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
+    Window, div, prelude::*, rems,
+};
+use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::forms::{Input, InputState};
 use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
-use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
-    Window, div, prelude::*, px,
-};
 
 use crate::prefs::Preferences;
 
@@ -26,20 +26,25 @@ impl Render for RelayDragGhost {
             .gap_2()
             .px_3()
             .py_1p5()
-            .rounded(theme.radius)
+            .rounded(theme.radius_2xl)
             .bg(theme.background)
             .border_1()
-            .border_color(theme.primary)
-            .shadow_lg()
+            .border_color(theme.border)
+            .when(theme.shadow, |this| this.shadow_lg())
             .items_center()
             .child(
                 div()
-                    .text_xs()
+                    .text_size(gpui::rems(12. / 14.))
                     .font_bold()
-                    .text_color(theme.primary)
+                    .text_color(theme.foreground)
                     .child(format!("#{}", self.priority + 1)),
             )
-            .child(div().text_xs().text_color(theme.foreground).child(self.url.clone()))
+            .child(
+                div()
+                    .text_size(gpui::rems(12. / 14.))
+                    .text_color(theme.foreground)
+                    .child(self.url.clone()),
+            )
     }
 }
 
@@ -95,14 +100,15 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
     let notice_banner = if needs_notice {
         h_flex()
             .w_full()
+            .min_w_0()
             .gap_2()
             .items_center()
             .p_2p5()
-            .rounded(theme.radius)
-            .bg(theme.primary.opacity(0.10))
+            .rounded(theme.radius_2xl)
+            .bg(theme.muted.opacity(0.4))
             .border_1()
-            .border_color(theme.primary.opacity(0.30))
-            .child(div().text_xs().font_medium().text_color(theme.foreground).child(
+            .border_color(theme.border)
+            .child(div().text_size(gpui::rems(12. / 14.)).font_medium().text_color(theme.foreground).child(
                 "Список relay-серверов сохранён. Перезапустите Glyph, чтобы применить изменения.",
             ))
             .into_any_element()
@@ -113,19 +119,42 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
     // 2. Toolbar: Add relay input + Add button + Reset to defaults
     let toolbar = h_flex()
         .w_full()
-        .items_center()
+        .min_w_0()
+        .items_end()
         .justify_between()
+        .flex_wrap()
         .gap_3()
         .child(
             h_flex()
                 .flex_1()
+                .flex_basis(rems(440. / 14.))
+                .min_w_0()
                 .gap_2()
-                .items_center()
-                .child(div().flex_1().child(Input::new(&add_input_entity).small().cleanable(true)))
+                .items_end()
+                .flex_wrap()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .flex_basis(rems(240. / 14.))
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(rems(12. / 14.))
+                                .text_color(theme.muted_foreground)
+                                .child("Новый relay-сервер"),
+                        )
+                        .child(
+                            Input::new(&add_input_entity)
+                                .small()
+                                .cleanable(true)
+                                .accessibility_label("URL нового relay-сервера"),
+                        ),
+                )
                 .child({
                     let input_ent = add_input_entity.clone();
                     Button::new("btn-add-relay")
-                        .primary()
+                        .outline()
                         .small()
                         .icon(IconName::Plus)
                         .label("Добавить сервер")
@@ -178,15 +207,16 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
         .py_2()
         .bg(theme.muted.opacity(0.40))
         .border_b_1()
-        .border_color(theme.border)
+        .border_color(theme.card_outline)
         .items_center()
-        .text_xs()
+        .gap_2()
+        .text_size(gpui::rems(12. / 14.))
         .font_semibold()
         .text_color(theme.muted_foreground)
-        .child(div().w_20().child("Позиция"))
-        .child(div().flex_1().child("Адрес Relay-сервера"))
-        .child(div().w_48().child("Регион / Роль"))
-        .child(div().w_32().text_right().child("Порядок / Действия"));
+        .child(div().w_20().flex_shrink_0().child("Позиция"))
+        .child(div().flex_1().min_w_0().child("Адрес Relay-сервера"))
+        .child(div().w_48().flex_shrink_0().child("Регион / Роль"))
+        .child(div().w_32().flex_shrink_0().text_right().child("Порядок / Действия"));
 
     // 4. Table Rows
     let table_rows = v_flex().w_full().children(relays.iter().enumerate().map(|(ix, relay)| {
@@ -203,46 +233,50 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
             .justify_between()
             .gap_2()
             .when(!is_last, |el| el.border_b_1().border_color(theme.border.opacity(0.4)))
-            .when(is_primary, |el| el.bg(theme.primary.opacity(0.06)))
+            .when(is_primary, |el| el.bg(theme.muted.opacity(0.4)))
             .when(!is_primary, |el| el.hover(|s| s.bg(theme.muted.opacity(0.18))))
             // Column 1: Priority
             .child(
-                h_flex()
-                    .w_20()
-                    .items_center()
-                    .gap_1_5()
-                    .child(div().size(px(6.)).rounded_full().bg(if is_primary {
-                        theme.primary
-                    } else {
-                        theme.muted_foreground.opacity(0.5)
-                    }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_bold()
-                            .text_color(if is_primary { theme.primary } else { theme.foreground })
-                            .child(format!("#{}", ix + 1)),
-                    ),
+                h_flex().w_20().flex_shrink_0().items_center().gap_1_5().child(
+                    div()
+                        .text_size(gpui::rems(12. / 14.))
+                        .font_bold()
+                        .text_color(theme.foreground)
+                        .child(format!("#{}", ix + 1)),
+                ),
             )
             // Column 2: URL
             .child(
                 v_flex()
                     .flex_1()
+                    .min_w_0()
                     .gap_0p5()
                     .child(
                         div()
-                            .text_xs()
+                            .id(format!("relay-url-{relay_url}"))
+                            .truncate()
+                            .text_size(gpui::rems(12. / 14.))
                             .font_medium()
                             .text_color(theme.foreground)
+                            .tooltip({
+                                let relay_url = relay_url.clone();
+                                move |window, cx| {
+                                    lawn_ui::Tooltip::new(relay_url.clone())
+                                        .max_w(rems(520. / 14.))
+                                        .h_auto()
+                                        .py_2()
+                                        .build(window, cx)
+                                }
+                            })
                             .child(relay_url.clone()),
                     )
                     .when(is_primary, |el| {
                         el.child(
                             div()
-                                .text_xs()
+                                .text_size(gpui::rems(12. / 14.))
                                 .font_medium()
-                                .text_color(theme.primary)
-                                .child("★ Основной релей клиента — фиксирован на #1"),
+                                .text_color(theme.muted_foreground)
+                                .child("Основной relay — закреплён на #1"),
                         )
                     }),
             )
@@ -250,20 +284,27 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
             .child(
                 v_flex()
                     .w_48()
+                    .flex_shrink_0()
                     .gap_0p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(gpui::rems(12. / 14.))
                             .font_medium()
-                            .text_color(if is_primary { theme.primary } else { theme.foreground })
+                            .text_color(theme.foreground)
                             .child(region_title),
                     )
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(region_desc)),
+                    .child(
+                        div()
+                            .text_size(gpui::rems(12. / 14.))
+                            .text_color(theme.muted_foreground)
+                            .child(region_desc),
+                    ),
             )
             // Column 4: Controls & Actions
             .child(
                 h_flex()
                     .w_32()
+                    .flex_shrink_0()
                     .items_center()
                     .justify_end()
                     .gap_1()
@@ -274,16 +315,18 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                 .items_center()
                                 .px_2()
                                 .py_0p5()
-                                .rounded(theme.radius)
-                                .bg(theme.primary.opacity(0.12))
+                                .rounded(theme.radius_2xl)
+                                .bg(theme.muted)
                                 .border_1()
-                                .border_color(theme.primary.opacity(0.25))
-                                .child(div().text_color(theme.primary).child(IconName::Lock))
+                                .border_color(theme.border)
+                                .child(
+                                    div().text_color(theme.muted_foreground).child(IconName::Lock),
+                                )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .font_semibold()
-                                        .text_color(theme.primary)
+                                        .text_color(theme.muted_foreground)
                                         .child("Закреплён"),
                                 ),
                         )
@@ -304,6 +347,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::ChevronUp)
+                                .accessibility_label(format!("Поднять сервер: {relay_url}"))
                                 .disabled(ix == 1)
                                 .tooltip(if ix == 1 {
                                     "Нельзя поднять выше основного релея #1"
@@ -321,6 +365,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::ChevronDown)
+                                .accessibility_label(format!("Опустить сервер: {relay_url}"))
                                 .disabled(is_last)
                                 .tooltip("Переместить ниже в списке")
                                 .on_click(move |_, _, cx| {
@@ -334,6 +379,7 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Trash)
+                                .accessibility_label(format!("Удалить сервер: {relay_url}"))
                                 .tooltip("Удалить сервер из списка")
                                 .on_click(move |_, window, cx| {
                                     Preferences::update(cx, |prefs| {
@@ -382,13 +428,17 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
     // 5. Card container for the table
     let table_card = v_flex()
         .w_full()
-        .rounded(theme.radius)
+        .min_w_0()
+        .rounded(theme.radius_2xl)
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.card_outline)
         .bg(theme.background)
         .overflow_hidden()
-        .child(table_header)
-        .child(table_rows);
+        .child(
+            div().id("settings-relay-table-scroll").w_full().min_w_0().overflow_x_scroll().child(
+                v_flex().w_full().min_w(rems(760. / 14.)).child(table_header).child(table_rows),
+            ),
+        );
 
     // 6. Descriptive note below the table
     let footer_note = h_flex()
@@ -398,13 +448,14 @@ pub(crate) fn render_relay_servers_table(window: &mut Window, cx: &mut App) -> A
         .px_1()
         .child(
             div()
-                .text_xs()
+                .text_size(gpui::rems(12. / 14.))
                 .text_color(theme.muted_foreground)
                 .child("💡 Glyph сначала подключается к закреплённому серверу сообщества. Если за 4 секунды соединение не установлено или позже обрывается, приложение включает резервные relay-серверы. Среди доступных серверов iroh выбирает home relay по задержке; порядок резервного списка этот выбор не задаёт."),
         );
 
     v_flex()
         .w_full()
+        .min_w_0()
         .gap_3()
         .child(notice_banner)
         .child(toolbar)

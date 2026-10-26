@@ -18,7 +18,7 @@ cargo run -p glyph
 - **Profile** — name, bio, status, avatar
 - **Invite tickets** (`glyph1:…`) for contacts and sync server connection
 - **Local history** in redb
-- **Native UI** in [gpui-kit](https://gpui-kit.com) (gpui-component)
+- **Native UI** in [lawn-ui](https://github.com/os-medusa/lawn-ui) (FigCraft Luma Neutral design system)
 
 Relays operated by n0 are used for hole punching. They forward encrypted
 QUIC packets and cannot read messages.
@@ -65,9 +65,9 @@ Shortcuts: `Ctrl-N` add contact, `Ctrl-G` new group, `Ctrl-Shift-C` copy ticket,
 | `glyph-sync` | QUIC sync client for communication with `glyph-server` |
 | `glyph-server` | Iroh QUIC sync server: envelope store, push streams, blobs |
 | `glyph-core` | Session façade coordinating sync, net, store, and UI |
-| `glyph` | Native UI application built with gpui-kit (gpui-component) |
+| `glyph` | Native UI application built with lawn-ui (FigCraft Luma design system) |
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [Architecture Guide](docs/architecture/ARCHITECTURE.md) and [Documentation Hub](docs/README.md).
 
 ## Requirements
 

@@ -8,14 +8,7 @@ pub enum ChatKind {
     Group,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageStatus {
-    Pending,
-    Sent,
-    Delivered,
-    Read,
-    Failed,
-}
+pub use glyph_domain::messaging::MessageStatus;
 
 #[derive(Debug, Clone)]
 pub struct Profile {

@@ -1,18 +1,16 @@
+use gpui::{App, IntoElement, ParentElement, SharedString, Styled, div};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
-use gpui::{App, IntoElement, ParentElement, SharedString, Styled, div};
 
 use crate::app::features::settings::relay_table::render_relay_servers_table;
 use crate::prefs::Preferences;
 
-pub fn server_page(_cx: &App) -> SettingPage {
-    SettingPage::new("Сервер и сеть")
-        .icon(IconName::Globe)
-        .description("Настройка облачного сервера Glyph, синхронизации чатов и P2P соединений.")
-        .group(
-            SettingGroup::new()
+pub fn server_page(cx: &App) -> SettingPage {
+    let prefs = Preferences::global(cx);
+    let needs_restart = prefs.server_ticket != prefs.startup_server_ticket;
+    let cloud_group = SettingGroup::new()
                 .title("Облачный сервер")
                 .item(
                     SettingItem::new(
@@ -38,9 +36,9 @@ pub fn server_page(_cx: &App) -> SettingPage {
                         "cloud",
                         "iroh",
                     ]),
-                )
-                .item(
-                    SettingItem::render(|_, _, cx| {
+                );
+    let cloud_group = if needs_restart {
+        cloud_group.item(SettingItem::render(|_, _, cx| {
                         let prefs = Preferences::global(cx);
                         let needs_restart = prefs.server_ticket != prefs.startup_server_ticket;
                         if needs_restart {
@@ -55,7 +53,7 @@ pub fn server_page(_cx: &App) -> SettingPage {
                                 .border_color(cx.theme().warning.opacity(0.35))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .font_medium()
                                         .text_color(cx.theme().warning)
                                         .child("Новый тикет сохранён. Перезапустите Glyph, чтобы подключиться к этому серверу."),
@@ -64,8 +62,15 @@ pub fn server_page(_cx: &App) -> SettingPage {
                         } else {
                             div().into_any_element()
                         }
-                    }),
-                )
+                    }))
+    } else {
+        cloud_group
+    };
+    SettingPage::new("Сервер и сеть")
+        .icon(IconName::Globe)
+        .description("Настройка облачного сервера Glyph, синхронизации чатов и P2P соединений.")
+        .group(
+            cloud_group
                 .item(
                     SettingItem::new(
                         "Проверка связи",
@@ -163,7 +168,7 @@ pub fn server_page(_cx: &App) -> SettingPage {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .text_color(theme.muted_foreground)
                                         .child("Автоматический надзор активен. При сбое Glyph подключает резервные relay-серверы; home relay среди доступных серверов выбирается по задержке."),
                                 )
@@ -190,15 +195,15 @@ pub fn server_page(_cx: &App) -> SettingPage {
                                         .items_center()
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(gpui::rems(12. / 14.))
                                                 .font_semibold()
-                                                .text_color(theme.chart_bullish)
+                                                .text_color(theme.foreground)
                                                 .child("Гибридная (Облако + P2P)"),
                                         ),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .text_color(theme.muted_foreground)
                                         .child("E2EE чаты синхронизируются через сервер; голосовые звонки и секретные чаты — прямой P2P."),
                                 )

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/glyph-domain",
     "crates/glyph-protocol",
     "crates/glyph-crypto",
     "crates/glyph-store",
@@ -21,6 +22,7 @@ rust-version = "1.91"
 authors = ["Glyph contributors"]
 
 [workspace.dependencies]
+glyph-domain = { path = "crates/glyph-domain" }
 iroh-p2p-core = { git = "https://github.com/glyph-messenger/iroh-p2p-core.git" }
 glyph-protocol = { path = "crates/glyph-protocol" }
 glyph-crypto = { path = "crates/glyph-crypto" }
@@ -30,7 +32,7 @@ glyph-media = { path = "crates/glyph-media" }
 glyph-core = { path = "crates/glyph-core" }
 glyph-sync = { path = "crates/glyph-sync" }
 glyph-server = { path = "crates/glyph-server" }
-lawn-ui = { git = "https://github.com/os-medusa/lawn-ui.git" }
+lawn-ui = { git = "https://github.com/os-medusa/lawn-ui.git", rev = "db6cd31a39e23e621fb653a9eaa3cd33e8d81f9c" }
 gpui-transit = { git = "https://github.com/glyph-messenger/gpui-transit.git" }
 gpui = { package = "gpui-fast", version = "0.1.10", default-features = false, features = ["font-kit", "wayland", "windows-manifest"] }
 gpui-fast-platform = "0.1.10"

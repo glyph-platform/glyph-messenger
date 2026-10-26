@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow};
-use glyph_crypto::{Identity, IdentityExt};
+use glyph_crypto::{EncryptedApplicationEnvelope, Identity, IdentityExt};
 use glyph_protocol::{
     BlobHash, BlobQuery, BlobUpload, ChatCursor, EndpointId, KeyPackageQuery, KeyPackageUpload,
     PROTOCOL_VERSION, Payload, SYNC_ALPN, ServerEnvelope, SyncRequest, SyncResponse,
@@ -194,7 +194,19 @@ impl SyncClient {
         }
     }
 
-    pub async fn send_envelope(&self, envelope: ServerEnvelope) -> Result<ServerEnvelope> {
+    /// Only an MLS-produced application envelope may be sent to the server.
+    ///
+    /// ```compile_fail
+    /// async fn plaintext(client: &glyph_sync::SyncClient, raw: glyph_protocol::ServerEnvelope) {
+    ///     client.send_envelope(raw).await.unwrap();
+    /// }
+    /// ```
+    pub async fn send_envelope(
+        &self,
+        encrypted: EncryptedApplicationEnvelope,
+    ) -> Result<ServerEnvelope> {
+        let envelope = encrypted
+            .into_server_envelope(self.identity.endpoint_id(), glyph_protocol::unix_now_ms());
         let mut sent = envelope.clone();
         let resp = self.rpc(Payload::ServerEnvelope(envelope)).await?;
         match resp {
@@ -468,16 +480,15 @@ mod tests {
 
         // 4. Send Envelope
         let chat_id = ChatId([5u8; 32]);
-        let sent = client
-            .send_envelope(ServerEnvelope {
-                seq_id: 0,
-                chat_id,
-                sender: client_identity.endpoint_id(),
-                timestamp_ms: 5000,
-                ciphertext: vec![1, 2, 3, 4],
-            })
-            .await
-            .unwrap();
+        let mut mls = glyph_crypto::MlsEngine::open(
+            &server_dir.join("client-mls"),
+            client_identity.endpoint_id(),
+        )
+        .unwrap();
+        mls.create_group(chat_id).unwrap();
+        let encrypted = mls.encrypt_application(chat_id, b"secret chat content").unwrap();
+        let sent = client.send_envelope(encrypted).await.unwrap();
+        assert!(glyph_protocol::decode_payload(&sent.ciphertext).is_err());
         assert_eq!(sent.seq_id, 1);
 
         // 5. Sync Envelopes
@@ -485,7 +496,7 @@ mod tests {
             client.sync_envelopes(vec![ChatCursor { chat_id, last_seq_id: 0 }]).await.unwrap();
         assert_eq!(synced.envelopes.len(), 1);
         assert_eq!(synced.envelopes[0].seq_id, 1);
-        assert_eq!(synced.envelopes[0].ciphertext, vec![1, 2, 3, 4]);
+        assert_eq!(synced.envelopes[0].ciphertext, sent.ciphertext);
 
         // 6. Real-time push integration test: Client B subscribes via spawn_worker
         let client_b_identity = Identity::generate();
@@ -516,14 +527,8 @@ mod tests {
         assert!(matches!(connected_ev, SyncEvent::StatusChanged(SyncState::Connected)));
 
         // Client A sends an envelope
-        let pushed_env = ServerEnvelope {
-            seq_id: 0,
-            chat_id,
-            sender: client_identity.endpoint_id(),
-            timestamp_ms: 6000,
-            ciphertext: vec![55, 66, 77],
-        };
-        client.send_envelope(pushed_env).await.unwrap();
+        let pushed_env = mls.encrypt_application(chat_id, b"another secret").unwrap();
+        let pushed = client.send_envelope(pushed_env).await.unwrap();
 
         // Client B should receive the pushed envelope INSTANTLY (without waiting for poll)
         let push_ev = tokio::time::timeout(Duration::from_millis(500), event_rx.recv())
@@ -533,7 +538,7 @@ mod tests {
         if let SyncEvent::EnvelopesReceived(envs) = push_ev {
             assert_eq!(envs.len(), 1);
             assert_eq!(envs[0].seq_id, 2);
-            assert_eq!(envs[0].ciphertext, vec![55, 66, 77]);
+            assert_eq!(envs[0].ciphertext, pushed.ciphertext);
         } else {
             panic!("Expected EnvelopesReceived event, got {push_ev:?}");
         }

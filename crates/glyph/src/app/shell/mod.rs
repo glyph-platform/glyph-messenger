@@ -1,3 +1,4 @@
+pub(crate) mod geometry;
 pub mod layout;
 pub mod navigation_rail;
 pub mod title_bar;

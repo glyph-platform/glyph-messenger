@@ -4,6 +4,7 @@ pub mod empty_state;
 pub mod header;
 pub mod message_item;
 pub mod room;
+mod search;
 
 pub use app_ext::*;
 pub use room::*;
@@ -35,6 +36,8 @@ impl GlyphApp {
             if self.store.chat_slot.active_config().map(|r| r.0) != Some(active_id) {
                 self.activate_chat_room(active_id, window, cx);
             }
+        } else {
+            self.store.chat_slot.clear(cx);
         }
 
         self.store.chat_slot.render_or_else(|| self.render_empty_state(cx))

@@ -1,11 +1,9 @@
-﻿use glyph_core::{ContactRecord, PresenceStatus};
+use glyph_core::{ContactRecord, PresenceStatus};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::menu::{ContextMenuExt, PopupMenuItem};
 use lawn_ui::{ActiveTheme, StyledExt, v_flex};
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, img, prelude::*, relative,
-};
 
 use super::{SidebarFeature, SidebarOutput};
 
@@ -100,61 +98,17 @@ impl SidebarFeature {
                     .px_3()
                     .py_3()
                     .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(cx.theme().border)
                     .on_click(cx.listener(move |_this, _, _, cx| {
                         cx.emit(SidebarOutput::StartDirectChat(peer));
                     }))
-                    // Avatar with presence indicator
                     .child(
-                        div()
-                            .relative()
-                            .size(gpui::rems(32. / 14.))
-                            .flex_shrink_0()
-                            .child({
-                                if let Some(src) = avatar.clone() {
-                                    img(src)
-                                        .size(gpui::rems(32. / 14.))
-                                        .rounded_full()
-                                        .flex_shrink_0()
-                                        .into_any_element()
-                                } else {
-                                    let initial = name
-                                        .chars()
-                                        .next()
-                                        .unwrap_or('?')
-                                        .to_uppercase()
-                                        .to_string();
-                                    div()
-                                        .size(gpui::rems(32. / 14.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(cx.theme().muted)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_medium()
-                                                .text_color(cx.theme().foreground)
-                                                .line_height(relative(1.0))
-                                                .child(initial),
-                                        )
-                                        .into_any_element()
-                                }
-                            })
-                            .when(is_present, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .right_0()
-                                        .size_2()
-                                        .rounded_full()
-                                        .bg(presence_dot_color)
-                                        .border_2()
-                                        .border_color(cx.theme().tokens.sidebar),
-                                )
-                            }),
+                        lawn_ui::Avatar::new()
+                            .name(name.clone())
+                            .lg()
+                            .when_some(avatar.clone(), |avatar, path| avatar.image(path))
+                            .when(is_present, |avatar| avatar.status_color(presence_dot_color)),
                     )
                     // Contact name & status
                     .child(

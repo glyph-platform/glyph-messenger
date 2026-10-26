@@ -6,9 +6,9 @@ use std::time::Duration;
 use glyph_protocol::{
     AudioChannelsMode, AudioQualityMode, FfmpegFilterPipeline, MediaConfig, VideoQualityMode,
 };
-use lawn_ui::{Side, Theme, ThemeMode, WindowExt};
 use gpui::{App, AppContext, Global, RenderImage, SharedString, Window, px};
 use image::{Frame, RgbaImage};
+use lawn_ui::{Side, Theme, ThemeMode, WindowExt};
 use serde::{Deserialize, Serialize};
 
 pub const MIN_FONT: f32 = 12.0;
@@ -63,46 +63,6 @@ impl AppearanceMode {
 )]
 #[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
-pub enum LayoutStyle {
-    #[default]
-    Seamless,
-    Card,
-}
-
-impl LayoutStyle {
-    pub fn as_key(self) -> &'static str {
-        self.into()
-    }
-
-    pub fn from_key(key: &str) -> Self {
-        key.parse().unwrap_or_default()
-    }
-
-    pub fn is_card(self) -> bool {
-        matches!(self, Self::Card)
-    }
-
-    #[allow(dead_code)]
-    pub fn is_seamless(self) -> bool {
-        matches!(self, Self::Seamless)
-    }
-}
-
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    strum::IntoStaticStr,
-    strum::EnumString,
-    strum::VariantArray,
-)]
-#[strum(serialize_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 pub enum WindowControlsStyle {
     #[default]
     System,
@@ -139,7 +99,6 @@ pub struct Preferences {
     pub include_prereleases: bool,
     pub sidebar_width: f32,
     pub sidebar_side: Side,
-    pub layout_style: LayoutStyle,
     pub window_controls_style: WindowControlsStyle,
     pub audio_input_device: String,
     pub audio_output_device: String,
@@ -177,7 +136,6 @@ impl Default for Preferences {
             include_prereleases: true,
             sidebar_width: 280.0,
             sidebar_side: Side::Left,
-            layout_style: LayoutStyle::Seamless,
             window_controls_style: WindowControlsStyle::System,
             audio_input_device: "default".to_string(),
             audio_output_device: "default".to_string(),
@@ -1059,6 +1017,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_card_layout_preserves_other_preferences() {
+        let parsed: Preferences = serde_json::from_str(
+            r#"{"layout_style":"card","font_size":18.0,"shadow":false,"sidebar_side":"right"}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.font_size, 18.0);
+        assert!(!parsed.shadow);
+        assert_eq!(parsed.sidebar_side, Side::Right);
+        assert!(serde_json::to_value(&parsed).unwrap().get("layout_style").is_none());
+    }
+
+    #[test]
     fn settings_json_roundtrip() {
         let prefs = Preferences {
             appearance: AppearanceMode::Dark,
@@ -1069,7 +1039,6 @@ mod tests {
             include_prereleases: false,
             sidebar_width: 310.0,
             sidebar_side: Side::Right,
-            layout_style: LayoutStyle::Card,
             window_controls_style: WindowControlsStyle::Macos,
             audio_input_device: "custom-mic".into(),
             audio_output_device: "custom-speaker".into(),

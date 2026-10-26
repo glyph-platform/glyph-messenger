@@ -6,12 +6,12 @@ pub mod window_controls;
 #[allow(unused_imports)]
 pub use capsule::TitleBarCapsule;
 
-use lawn_ui::base::InteractiveElementExt;
-use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, WindowControlArea,
     div, prelude::*,
 };
+use lawn_ui::base::InteractiveElementExt;
+use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 
 use crate::app::state::GlyphApp;
 
@@ -35,7 +35,7 @@ impl GlyphApp {
             crate::app::routes::AppPage::Settings => Some("Настройки".to_string()),
         };
 
-        // 1. Navigation controls (Back, Forward, Toggle Sidebar)
+        // 1. Navigation controls (Back, Forward)
         let nav_controls = self.render_nav_controls(window, cx);
 
         // 2. Sync Status Capsule

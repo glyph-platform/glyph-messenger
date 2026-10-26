@@ -1,10 +1,10 @@
 use glyph_core::AppCommand;
 use glyph_protocol::{AudioChannelsMode, AudioQualityMode, VideoQualityMode};
+use gpui::{App, ParentElement, SharedString, Styled};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::h_flex;
 use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::{App, ParentElement, SharedString, Styled};
 use tokio::sync::mpsc;
 
 use crate::app::features::settings::audio_fields::{

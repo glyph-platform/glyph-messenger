@@ -11,6 +11,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use glyph_core::{ChatId, ChatRecord, ContactRecord, EndpointId};
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window, div, prelude::*,
+};
+use gpui_transit::{MviComponent, NavFocusable};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::empty::{
@@ -18,11 +23,6 @@ use lawn_ui::empty::{
 };
 use lawn_ui::input::InputState;
 use lawn_ui::{ActiveTheme, Icon, v_flex};
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window, div, prelude::*,
-};
-use gpui_transit::{MviComponent, NavFocusable};
 
 use crate::app::status::UserStatus;
 
@@ -102,6 +102,8 @@ pub struct SidebarFeature {
     pub search: Entity<InputState>,
     #[allow(dead_code)]
     pub focus_handle: FocusHandle,
+    pub(super) unread_only: bool,
+    pub(super) online_only: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -109,19 +111,26 @@ impl SidebarFeature {
     pub fn new(state: SidebarState, search: Entity<InputState>, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![cx.observe(&search, |_this, _input, cx| cx.notify())];
 
-        Self { state, search, focus_handle: cx.focus_handle(), _subscriptions: subscriptions }
+        Self {
+            state,
+            search,
+            focus_handle: cx.focus_handle(),
+            unread_only: false,
+            online_only: false,
+            _subscriptions: subscriptions,
+        }
     }
 
     pub fn filtered_chats(&self, cx: &App) -> Vec<ChatRecord> {
         let q = self.search.read(cx).value().trim().to_lowercase();
-        if q.is_empty() {
-            return self.state.chats.clone();
-        }
+
         self.state
             .chats
             .iter()
             .filter(|c| {
-                c.title.to_lowercase().contains(&q) || c.last_preview.to_lowercase().contains(&q)
+                (!self.unread_only || c.unread > 0)
+                    && (c.title.to_lowercase().contains(&q)
+                        || c.last_preview.to_lowercase().contains(&q))
             })
             .cloned()
             .collect()
@@ -129,15 +138,14 @@ impl SidebarFeature {
 
     pub fn filtered_contacts(&self, cx: &App) -> Vec<ContactRecord> {
         let q = self.search.read(cx).value().trim().to_lowercase();
-        if q.is_empty() {
-            return self.state.contacts.clone();
-        }
+
         self.state
             .contacts
             .iter()
             .filter(|c| {
-                c.display_name.to_lowercase().contains(&q)
-                    || c.endpoint_id.fmt_short().to_lowercase().contains(&q)
+                (!self.online_only || self.state.online.contains(&c.endpoint_id))
+                    && (c.display_name.to_lowercase().contains(&q)
+                        || c.endpoint_id.fmt_short().to_lowercase().contains(&q))
             })
             .cloned()
             .collect()
@@ -223,7 +231,7 @@ impl Render for SidebarFeature {
                 let chats = self.filtered_chats(cx);
                 let active = self.state.active_chat_id;
                 if chats.is_empty() {
-                    if is_searching {
+                    if is_searching || self.unread_only {
                         v_flex()
                             .size_full()
                             .items_center()
@@ -241,7 +249,13 @@ impl Render for SidebarFeature {
                                                         .text_color(cx.theme().muted_foreground),
                                                 ),
                                         )
-                                        .title(EmptyTitle::new().child("Ничего не найдено"))
+                                        .title(EmptyTitle::new().child(
+                                            if self.unread_only && !is_searching {
+                                                "Всё прочитано"
+                                            } else {
+                                                "Ничего не найдено"
+                                            },
+                                        ))
                                         .description(
                                             EmptyDescription::new()
                                                 .child("Попробуйте изменить поисковый запрос."),
@@ -298,7 +312,7 @@ impl Render for SidebarFeature {
             SidebarTab::Contacts => {
                 let contacts = self.filtered_contacts(cx);
                 if contacts.is_empty() {
-                    if is_searching {
+                    if is_searching || self.online_only {
                         v_flex()
                             .size_full()
                             .items_center()
@@ -318,8 +332,9 @@ impl Render for SidebarFeature {
                                         )
                                         .title(EmptyTitle::new().child("Ничего не найдено"))
                                         .description(
-                                            EmptyDescription::new()
-                                                .child("Контакт с таким запросом не найден."),
+                                            EmptyDescription::new().child(
+                                                "Измените запрос или выберите все контакты.",
+                                            ),
                                         ),
                                 ),
                             )
@@ -381,6 +396,7 @@ impl Render for SidebarFeature {
                 div()
                     .id("sidebar-scroll-list")
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .px_2()
                     .py_1p5()

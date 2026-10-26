@@ -1,6 +1,6 @@
 use glyph_core::AppCommand;
-use lawn_ui::input::InputState;
 use gpui::{AnyWindowHandle, Entity, Subscription};
+use lawn_ui::input::InputState;
 use tokio::sync::mpsc;
 use tray_item::TrayItem;
 
@@ -12,7 +12,7 @@ use crate::call_window::CallViewModel;
 
 /// The Store holds the single source of truth (`AppState`) and GPUI stateful entities.
 pub struct Store {
-    pub db: glyph_core::Store,
+    pub queries: glyph_core::ReadModel,
     pub state: AppState,
     pub commands: mpsc::Sender<AppCommand>,
 
@@ -40,7 +40,7 @@ pub struct Store {
 
 impl Store {
     pub fn new(
-        db: glyph_core::Store,
+        queries: glyph_core::ReadModel,
         state: AppState,
         commands: mpsc::Sender<AppCommand>,
         search: Entity<InputState>,
@@ -49,7 +49,7 @@ impl Store {
         subscriptions: Vec<Subscription>,
     ) -> Self {
         Self {
-            db,
+            queries,
             state,
             commands,
             search,

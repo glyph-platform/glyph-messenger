@@ -1,16 +1,16 @@
 use glyph_core::{ContactRecord, InviteTicket};
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window, div, prelude::*, px,
+};
+use gpui_transit::NavFocusable;
 use lawn_ui::IconName;
 use lawn_ui::avatar::Avatar;
 use lawn_ui::button::Button;
 use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 use lawn_ui::form::Field;
-use lawn_ui::input::{Input, InputState};
-use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
-    Window, div, prelude::*, px,
-};
-use gpui_transit::NavFocusable;
+use lawn_ui::input::{Input, InputEvent, InputState};
+use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
 
 use super::host::DialogOutput;
 use super::modal_card::modal_card;
@@ -19,12 +19,37 @@ pub struct AddContactModal {
     pub input: Entity<InputState>,
     pub contacts: Vec<ContactRecord>,
     pub focus_handle: FocusHandle,
+    validation_requested: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl AddContactModal {
     pub fn new(window: &mut Window, contacts: Vec<ContactRecord>, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("glyph1:…"));
-        Self { input, contacts, focus_handle: cx.focus_handle() }
+        let observation = cx.observe(&input, |this, _, cx| {
+            this.validation_requested = false;
+            cx.notify();
+        });
+        let enter = cx.subscribe(&input, |this, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
+                this.submit(cx);
+            }
+        });
+        Self {
+            input,
+            contacts,
+            focus_handle: cx.focus_handle(),
+            validation_requested: false,
+            _subscriptions: vec![observation, enter],
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        self.validation_requested = true;
+        if let Ok(ticket) = self.input.read(cx).value().trim().parse::<InviteTicket>() {
+            cx.emit(DialogOutput::AddContact(ticket));
+        }
+        cx.notify();
     }
 }
 
@@ -39,7 +64,10 @@ impl NavFocusable for AddContactModal {
 impl Render for AddContactModal {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = self.input.clone();
-        let contacts = self.contacts.clone();
+        let contacts = &self.contacts;
+        let raw = input.read(cx).value().trim().to_string();
+        let parsed = raw.parse::<InviteTicket>().ok();
+        let invalid = self.validation_requested && parsed.is_none();
 
         modal_card(cx)
             .child(
@@ -137,7 +165,9 @@ impl Render for AddContactModal {
                             } else {
                                 "Или вставьте пригласительный билет нового контакта"
                             })
-                            .child(Input::new(&input).cleanable(true)),
+                            .child(Input::new(&input).cleanable(true).accessibility_label("Приглашение собеседника"))
+                            .when(invalid, |field| field.error("Не удалось прочитать приглашение. Скопируйте его целиком и повторите."))
+                            .when_some(parsed.as_ref(), |field, ticket| field.description(format!("Приглашение распознано: {}", ticket.display_name))),
                     ),
             )
             .child(
@@ -154,24 +184,8 @@ impl Render for AddContactModal {
                         Button::new("add-ok")
                             .primary()
                             .label("Добавить")
-                            .on_click(cx.listener({
-                                let input = input.clone();
-                                move |_this, _, window, cx| {
-                                    let raw = input.read(cx).value().trim().to_string();
-                                    if raw.is_empty() {
-                                        window.push_notification("Введите пригласительный билет", cx);
-                                        return;
-                                    }
-                                    match raw.parse::<InviteTicket>() {
-                                        Ok(ticket) => {
-                                            cx.emit(DialogOutput::AddContact(ticket));
-                                        }
-                                        Err(err) => {
-                                            window.push_notification(format!("Неверный билет: {err}"), cx);
-                                        }
-                                    }
-                                }
-                            })),
+                            .disabled(raw.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
             )
     }

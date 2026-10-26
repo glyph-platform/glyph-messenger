@@ -1,10 +1,10 @@
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use lawn_ui::{ActiveTheme, Icon, h_flex, v_flex};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 
 use crate::app::state::GlyphApp;
 
@@ -28,7 +28,7 @@ impl GlyphApp {
                                         .text_color(cx.theme().muted_foreground),
                                 ),
                             )
-                            .title(EmptyTitle::new().child("Чат не выбран"))
+                            .title(EmptyTitle::new().child("Начните разговор"))
                             .description(EmptyDescription::new().child(
                                 "Выберите диалог в боковой панели или начните новое общение.",
                             )),
@@ -42,7 +42,7 @@ impl GlyphApp {
                                     .primary()
                                     .small()
                                     .icon(IconName::UserPlus)
-                                    .label("Создать чат")
+                                    .label("Новый чат…")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_add_contact(window, cx);
                                     })),
@@ -52,7 +52,7 @@ impl GlyphApp {
                                     .outline()
                                     .small()
                                     .icon(IconName::Users)
-                                    .label("Создать группу")
+                                    .label("Создать группу…")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_group(window, cx);
                                     })),

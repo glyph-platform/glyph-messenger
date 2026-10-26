@@ -1,9 +1,9 @@
-﻿use glyph_core::AppCommand;
+use glyph_core::AppCommand;
+use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::*, rems};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::switch::Switch;
 use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
-use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use tokio::sync::mpsc;
 
 use crate::prefs::Preferences;
@@ -24,40 +24,55 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
     let flow_diagram = h_flex()
         .id("settings-filter-flow-diagram")
         .w_full()
+        .min_w_0()
         .px_4()
         .py_3()
-        .rounded(theme.radius)
-        .bg(theme.muted.opacity(0.35))
+        .rounded(theme.radius_2xl)
+        .bg(theme.control_fill)
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.card_outline)
         .items_center()
         .justify_between()
+        .flex_wrap()
         .gap_3()
         .child(
             h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_basis(rems(320. / 14.))
                 .gap_2()
                 .items_center()
                 .flex_wrap()
                 .child(
                     div()
-                        .text_xs()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(gpui::rems(12. / 14.))
                         .font_semibold()
                         .text_color(theme.muted_foreground)
                         .child("Микрофон"),
                 )
-                .child(div().text_xs().text_color(theme.muted_foreground).child("➔"))
+                .child(
+                    div()
+                        .text_size(gpui::rems(12. / 14.))
+                        .text_color(theme.muted_foreground)
+                        .child("➔"),
+                )
                 .children(pipeline.filters.iter().enumerate().map(|(ix, f)| {
                     let active = pipeline_enabled && f.enabled;
                     h_flex()
+                        .flex_shrink_0()
                         .gap_1_5()
                         .items_center()
                         .child(
                             h_flex()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
                                 .gap_1()
                                 .items_center()
                                 .px_2()
                                 .py_0p5()
-                                .rounded(theme.radius)
+                                .rounded(theme.radius_2xl)
                                 .bg(if active {
                                     theme.primary.opacity(0.18)
                                 } else {
@@ -71,7 +86,9 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                 })
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_size(gpui::rems(12. / 14.))
                                         .font_medium()
                                         .text_color(if active {
                                             theme.primary
@@ -81,11 +98,18 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                         .child(format!("{}. {}", ix + 1, f.ffmpeg_name)),
                                 ),
                         )
-                        .child(div().text_xs().text_color(theme.muted_foreground).child("➔"))
+                        .child(
+                            div()
+                                .text_size(gpui::rems(12. / 14.))
+                                .text_color(theme.muted_foreground)
+                                .child("➔"),
+                        )
                 }))
                 .child(
                     div()
-                        .text_xs()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(gpui::rems(12. / 14.))
                         .font_semibold()
                         .text_color(theme.muted_foreground)
                         .child("Opus-кодек"),
@@ -97,32 +121,19 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                 .items_center()
                 .px_2()
                 .py_0p5()
-                .rounded(theme.radius)
-                .bg(if is_ref {
-                    theme.chart_bullish.opacity(0.15)
-                } else {
-                    theme.muted.opacity(0.4)
-                })
+                .rounded(theme.radius_2xl)
+                .bg(theme.muted)
                 .border_1()
-                .border_color(if is_ref { theme.chart_bullish.opacity(0.4) } else { theme.border })
-                .child(div().size(px(6.)).rounded_full().bg(if is_ref {
-                    theme.chart_bullish
-                } else {
-                    theme.muted_foreground
-                }))
+                .border_color(theme.border)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(gpui::rems(12. / 14.))
                         .font_medium()
-                        .text_color(if is_ref {
-                            theme.chart_bullish
-                        } else {
-                            theme.muted_foreground
-                        })
+                        .text_color(theme.muted_foreground)
                         .child(if is_ref {
-                            "Эталонный вариант"
+                            "Эталонный профиль"
                         } else {
-                            "Пользовательская конфигурация"
+                            "Пользовательский профиль"
                         }),
                 ),
         );
@@ -131,21 +142,27 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
     let control_bar = h_flex()
         .id("settings-filter-control-bar")
         .w_full()
+        .min_w_0()
         .p_3()
-        .rounded(theme.radius)
+        .rounded(theme.radius_2xl)
         .bg(theme.background)
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.card_outline)
         .items_center()
         .justify_between()
+        .flex_wrap()
         .gap_4()
         .child(
             h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_basis(rems(320. / 14.))
                 .gap_3()
                 .items_center()
                 .child(
                     Switch::new("master-switch-settings")
                         .checked(pipeline_enabled)
+                        .accessibility_label("Обработка микрофона FFmpeg")
                         .on_click({
                             let commands = commands.clone();
                             move |checked, _, cx| {
@@ -159,17 +176,19 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                 )
                 .child(
                     v_flex()
+                        .flex_1()
+                        .min_w_0()
                         .gap_0p5()
                         .child(
                             div()
-                                .text_sm()
+                                .text_base()
                                 .font_medium()
                                 .text_color(theme.foreground)
                                 .child("Главный переключатель FFmpeg обработки"),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(gpui::rems(12. / 14.))
                                 .text_color(theme.muted_foreground)
                                 .child(if pipeline_enabled {
                                     "Аудио-тракт активен: фильтрация и нормализация применяются к микрофону"
@@ -205,7 +224,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
         );
 
     // 3. Filter cards list
-    let filters_list = v_flex().id("settings-filter-cards-list").w_full().gap_2p5().children(
+    let filters_list = v_flex().id("settings-filter-cards-list").w_full().min_w_0().gap_2p5().children(
         pipeline.filters.iter().enumerate().map(|(ix, filter)| {
             let f_enabled = filter.enabled;
             let active = pipeline_enabled && f_enabled;
@@ -213,17 +232,20 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
             let title = filter.name.clone();
             let desc = filter.description.clone();
             let pct = (filter.intensity * 100.0).round() as u32;
+            let filter_id = &filter.id;
 
             h_flex()
-            .id(format!("settings-filter-card-{}", ix))
+            .id(format!("settings-filter-card-{filter_id}"))
             .w_full()
+            .min_w_0()
             .p_3()
-            .rounded(theme.radius)
+            .rounded(theme.radius_2xl)
             .bg(if active { theme.background } else { theme.muted.opacity(0.2) })
             .border_1()
             .border_color(if active { theme.border } else { theme.border.opacity(0.5) })
             .items_center()
             .justify_between()
+            .flex_wrap()
             .gap_3()
             // Left reorder tools
             .child(
@@ -237,9 +259,9 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                     )
                     .child(
                         div()
-                            .w(px(22.))
+                            .w(rems(22. / 14.))
                             .text_center()
-                            .text_xs()
+                            .text_size(gpui::rems(12. / 14.))
                             .font_bold()
                             .text_color(theme.muted_foreground)
                             .child(format!("#{}", ix + 1)),
@@ -248,11 +270,12 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                         v_flex()
                             .gap_0p5()
                             .child(
-                                Button::new(format!("btn-up-settings-{}", ix))
+                                Button::new(format!("btn-up-settings-{filter_id}"))
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::ChevronUp)
                                     .tooltip("Переместить выше в тракте обработки")
+                                    .accessibility_label(format!("Переместить выше: {}", filter.name))
                                     .disabled(ix == 0)
                                     .on_click({
                                         let commands = commands.clone();
@@ -267,11 +290,12 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                     }),
                             )
                             .child(
-                                Button::new(format!("btn-down-settings-{}", ix))
+                                Button::new(format!("btn-down-settings-{filter_id}"))
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::ChevronDown)
                                     .tooltip("Переместить ниже в тракте обработки")
+                                    .accessibility_label(format!("Переместить ниже: {}", filter.name))
                                     .disabled(ix + 1 >= filters_len)
                                     .on_click({
                                         let commands = commands.clone();
@@ -291,14 +315,22 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
             .child(
                 v_flex()
                     .flex_1()
+                    .flex_basis(rems(280. / 14.))
+                    .min_w_0()
                     .gap_1()
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
                             .gap_2()
                             .items_center()
+                            .flex_wrap()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .flex_1()
+                                    .flex_basis(rems(180. / 14.))
+                                    .min_w_0()
+                                    .text_base()
                                     .font_semibold()
                                     .text_color(if active {
                                         theme.foreground
@@ -309,17 +341,19 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
                                     .px_1_5()
                                     .py_0p5()
-                                    .rounded(theme.radius)
+                                    .rounded(theme.radius_2xl)
                                     .bg(theme.muted.opacity(0.6))
-                                    .text_xs()
+                                    .text_size(gpui::rems(12. / 14.))
                                     .text_color(theme.muted_foreground)
                                     .child(tag),
                             ),
                     )
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(desc))
-                    .child(div().text_xs().text_color(theme.muted_foreground.opacity(0.8)).child(
+                    .child(div().text_size(gpui::rems(12. / 14.)).text_color(theme.muted_foreground).child(desc))
+                    .child(div().text_size(gpui::rems(12. / 14.)).text_color(theme.muted_foreground.opacity(0.8)).child(
                         match filter.kind {
                             glyph_protocol::FilterKind::NoiseReduction => {
                                 format!(
@@ -351,10 +385,15 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
             // Right controls
             .child(
                 h_flex()
+                    .min_w_0()
+                    .flex_basis(rems(240. / 14.))
+                    .flex_shrink_0()
                     .gap_3()
                     .items_center()
+                    .flex_wrap()
                     .child(
                         v_flex()
+                            .min_w_0()
                             .gap_1()
                             .items_end()
                             .child(
@@ -363,13 +402,13 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                     .items_center()
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(gpui::rems(12. / 14.))
                                             .text_color(theme.muted_foreground)
                                             .child("Сила:"),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(gpui::rems(12. / 14.))
                                             .font_bold()
                                             .text_color(if active {
                                                 theme.foreground
@@ -383,11 +422,14 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                 h_flex()
                                     .gap_1()
                                     .items_center()
+                                    .flex_wrap()
+                                    .justify_end()
                                     .child(
-                                        Button::new(format!("btn-sub10-settings-{}", ix))
+                                        Button::new(format!("btn-sub10-settings-{filter_id}"))
                                             .ghost()
                                             .xsmall()
                                             .label("-10%")
+                                            .accessibility_label(format!("Уменьшить силу на 10%: {}", filter.name))
                                             .disabled(!f_enabled)
                                             .on_click({
                                                 let commands = commands.clone();
@@ -408,10 +450,11 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                             }),
                                     )
                                     .child(
-                                        Button::new(format!("btn-add10-settings-{}", ix))
+                                        Button::new(format!("btn-add10-settings-{filter_id}"))
                                             .ghost()
                                             .xsmall()
                                             .label("+10%")
+                                            .accessibility_label(format!("Увеличить силу на 10%: {}", filter.name))
                                             .disabled(!f_enabled)
                                             .on_click({
                                                 let commands = commands.clone();
@@ -432,10 +475,11 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                             }),
                                     )
                                     .child(
-                                        Button::new(format!("btn-set50-settings-{}", ix))
+                                        Button::new(format!("btn-set50-settings-{filter_id}"))
                                             .ghost()
                                             .xsmall()
                                             .label("50%")
+                                            .accessibility_label(format!("Сила 50%: {}", filter.name))
                                             .disabled(!f_enabled)
                                             .on_click({
                                                 let commands = commands.clone();
@@ -455,10 +499,11 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                             }),
                                     )
                                     .child(
-                                        Button::new(format!("btn-set75-settings-{}", ix))
+                                        Button::new(format!("btn-set75-settings-{filter_id}"))
                                             .ghost()
                                             .xsmall()
                                             .label("75%")
+                                            .accessibility_label(format!("Сила 75%: {}", filter.name))
                                             .disabled(!f_enabled)
                                             .on_click({
                                                 let commands = commands.clone();
@@ -480,8 +525,9 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                             ),
                     )
                     .child(
-                        Switch::new(format!("switch-filter-settings-{}", ix))
+                        Switch::new(format!("switch-filter-settings-{filter_id}"))
                             .checked(f_enabled)
+                            .accessibility_label(format!("Фильтр: {}", filter.name))
                             .on_click({
                                 let commands = commands.clone();
                                 move |checked, _, cx| {
@@ -501,36 +547,51 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
 
     // 4. Formula preview bar
     let formula_desc = pipeline.to_filtergraph_desc();
+    let formula_display =
+        if formula_desc.is_empty() { "anull (bypass)".to_string() } else { formula_desc.clone() };
+    let formula_tooltip = formula_display.replace(',', ",\n");
     let formula_bar = h_flex()
         .id("settings-filter-formula-bar")
         .w_full()
+        .min_w_0()
         .px_3()
         .py_2()
-        .rounded(theme.radius)
+        .rounded(theme.radius_2xl)
         .bg(theme.muted.opacity(0.3))
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.card_outline)
         .items_center()
         .justify_between()
         .gap_2()
         .child(
             h_flex()
+                .flex_1()
+                .min_w_0()
                 .gap_2()
                 .items_center()
                 .child(
                     div()
-                        .text_xs()
+                        .flex_shrink_0()
+                        .text_size(gpui::rems(12. / 14.))
                         .font_semibold()
                         .text_color(theme.muted_foreground)
                         .child("Filtergraph:"),
                 )
-                .child(div().text_xs().text_color(theme.foreground).child(
-                    if formula_desc.is_empty() {
-                        "anull (bypass)".to_string()
-                    } else {
-                        formula_desc.clone()
-                    },
-                )),
+                .child(
+                    div()
+                        .id("settings-filter-formula-value")
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(gpui::rems(12. / 14.))
+                        .text_color(theme.foreground)
+                        .tooltip(move |window, cx| {
+                            lawn_ui::Tooltip::new(formula_tooltip.clone())
+                                .max_w(rems(520. / 14.))
+                                .build(window, cx)
+                        })
+                        .child(formula_display),
+                ),
         )
         .child(
             Button::new("btn-copy-formula-settings")
@@ -552,6 +613,7 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
 
     v_flex()
         .w_full()
+        .min_w_0()
         .gap_3p5()
         .child(flow_diagram)
         .child(control_bar)

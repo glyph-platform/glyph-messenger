@@ -1,35 +1,42 @@
-﻿use lawn_ui::badge::Badge;
-use lawn_ui::{TabsList, TabsTrigger};
+use super::{SidebarFeature, SidebarTab};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
-use gpui_transit::MviComponent;
-
-use super::{SidebarFeature, SidebarIntent, SidebarTab};
-
+use lawn_ui::{TabsList, TabsTrigger};
 impl SidebarFeature {
-    /// A single neutral segmented control for the two communication collections.
     pub fn render_sidebar_nav_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let total_unread: u32 = self.state.chats.iter().map(|chat| chat.unread).sum();
-        let mut chats = TabsTrigger::new("nav-tab-chats", "Чаты")
-            .active(self.state.active_tab == SidebarTab::Chats)
-            .w_full()
-            .text_base()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(SidebarIntent::SetTab(SidebarTab::Chats), window, cx);
-            }));
-        if total_unread > 0 {
-            chats = chats.child(Badge::new().count(total_unread as usize));
-        }
-        let contacts = TabsTrigger::new("nav-tab-contacts", "Контакты")
-            .active(self.state.active_tab == SidebarTab::Contacts)
-            .w_full()
-            .text_base()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(SidebarIntent::SetTab(SidebarTab::Contacts), window, cx);
-            }));
+        let contacts = self.state.active_tab == SidebarTab::Contacts;
+        let filtered = if contacts { self.online_only } else { self.unread_only };
+        let all = TabsTrigger::new(
+            "collection-filter-all",
+            if contacts { "Все контакты" } else { "Все чаты" },
+        )
+        .active(!filtered)
+        .w_full()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if contacts {
+                this.online_only = false;
+            } else {
+                this.unread_only = false;
+            }
+            cx.notify();
+        }));
+        let subset = TabsTrigger::new(
+            "collection-filter-subset",
+            if contacts { "В сети" } else { "Непрочитанные" },
+        )
+        .active(filtered)
+        .w_full()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if contacts {
+                this.online_only = true;
+            } else {
+                this.unread_only = true;
+            }
+            cx.notify();
+        }));
         TabsList::new()
             .w_full()
-            .child(div().flex_1().min_w_0().h_full().child(chats))
-            .child(div().flex_1().min_w_0().h_full().child(contacts))
+            .child(div().flex_1().min_w_0().h_full().child(all))
+            .child(div().flex_1().min_w_0().h_full().child(subset))
             .into_any_element()
     }
 }

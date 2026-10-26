@@ -912,7 +912,9 @@ pub fn spawn_video_pipeline(
     let active_encoder_clone = active_encoder.clone();
 
     std::thread::spawn(move || {
-        let mut camera = CameraSource::new(width, height);
+        // Audio-only calls and screen sharing without an overlay do not need
+        // to open a camera or keep its capture buffer running.
+        let mut camera = None;
         let mut screen = super::screen::ScreenCaptureSource::new(width, height);
         let mut current_source = *source_type.read();
 
@@ -947,13 +949,17 @@ pub fn spawn_video_pipeline(
             }
 
             let rgba = match current_source {
-                VideoSourceType::Camera => camera.next_frame(),
+                VideoSourceType::Camera => {
+                    camera.get_or_insert_with(|| CameraSource::new(width, height)).next_frame()
+                }
                 VideoSourceType::Screen => {
                     let mut frame = screen.next_frame();
                     if camera_overlay.load(Ordering::Relaxed)
                         && camera_enabled.load(Ordering::Relaxed)
                     {
-                        let camera_frame = camera.next_frame();
+                        let camera_frame = camera
+                            .get_or_insert_with(|| CameraSource::new(width, height))
+                            .next_frame();
                         composite_camera_overlay(
                             &mut frame,
                             &camera_frame,

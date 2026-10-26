@@ -16,6 +16,8 @@ actions!(
         StartCall,
         NewGroup,
         FocusSearch,
+        FindInConversation,
+        CloseMessageSearch,
         ToggleSidebar
     ]
 );
@@ -36,6 +38,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-n", NewContact, None),
         KeyBinding::new("ctrl-f", FocusSearch, None),
+        KeyBinding::new("ctrl-shift-f", FindInConversation, None),
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("alt-left", NavigateBack, None),
         KeyBinding::new("alt-right", NavigateForward, None),
@@ -46,6 +49,8 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-u", AttachFile, None),
         KeyBinding::new("ctrl-shift-e", StartCall, None),
         KeyBinding::new("ctrl-g", NewGroup, None),
+        KeyBinding::new("escape", CloseMessageSearch, Some("GlyphMessageSearch")),
+        KeyBinding::new("escape", CloseMessageSearch, Some("GlyphMessageSearch > Input")),
     ]);
     cx.on_action(|_: &Quit, cx| {
         if cx.has_global::<SessionCommands>() {

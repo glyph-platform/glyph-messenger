@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "Local persistence for Glyph (redb)"
 
 [dependencies]
+glyph-domain.workspace = true
 glyph-protocol.workspace = true
 redb.workspace = true
 thiserror.workspace = true

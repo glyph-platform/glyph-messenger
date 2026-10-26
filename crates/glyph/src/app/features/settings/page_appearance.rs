@@ -1,41 +1,108 @@
-﻿use lawn_ui::IconName;
+use gpui::{App, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, rems};
+use lawn_ui::IconName;
 use lawn_ui::Side;
-use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::{App, SharedString};
+use lawn_ui::button::Button;
+use lawn_ui::{ActiveTheme, Theme, h_flex, v_flex};
+
+use lawn_ui::setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage};
 
 use crate::prefs::{
-    AppearanceMode, LayoutStyle, MAX_FONT, MAX_RADIUS, MIN_FONT, MIN_RADIUS, Preferences,
-    WindowControlsStyle,
+    AppearanceMode, MAX_FONT, MAX_RADIUS, MIN_FONT, MIN_RADIUS, Preferences, WindowControlsStyle,
 };
-use lawn_ui::setting::NumberFieldOptions;
+
+fn render_theme_choices(cx: &App) -> gpui::AnyElement {
+    let theme = cx.theme().clone();
+    let appearance = Preferences::global(cx).appearance;
+
+    h_flex()
+        .w_full()
+        .items_stretch()
+        .flex_wrap()
+        .gap_4()
+        .children(
+            [
+                (AppearanceMode::Light, "Светлая", Theme::light()),
+                (AppearanceMode::Dark, "Тёмная", Theme::dark()),
+                (AppearanceMode::System, "Системная", theme.clone()),
+            ]
+            .into_iter()
+            .map(move |(mode, label, preview)| {
+                let selected = appearance == mode;
+                Button::new(format!("settings-theme-{}", mode.as_key()))
+                    .outline()
+                    .selected(selected)
+                    .accessibility_label(format!("Тема: {label}"))
+                    .flex_1()
+                    .min_w(rems(180. / 14.))
+                    .h(rems(116. / 14.))
+                    .p_0()
+                    .rounded(theme.radius_xl)
+                    .border_color(if selected { theme.foreground } else { theme.border })
+                    .on_click(move |_, _, cx| {
+                        Preferences::update(cx, |prefs| prefs.appearance = mode);
+                    })
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .px_4()
+                            .py_3()
+                            .gap_4()
+                            .rounded(theme.radius_xl)
+                            .bg(preview.background)
+                            .text_color(preview.foreground)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .child(div().flex_1().min_w_0().text_base().child(label))
+                                    .when(selected, |this| {
+                                        this.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .rounded(theme.radius_lg)
+                                                .px_2()
+                                                .py_0p5()
+                                                .text_size(rems(12. / 14.))
+                                                .bg(theme.primary)
+                                                .text_color(theme.primary_foreground)
+                                                .child("Выбрана"),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(rems(6. / 14.))
+                                            .rounded(theme.radius_sm)
+                                            .bg(preview.muted_foreground.opacity(0.25)),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(gpui::relative(0.67))
+                                            .h(rems(6. / 14.))
+                                            .rounded(theme.radius_sm)
+                                            .bg(preview.muted_foreground.opacity(0.25)),
+                                    ),
+                            ),
+                    )
+            }),
+        )
+        .into_any_element()
+}
 
 pub fn appearance_page(_cx: &App) -> SettingPage {
     SettingPage::new("Внешний вид")
         .icon(IconName::Sun)
-        .description("Тема оформления, размер шрифта и скругления.")
+        .description("Настройки применяются сразу; масштаб меняет весь интерфейс.")
         .default_open(true)
         .group(
             SettingGroup::new()
                 .title("Тема оформления")
                 .item(
-                    SettingItem::new(
-                        "Режим цвета",
-                        SettingField::dropdown(
-                            vec![
-                                ("system".into(), "Системный".into()),
-                                ("light".into(), "Светлый".into()),
-                                ("dark".into(), "Тёмный".into()),
-                            ],
-                            |cx| SharedString::from(Preferences::global(cx).appearance.as_key()),
-                            |value, cx| {
-                                Preferences::update(cx, |prefs| {
-                                    prefs.appearance = AppearanceMode::from_key(&value);
-                                });
-                            },
-                        )
-                        .default_value(SharedString::from(AppearanceMode::System.as_key())),
-                    )
-                    .description("Следовать оформлению системы или зафиксировать тему.")
+                    SettingItem::render(|_, _, cx| render_theme_choices(cx))
                     .keywords([
                         "тема",
                         "тёмная",
@@ -113,39 +180,8 @@ pub fn appearance_page(_cx: &App) -> SettingPage {
                 .title("Макет")
                 .item(
                     SettingItem::new(
-                        "Стиль макета",
-                        SettingField::dropdown(
-                            vec![
-                                ("seamless".into(), "Бесшовный (классический)".into()),
-                                ("card".into(), "Блочный (карточки)".into()),
-                            ],
-                            |cx| SharedString::from(Preferences::global(cx).layout_style.as_key()),
-                            |value, cx| {
-                                Preferences::update(cx, |prefs| {
-                                    prefs.layout_style = LayoutStyle::from_key(&value);
-                                });
-                            },
-                        )
-                        .default_value(SharedString::from(LayoutStyle::Seamless.as_key())),
-                    )
-                    .description(
-                        "Сплошной полноэкранный рабочий стол или раздельные плавающие блоки.",
-                    )
-                    .keywords([
-                        "макет",
-                        "стиль",
-                        "блоки",
-                        "карточки",
-                        "бесшовный",
-                        "layout",
-                        "seamless",
-                        "card",
-                    ]),
-                )
-                .item(
-                    SettingItem::new(
                         "Положение боковой панели",
-                        SettingField::dropdown(
+                        SettingField::scrollable_dropdown(
                             vec![
                                 ("left".into(), "Слева".into()),
                                 ("right".into(), "Справа".into()),
@@ -180,7 +216,7 @@ pub fn appearance_page(_cx: &App) -> SettingPage {
                 .item(
                     SettingItem::new(
                         "Стиль кнопок окна",
-                        SettingField::dropdown(
+                        SettingField::scrollable_dropdown(
                             vec![
                                 ("system".into(), "Системный (по умолчанию)".into()),
                                 ("windows".into(), "Windows".into()),
@@ -211,5 +247,30 @@ pub fn appearance_page(_cx: &App) -> SettingPage {
                         "controls",
                     ]),
                 ),
+        )
+        .group(
+            SettingGroup::new().item(
+                SettingItem::render(|_, _, _| {
+                    h_flex().w_full().justify_end().child(
+                        Button::new("settings-reset-appearance")
+                            .outline()
+                            .small()
+                            .icon(IconName::RotateCw)
+                            .label("Сбросить оформление")
+                            .on_click(|_, _, cx| {
+                                Preferences::update(cx, |prefs| {
+                                    let defaults = Preferences::default();
+                                    prefs.appearance = defaults.appearance;
+                                    prefs.font_size = defaults.font_size;
+                                    prefs.radius = defaults.radius;
+                                    prefs.shadow = defaults.shadow;
+                                    prefs.sidebar_side = defaults.sidebar_side;
+                                    prefs.window_controls_style = defaults.window_controls_style;
+                                });
+                            }),
+                    )
+                })
+                .keywords(["сбросить", "оформление", "тема", "по умолчанию", "reset"]),
+            ),
         )
 }

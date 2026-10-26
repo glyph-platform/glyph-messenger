@@ -2931,6 +2931,7 @@ dependencies = [
  "async-channel",
  "dirs 6.0.0",
  "glyph-crypto",
+ "glyph-domain",
  "glyph-net",
  "glyph-protocol",
  "glyph-store",
@@ -2959,6 +2960,13 @@ dependencies = [
  "thiserror 2.0.20",
  "tls_codec",
  "tracing",
+]
+
+[[package]]
+name = "glyph-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -3007,6 +3015,7 @@ dependencies = [
  "capnp",
  "capnpc",
  "data-encoding",
+ "glyph-domain",
  "hex",
  "iroh-p2p-core",
  "rand 0.10.3",
@@ -3044,6 +3053,7 @@ dependencies = [
 name = "glyph-store"
 version = "0.1.0"
 dependencies = [
+ "glyph-domain",
  "glyph-protocol",
  "redb 2.6.3",
  "serde",
@@ -5022,7 +5032,7 @@ dependencies = [
 [[package]]
 name = "lawn-ui"
 version = "0.1.0"
-source = "git+https://github.com/os-medusa/lawn-ui.git#03e7a59904111e52da341882c507ea5186651d33"
+source = "git+https://github.com/os-medusa/lawn-ui.git?rev=db6cd31a39e23e621fb653a9eaa3cd33e8d81f9c#db6cd31a39e23e621fb653a9eaa3cd33e8d81f9c"
 dependencies = [
  "anyhow",
  "gpui-base",

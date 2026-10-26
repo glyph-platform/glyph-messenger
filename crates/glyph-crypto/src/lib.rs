@@ -6,11 +6,13 @@
 //! envelope is still signed with the sender's identity key to prevent
 //! impersonation.
 
+mod application;
 mod error;
 mod identity;
 mod mls;
 mod replay;
 
+pub use application::EncryptedApplicationEnvelope;
 pub use error::{CryptoError, Result};
 pub use identity::{
     Identity, IdentityExt, sign_envelope, sign_ticket, verify, verify_envelope,

@@ -6,6 +6,10 @@ use glyph_core::{
     AppCommand, ContactRecord, MessageRecord, MessageStatus, downloads_glyph_dir,
     is_image_attachment,
 };
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, relative,
+};
 use lawn_ui::IconName;
 use lawn_ui::attachment::{
     Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
@@ -15,10 +19,6 @@ use lawn_ui::button::Button;
 use lawn_ui::menu::{ContextMenuExt, PopupMenuItem};
 use lawn_ui::message::{Message, MessageAlignment, MessageContent, MessageFooter, MessageHeader};
 use lawn_ui::{ActiveTheme, Icon, Sizable, StyledExt, WindowExt, h_flex};
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, relative,
-};
 
 use crate::app::state::{GlyphApp, format_message_time};
 
@@ -52,11 +52,7 @@ pub fn render_message_row(
     };
 
     let alignment = if mine { MessageAlignment::End } else { MessageAlignment::Start };
-    let mut bubble = Bubble::new().alignment(alignment).with_variant(if mine {
-        BubbleVariant::Tinted
-    } else {
-        BubbleVariant::Secondary
-    });
+    let mut bubble = Bubble::new().alignment(alignment).with_variant(BubbleVariant::Secondary);
 
     let mut first_url = None;
     let is_short_text = msg.attachments.is_empty()
@@ -67,8 +63,7 @@ pub fn render_message_row(
         && !msg.body.is_empty();
 
     let time_str = format_message_time(msg.timestamp_ms);
-    let metadata_color =
-        if mine { cx.theme().primary_foreground.opacity(0.8) } else { cx.theme().muted_foreground };
+    let metadata_color = cx.theme().muted_foreground;
 
     let status_widget = |mine: bool, status: MessageStatus| {
         if !mine {
@@ -133,11 +128,7 @@ pub fn render_message_row(
                                     msg.id, clean_url
                                 )))
                                 .text_base()
-                                .text_color(if mine {
-                                    cx.theme().primary_foreground
-                                } else {
-                                    cx.theme().primary
-                                })
+                                .text_color(cx.theme().primary)
                                 .underline()
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.8))
@@ -364,6 +355,13 @@ impl GlyphApp {
         show_header: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        render_message_row(msg, show_header, &self.state().contacts, &self.state().media, &self.store.commands, cx)
+        render_message_row(
+            msg,
+            show_header,
+            &self.state().contacts,
+            &self.state().media,
+            &self.store.commands,
+            cx,
+        )
     }
 }

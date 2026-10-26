@@ -1,9 +1,12 @@
-﻿use glyph_core::AppCommand;
+use glyph_core::AppCommand;
+use gpui::{
+    App, ClipboardItem, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    rems,
+};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use lawn_ui::{ActiveTheme, WindowExt, h_flex};
-use gpui::{App, ClipboardItem, ParentElement, Styled, div};
 use tokio::sync::mpsc;
 
 use crate::app::dialogs::backup::{do_restore, open_backup_dialog};
@@ -22,13 +25,27 @@ pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
                         SettingField::render(|_, _, cx| {
                             let path = glyph_core::data_dir().display().to_string();
                             let path_for_open = path.clone();
+                            let path_for_tooltip = path.clone();
                             h_flex()
+                                .w_full()
+                                .min_w_0()
                                 .gap_2()
                                 .items_center()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .id("settings-data-directory-path")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_base()
                                         .text_color(cx.theme().muted_foreground)
+                                        .tooltip(move |window, cx| {
+                                            lawn_ui::Tooltip::new(path_for_tooltip.clone())
+                                                .max_w(rems(520. / 14.))
+                                                .h_auto()
+                                                .py_2()
+                                                .build(window, cx)
+                                        })
                                         .child(path.clone()),
                                 )
                                 .child(
@@ -36,6 +53,7 @@ pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Copy)
+                                        .accessibility_label("Скопировать путь к папке данных")
                                         .tooltip("Скопировать путь")
                                         .on_click(move |_, window, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
@@ -49,10 +67,19 @@ pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Folder)
+                                        .accessibility_label("Открыть папку данных в проводнике")
                                         .tooltip("Открыть папку в проводнике")
                                         .on_click(move |_, window, cx| {
-                                            let _ = open::that(&path_for_open);
-                                            window.push_notification("Папка открыта", cx);
+                                            match open::that(&path_for_open) {
+                                                Ok(()) => window.push_notification("Папка открыта", cx),
+                                                Err(error) => {
+                                                    tracing::warn!(%error, "failed to open data directory");
+                                                    window.push_notification(
+                                                        "Не удалось открыть папку. Скопируйте путь и откройте его в проводнике.",
+                                                        cx,
+                                                    );
+                                                }
+                                            }
                                         }),
                                 )
                         }),
@@ -76,7 +103,7 @@ pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
                         SettingField::render(|_, _, _| {
                             Button::new("btn-quick-clear-cache")
                                 .outline()
-                                .label("Очистить кэш…")
+                                .label("Очистить кэш")
                                 .on_click(|_, window, cx| {
                                     let dir = glyph_core::data_dir();
                                     let report = glyph_core::clear_cache(&dir);
@@ -149,7 +176,7 @@ pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
                             move |_, _, _| {
                                 let commands = commands.clone();
                                 Button::new("backup-settings")
-                                    .primary()
+                                    .outline()
                                     .label("Создать копию…")
                                     .on_click(move |_, window, cx| {
                                         open_backup_dialog(window, cx, commands.clone());

@@ -133,6 +133,9 @@ impl CallProtocol {
     }
 
     pub async fn set_screen_sharing(&self, enabled: bool) {
+        // Serialize the desired source with session registration so a new peer
+        // cannot miss a toggle made while its media connection is opening.
+        let sessions = self.inner.sessions.lock().await;
         if enabled {
             *self.inner.source_type.write() = VideoSourceType::Screen;
             self.inner.video_active.store(true, Ordering::Relaxed);
@@ -145,10 +148,9 @@ impl CallProtocol {
                 Ordering::Relaxed,
             );
         }
-        let screen_share_txs = {
-            let sessions = self.inner.sessions.lock().await;
-            sessions.values().map(|live| live.screen_share_tx.clone()).collect::<Vec<_>>()
-        };
+        let screen_share_txs =
+            sessions.values().map(|live| live.screen_share_tx.clone()).collect::<Vec<_>>();
+        drop(sessions);
         for tx in screen_share_txs {
             let _ = tx.send(enabled).await;
         }
@@ -206,6 +208,7 @@ impl CallProtocol {
     }
 
     async fn stop_video_pipeline(&self) {
+        *self.inner.source_type.write() = VideoSourceType::Camera;
         self.inner.video_active.store(false, Ordering::Relaxed);
         self.inner.video_capable.store(false, Ordering::Relaxed);
         self.inner.camera_enabled.store(false, Ordering::Relaxed);
@@ -310,24 +313,27 @@ impl CallProtocol {
         let (screen_share_tx, screen_share_rx) = tokio::sync::mpsc::channel(8);
         let media = self.inner.active_media.read().get(&peer).copied().unwrap_or(CallMedia::Audio);
         let video_enabled = matches!(media, CallMedia::AudioVideo);
-        let is_first_session = self.inner.sessions.lock().await.is_empty();
+        let mut sessions = self.inner.sessions.lock().await;
+        let is_sharing = self.inner.source_type.read().is_screen();
+        let is_first_session = sessions.is_empty();
         if is_first_session {
-            *self.inner.source_type.write() = VideoSourceType::Camera;
             self.inner.video_capable.store(video_enabled, Ordering::Relaxed);
             self.inner.camera_enabled.store(video_enabled, Ordering::Relaxed);
             self.inner.camera_overlay.store(false, Ordering::Relaxed);
-            self.inner.video_active.store(video_enabled, Ordering::Relaxed);
+            self.inner.video_active.store(is_sharing || video_enabled, Ordering::Relaxed);
         }
         let media_config = self.inner.media_config.read().clone();
         let (video_rx, pli_signal, active_encoder_label) =
             self.ensure_video_pipeline(&media_config).await;
         {
-            let mut sessions = self.inner.sessions.lock().await;
+            // Replay current state even if sharing began before this session.
+            let _ = screen_share_tx.try_send(is_sharing);
             if let Some(existing) = sessions.remove(&peer) {
                 existing.stop.store(true, Ordering::Relaxed);
             }
             sessions.insert(peer, LiveCall { stop: stop.clone(), screen_share_tx });
         }
+        drop(sessions);
         let muted = self.inner.muted.clone();
         muted.store(false, Ordering::Relaxed);
         let events = self.inner.events.clone();
@@ -376,9 +382,11 @@ impl CallProtocol {
                 sessions.is_empty()
             };
             if should_stop_video {
+                *session.source_type.write() = VideoSourceType::Camera;
                 session.video_active.store(false, Ordering::Relaxed);
                 session.video_capable.store(false, Ordering::Relaxed);
                 session.camera_enabled.store(false, Ordering::Relaxed);
+                session.system_audio_enabled.store(false, Ordering::Relaxed);
                 if let Some(pipeline) = session.video_pipeline.lock().await.take() {
                     pipeline.stop.store(true, Ordering::Relaxed);
                 }

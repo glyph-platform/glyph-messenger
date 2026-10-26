@@ -21,6 +21,7 @@ pub enum DialogKind {
 pub enum Effect {
     // --- Commands to glyph-core ---
     SendCommand(AppCommand),
+    CallContact { me: EndpointId, peer: EndpointId, video: bool },
 
     // --- System & Window Notifications ---
     PushNotification(SharedString),

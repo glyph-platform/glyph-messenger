@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use lawn_ui::base::{ResizeHandleRenderer, Sheet as SheetHost};
-use lawn_ui::{
-    ActiveTheme, Button, IconName, Sheet, SheetSide, h_resizable, resizable_panel, v_flex,
-};
 use gpui::{
     Context, Div, Focusable, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
     Window, div, prelude::*, px,
+};
+use lawn_ui::base::{ResizeHandleRenderer, Sheet as SheetHost};
+use lawn_ui::{
+    ActiveTheme, Button, IconName, Sheet, SheetSide, h_resizable, resizable_panel, v_flex,
 };
 
 use crate::app::state::GlyphApp;
@@ -17,24 +17,8 @@ pub fn workspace_is_narrow(window: &Window) -> bool {
     window.viewport_size().width < window.rem_size() * 60.
 }
 
-fn workspace_pane(
-    id: &'static str,
-    is_card: bool,
-    shadow: bool,
-    cx: &gpui::App,
-) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .size_full()
-        .min_w_0()
-        .min_h_0()
-        .when(is_card, |pane| {
-            pane.rounded(cx.theme().radius_lg)
-                .border_1()
-                .border_color(cx.theme().border)
-                .when(shadow, |pane| pane.shadow_sm())
-        })
-        .overflow_hidden()
+fn workspace_pane(id: &'static str) -> gpui::Stateful<Div> {
+    div().id(id).size_full().min_w_0().min_h_0().overflow_hidden()
 }
 
 impl GlyphApp {
@@ -87,12 +71,11 @@ impl GlyphApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let prefs = Preferences::global(cx);
-        let (is_left, is_card, shadow) =
-            (prefs.sidebar_side.is_left(), prefs.layout_style.is_card(), prefs.shadow);
+        let is_left = prefs.sidebar_side.is_left();
         let rem = window.rem_size();
-        let available =
-            (window.viewport_size().width - rem * (64. / 14.) - if is_card { rem } else { px(0.) })
-                .max(rem);
+        let available = (window.viewport_size().width
+            - crate::app::shell::geometry::navigation_width(window, self.navigation_expanded))
+        .max(rem);
         let conversation_min = (rem * 26.).min(available);
         let sidebar_min = rem * 16.;
         let sidebar_max = rem * 30.;
@@ -125,19 +108,16 @@ impl GlyphApp {
         };
 
         let mut sidebar = Some(
-            workspace_pane("sidebar-pane", is_card, shadow, cx)
+            workspace_pane("sidebar-pane")
                 .bg(cx.theme().tokens.sidebar)
                 .child(self.store.sidebar.clone()),
         );
         let conversation = self.render_conversation(window, cx);
-        let conversation = workspace_pane("conversation-pane", is_card, shadow, cx)
-            .bg(cx.theme().background)
-            .child(conversation);
+        let conversation =
+            workspace_pane("conversation-pane").bg(cx.theme().background).child(conversation);
         let mut inspector = has_inspector.then(|| {
             let content = self.render_inspector(window, cx);
-            workspace_pane("inspector-pane", is_card && dock_inspector, shadow, cx)
-                .bg(cx.theme().tokens.sidebar)
-                .child(content)
+            workspace_pane("inspector-pane").bg(cx.theme().tokens.sidebar).child(content)
         });
         let handle_appearance: ResizeHandleRenderer = Rc::new(move |handle, _, cx| {
             Some(
@@ -230,14 +210,7 @@ impl GlyphApp {
                     .child(sidebar.take().unwrap()),
             );
         }
-        let mut workspace = div()
-            .relative()
-            .size_full()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .when(is_card, |workspace| workspace.px_2().pb_2())
-            .child(group);
+        let mut workspace = div().relative().size_full().flex_1().min_w_0().min_h_0().child(group);
         if show_sidebar_sheet {
             let focus = self.store.sidebar.read(cx).focus_handle.clone();
             let view = cx.entity();
@@ -360,10 +333,12 @@ impl GlyphApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glyph_core::{AppCommand, ChatId, ChatRecord};
-    use lawn_ui::{Root, WindowExt};
+    use glyph_core::{
+        AppCommand, ChatId, ChatRecord, ContactRecord, MessageRecord, Profile, ReadQueries,
+    };
     use gpui::{AppContext, ElementId, Entity, Modifiers, TestAppContext, VisualTestContext, size};
     use gpui_base::test_support::{ElementSnapshot, find};
+    use lawn_ui::{Root, WindowExt};
     use tokio::sync::mpsc;
 
     use crate::app::actions::register_keybindings;
@@ -372,14 +347,38 @@ mod tests {
     struct WorkspaceFixture {
         view: Entity<GlyphApp>,
         _commands: mpsc::Receiver<AppCommand>,
-        _directory: tempfile::TempDir,
+    }
+
+    struct WorkspaceQueries {
+        chat: ChatRecord,
+    }
+
+    impl ReadQueries for WorkspaceQueries {
+        fn profile(&self) -> glyph_core::Result<Profile> {
+            Ok(Profile::default())
+        }
+
+        fn contacts(&self) -> glyph_core::Result<Vec<ContactRecord>> {
+            Ok(Vec::new())
+        }
+
+        fn chats(&self) -> glyph_core::Result<Vec<ChatRecord>> {
+            Ok(vec![self.chat.clone()])
+        }
+
+        fn messages(
+            &self,
+            _chat_id: ChatId,
+            _limit: usize,
+        ) -> glyph_core::Result<Vec<MessageRecord>> {
+            Ok(Vec::new())
+        }
     }
 
     fn workspace(cx: &mut TestAppContext) -> (WorkspaceFixture, &mut VisualTestContext) {
-        let directory = tempfile::tempdir().expect("isolated workspace data");
-        let db = glyph_core::Store::open(&directory.path().join("glyph.redb")).unwrap();
-        db.upsert_chat(&ChatRecord::group(ChatId::random(), "Product team".into(), vec![]))
-            .unwrap();
+        let queries = std::sync::Arc::new(WorkspaceQueries {
+            chat: ChatRecord::group(ChatId::random(), "Product team".into(), vec![]),
+        });
         let (commands, receiver) = mpsc::channel(64);
         cx.update(|cx| {
             lawn_ui::init(cx);
@@ -391,13 +390,13 @@ mod tests {
         });
         let mut app = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| GlyphApp::new(commands, db, window, cx));
+            let view = cx.new(|cx| GlyphApp::new(commands, queries, window, cx));
             app = Some(view.clone());
             Root::new(view, window, cx)
         });
         cx.simulate_resize(size(px(1100.), px(720.)));
         render_frame(cx);
-        (WorkspaceFixture { view: app.unwrap(), _commands: receiver, _directory: directory }, cx)
+        (WorkspaceFixture { view: app.unwrap(), _commands: receiver }, cx)
     }
 
     fn render_frame(cx: &mut VisualTestContext) {
@@ -441,21 +440,96 @@ mod tests {
         cx.update(|window, _| window.remove_window());
         drop(fixture.view);
         cx.run_until_parked();
-        drop(fixture._directory);
+    }
+
+    #[gpui::test]
+    fn delete_chat_confirmation_with_enter_does_not_reenter_root(cx: &mut TestAppContext) {
+        check_delete_chat_confirmation(cx, true);
+    }
+
+    #[gpui::test]
+    fn delete_chat_confirmation_with_click_does_not_reenter_root(cx: &mut TestAppContext) {
+        check_delete_chat_confirmation(cx, false);
+    }
+
+    fn check_delete_chat_confirmation(cx: &mut TestAppContext, keyboard: bool) {
+        let (mut fixture, cx) = workspace(cx);
+        let editor = composer_id(&fixture, cx);
+        let chat_id = cx.update(|window, cx| {
+            let chat_id = fixture.view.read(cx).state().active.unwrap();
+            fixture.view.update(cx, |app, cx| {
+                app.confirm_delete_chat(chat_id, window, cx);
+            });
+            chat_id
+        });
+        render_frame(cx);
+        // Discard startup commands so the assertion covers only confirmation.
+        while fixture._commands.try_recv().is_ok() {}
+        if keyboard {
+            cx.simulate_keystrokes("enter");
+        } else {
+            click(cx, "alert-ok");
+        }
+        render_frame(cx);
+        cx.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            let state = fixture.view.read(cx).state();
+            assert!(!state.chats.iter().any(|chat| chat.id == chat_id));
+            assert!(state.active.is_none());
+            assert!(fixture.view.read(cx).store.chat_slot.active_entity().is_none());
+            assert!(find(window, &[], &editor).is_none(), "deleted chat composer is removed");
+        });
+        assert!(
+            matches!(fixture._commands.try_recv(), Ok(AppCommand::DeleteChat(id)) if id == chat_id)
+        );
+        assert!(fixture._commands.try_recv().is_err(), "deletion is sent exactly once");
+        close_fixture(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn navigation_toggle_changes_rail_on_every_page_without_hiding_chats(cx: &mut TestAppContext) {
+        let (fixture, cx) = workspace(cx);
+        let editor = composer_id(&fixture, cx);
+        click(cx, editor.clone());
+        cx.simulate_input("Keep this draft");
+        let expanded_width = control(cx, "navigation-rail-chats").bounds().size.width;
+        click(cx, "navigation-toggle");
+        let collapsed_width = control(cx, "navigation-rail-chats").bounds().size.width;
+        assert!(collapsed_width < expanded_width);
+        cx.update(|_, cx| assert!(!fixture.view.read(cx).state().sidebar_collapsed));
+        assert_eq!(draft(&fixture, cx), "Keep this draft");
+
+        click(cx, "navigation-rail-settings");
+        click(cx, "navigation-toggle");
+        assert_eq!(control(cx, "navigation-rail-chats").bounds().size.width, expanded_width);
+        cx.update(|_, cx| {
+            assert_eq!(
+                fixture.view.read(cx).state().current_page,
+                crate::app::routes::AppPage::Settings
+            );
+        });
+        cx.simulate_resize(size(px(720.), px(500.)));
+        assert_eq!(control(cx, "navigation-toggle").label(), Some("Свернуть боковую панель"));
+        click(cx, "navigation-toggle");
+        assert_eq!(control(cx, "navigation-toggle").label(), Some("Открыть боковую панель"));
+        click(cx, "navigation-rail-chats");
+        assert_eq!(composer_id(&fixture, cx), editor);
+        assert_eq!(draft(&fixture, cx), "Keep this draft");
+        close_fixture(fixture, cx);
     }
 
     #[gpui::test]
     fn narrow_list_shortcut_and_escape_preserve_the_active_draft(cx: &mut TestAppContext) {
         let (fixture, cx) = workspace(cx);
         let editor = composer_id(&fixture, cx);
-        assert_eq!(control(cx, "btn-toggle-sidebar").label(), Some("Скрыть список (Ctrl+B)"));
+        assert_eq!(control(cx, "navigation-toggle").label(), Some("Свернуть боковую панель"));
         click(cx, editor.clone());
         cx.simulate_input("Draft kept while resizing");
 
         cx.simulate_resize(size(px(720.), px(500.)));
         render_frame(cx);
         assert_eq!(composer_id(&fixture, cx), editor, "resizing retains the chat entity");
-        assert_eq!(control(cx, "btn-toggle-sidebar").label(), Some("Показать список (Ctrl+B)"));
+        assert_eq!(control(cx, "navigation-toggle").label(), Some("Открыть боковую панель"));
         assert_eq!(draft(&fixture, cx), "Draft kept while resizing");
 
         cx.simulate_keystrokes("ctrl-b");
@@ -476,12 +550,18 @@ mod tests {
 
         click(cx, "navigation-rail-settings");
         cx.update(|_, cx| {
-            assert_eq!(fixture.view.read(cx).state().current_page, crate::app::routes::AppPage::Settings)
+            assert_eq!(
+                fixture.view.read(cx).state().current_page,
+                crate::app::routes::AppPage::Settings
+            )
         });
         cx.simulate_keystrokes("ctrl-f");
         render_frame(cx);
         cx.update(|_, cx| {
-            assert_eq!(fixture.view.read(cx).state().current_page, crate::app::routes::AppPage::Chats)
+            assert_eq!(
+                fixture.view.read(cx).state().current_page,
+                crate::app::routes::AppPage::Chats
+            )
         });
         assert_eq!(control(cx, search).focused(), Some(true));
         cx.simulate_keystrokes("escape");
@@ -489,7 +569,7 @@ mod tests {
         assert_eq!(draft(&fixture, cx), "Draft kept while resizing");
 
         cx.simulate_resize(size(px(1100.), px(720.)));
-        assert_eq!(control(cx, "btn-toggle-sidebar").label(), Some("Скрыть список (Ctrl+B)"));
+        assert_eq!(control(cx, "navigation-toggle").label(), Some("Свернуть боковую панель"));
         cx.update(|_, cx| assert!(!fixture.view.read(cx).state().sidebar_collapsed));
         close_fixture(fixture, cx);
     }
@@ -527,6 +607,75 @@ mod tests {
         render_frame(cx);
         cx.update(|_, cx| assert!(fixture.view.read(cx).store.inspector_stack.is_empty()));
         assert_eq!(control(cx, editor).focused(), Some(true));
+        close_fixture(fixture, cx);
+    }
+    #[gpui::test]
+    fn professional_navigation_keeps_draft_and_opens_device_settings(cx: &mut TestAppContext) {
+        let (fixture, cx) = workspace(cx);
+        let editor = composer_id(&fixture, cx);
+        click(cx, editor.clone());
+        cx.simulate_input("Сохранённый черновик");
+        click(cx, "navigation-rail-contacts");
+        cx.update(|_, cx| {
+            assert_eq!(
+                fixture.view.read(cx).state().sidebar_tab,
+                crate::app::features::chat_list::SidebarTab::Contacts
+            )
+        });
+        click(cx, "navigation-rail-chats");
+        click(cx, "collection-filter-subset");
+        cx.update(|_, cx| {
+            assert!(fixture.view.read(cx).store.sidebar.read(cx).filtered_chats(cx).is_empty())
+        });
+        click(cx, "collection-filter-all");
+        assert_eq!(draft(&fixture, cx), "Сохранённый черновик");
+        click(cx, "btn-search-conversation");
+        let search_id = cx.update(|_, cx| {
+            let room = fixture.view.read(cx).store.chat_slot.active_entity().unwrap();
+            ("glyph-input", room.read(cx).message_search.entity_id())
+        });
+        assert_eq!(control(cx, search_id).focused(), Some(true), "search receives focus");
+        cx.simulate_input("Текст для поиска");
+        assert!(control(cx, "close-message-search").visible());
+        cx.simulate_keystrokes("escape");
+        render_frame(cx);
+        assert_eq!(control(cx, editor.clone()).focused(), Some(true));
+        assert_eq!(draft(&fixture, cx), "Сохранённый черновик");
+        click(cx, "navigation-rail-vault");
+        click(cx, "vault-kind-documents");
+        click(cx, "navigation-rail-calls");
+        click(cx, "calls-device-settings");
+        cx.update(|_, cx| {
+            assert_eq!(
+                fixture.view.read(cx).state().current_page,
+                crate::app::routes::AppPage::Settings
+            )
+        });
+        click(cx, "navigation-rail-chats");
+        assert_eq!(composer_id(&fixture, cx), editor);
+        assert_eq!(draft(&fixture, cx), "Сохранённый черновик");
+        close_fixture(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn rail_and_conversation_stay_inside_window_at_zoom(cx: &mut TestAppContext) {
+        let (fixture, cx) = workspace(cx);
+        for (width, font) in [(1440., 14.), (1100., 14.), (720., 14.), (1100., 18.)] {
+            cx.update(|_, cx| {
+                let mut theme =
+                    if font > 14. { lawn_ui::Theme::light() } else { lawn_ui::Theme::dark() };
+                theme.set_scale(px(font), px(8.));
+                lawn_ui::Theme::set_global(cx, theme);
+                cx.refresh_windows();
+            });
+            cx.simulate_resize(size(px(width), px(800.)));
+            render_frame(cx);
+            let header = control(cx, "chat-room-header-clickable").bounds();
+            let rail = control(cx, "navigation-rail-chats").bounds();
+            assert!(header.left() >= rail.right());
+            assert!(header.right() <= px(width));
+            assert!(control(cx, "btn-send-message").bounds().right() <= px(width));
+        }
         close_fixture(fixture, cx);
     }
 }

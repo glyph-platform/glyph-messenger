@@ -1,12 +1,12 @@
 use glyph_core::is_image_attachment;
-use lawn_ui::IconName;
-use lawn_ui::button::Button;
-use lawn_ui::input::Textarea;
-use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, Focusable, IntoElement, ParentElement, Styled, Window, div, prelude::*,
 };
 use gpui_transit::MviContextExt;
+use lawn_ui::IconName;
+use lawn_ui::button::Button;
+use lawn_ui::input::Textarea;
+use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 
 use super::room::{ChatRoomFeature, ChatRoomIntent};
 
@@ -95,7 +95,7 @@ impl ChatRoomFeature {
                     .child(
                         Textarea::new(&self.composer)
                             .accessibility_label("Сообщение")
-                            .appearance(false)
+                            .appearance(true)
                             .min_h_16(),
                     )
                     .child(
@@ -106,9 +106,9 @@ impl ChatRoomFeature {
                             .gap_2()
                             .child(
                                 Button::new("btn-attach-file")
-                                    .outline()
-                                    .icon(IconName::Paperclip)
-                                    .label("Файл…")
+                                    .ghost()
+                                    .icon(IconName::Plus)
+                                    .accessibility_label("Прикрепить файл…")
                                     .tooltip("Прикрепить файл (Ctrl+U)")
                                     .on_click(dispatcher.on_click(ChatRoomIntent::PickMedia)),
                             )

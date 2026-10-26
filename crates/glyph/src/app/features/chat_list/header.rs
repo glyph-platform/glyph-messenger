@@ -1,9 +1,9 @@
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::input::Input;
 use lawn_ui::menu::PopupMenuItem;
 use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 
 use super::{SidebarFeature, SidebarOutput, SidebarTab};
 
@@ -58,14 +58,16 @@ impl SidebarFeature {
                             .text_size(gpui::rems(20. / 14.))
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child("Общение"),
+                            .child(if is_contacts {
+                                "Контакты"
+                            } else {
+                                "Сообщения"
+                            }),
                     )
                     .child(add_button),
             )
-            .child(nav_bar)
             .child(
                 Input::new(&self.search)
-                    .small()
                     .cleanable(true)
                     .accessibility_label(if is_contacts {
                         "Найти контакт"
@@ -74,11 +76,11 @@ impl SidebarFeature {
                     })
                     .bg(cx.theme().muted)
                     .border_0()
-                    .rounded_full()
                     .prefix(
                         Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground),
                     ),
             )
+            .child(nav_bar)
             .into_any_element()
     }
 }

@@ -28,10 +28,11 @@ pub use audio_fields::{CameraPreviewView, MicMeterView};
 #[allow(unused_imports)]
 pub use builder::settings_ui;
 
+use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, rems};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
+use lawn_ui::separator::Separator;
 use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
-use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use crate::app::mvi::Intent;
 use crate::app::state::GlyphApp;
@@ -65,19 +66,15 @@ impl GlyphApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (is_card, shadow) = {
-            let prefs = crate::prefs::Preferences::global(cx);
-            (prefs.layout_style.is_card(), prefs.shadow)
-        };
-
         let header = h_flex()
             .id("settings-page-header")
-            .h(px(52.))
-            .px_4()
+            .h(rems(56. / 14.))
+            .flex_shrink_0()
+            .px_6()
             .items_center()
             .justify_between()
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().card_outline)
             .bg(cx.theme().background)
             .child(
                 h_flex()
@@ -94,10 +91,10 @@ impl GlyphApp {
                                 this.close_settings(cx);
                             })),
                     )
-                    .child(div().h(px(16.)).w(px(1.)).bg(cx.theme().border))
+                    .child(Separator::vertical().h_4())
                     .child(
                         div()
-                            .text_sm()
+                            .text_base()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
                             .child("Настройки"),
@@ -108,6 +105,7 @@ impl GlyphApp {
                     .ghost()
                     .small()
                     .icon(IconName::Close)
+                    .accessibility_label("Закрыть настройки")
                     .tooltip("Закрыть (Esc)")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.close_settings(cx);
@@ -126,7 +124,7 @@ impl GlyphApp {
             on_select_listener(&ix, window, cx);
         };
 
-        let body = div().id("settings-body").size_full().flex_1().overflow_hidden().pb_6().child(
+        let body = div().id("settings-body").flex_1().min_w_0().min_h_0().overflow_hidden().child(
             self::settings_ui(
                 self.store.commands.clone(),
                 self.state().settings_selected_page,
@@ -136,25 +134,15 @@ impl GlyphApp {
             ),
         );
 
-        let content =
-            v_flex().size_full().flex_1().bg(cx.theme().background).child(header).child(body);
+        let content = v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .text_base()
+            .bg(cx.theme().background)
+            .child(header)
+            .child(body);
 
-        let outer = div().flex_1().size_full();
-        if is_card {
-            outer.px_2().pb_2().child(
-                div()
-                    .id("settings-page-card")
-                    .size_full()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().background)
-                    .overflow_hidden()
-                    .when(shadow, |this| this.shadow_sm())
-                    .child(content),
-            )
-        } else {
-            outer.child(content)
-        }
+        div().flex_1().size_full().min_w_0().min_h_0().child(content)
     }
 }

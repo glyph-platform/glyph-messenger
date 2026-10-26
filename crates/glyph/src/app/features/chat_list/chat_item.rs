@@ -1,12 +1,10 @@
 use glyph_core::{ChatKind, ChatRecord, PresenceStatus};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*};
 use lawn_ui::Button;
 use lawn_ui::IconName;
 use lawn_ui::badge::Badge;
 use lawn_ui::menu::{ContextMenuExt, PopupMenuItem};
 use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, img, prelude::*, relative,
-};
 
 use super::{SidebarFeature, SidebarOutput};
 use crate::app::state::format_chat_list_time;
@@ -143,61 +141,19 @@ impl SidebarFeature {
                     .px_3()
                     .py_3()
                     .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(cx.theme().border)
                     .when(selected, |s| s.bg(cx.theme().sidebar_accent))
                     .on_click(cx.listener(move |_this, _, _window, cx| {
                         cx.emit(SidebarOutput::ChatSelected(id));
                     }))
-                    // Avatar column with presence dot
                     .child(
-                        div()
-                            .relative()
-                            .size(gpui::rems(32. / 14.))
-                            .flex_shrink_0()
-                            .child({
-                                if let Some(src) = peer_avatar.clone() {
-                                    img(src)
-                                        .size(gpui::rems(32. / 14.))
-                                        .rounded_full()
-                                        .flex_shrink_0()
-                                        .into_any_element()
-                                } else {
-                                    let initial = clean_title
-                                        .chars()
-                                        .next()
-                                        .unwrap_or('?')
-                                        .to_uppercase()
-                                        .to_string();
-                                    div()
-                                        .size(gpui::rems(32. / 14.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(cx.theme().muted)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_medium()
-                                                .text_color(cx.theme().foreground)
-                                                .line_height(relative(1.0))
-                                                .child(initial),
-                                        )
-                                        .into_any_element()
-                                }
-                            })
-                            .when(is_direct && is_present, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .right_0()
-                                        .size_2()
-                                        .rounded_full()
-                                        .bg(presence_dot_color)
-                                        .border_2()
-                                        .border_color(cx.theme().tokens.sidebar),
-                                )
+                        lawn_ui::Avatar::new()
+                            .name(clean_title.clone())
+                            .lg()
+                            .when_some(peer_avatar.clone(), |avatar, path| avatar.image(path))
+                            .when(is_direct && is_present, |avatar| {
+                                avatar.status_color(presence_dot_color)
                             }),
                     )
                     // Content column (title + last message)

@@ -191,10 +191,15 @@ impl GlyphApp {
                 )
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
-                    entity.update(cx, |app, cx| {
-                        app.dispatch(Intent::DeleteChat(chat_id), window, cx);
+                    let entity = entity.clone();
+                    // Dialog callbacks can run while Root is leased. Defer effects
+                    // that access overlays, and let DeleteChat close the dialog once.
+                    window.defer(cx, move |window, cx| {
+                        entity.update(cx, |app, cx| {
+                            app.dispatch(Intent::DeleteChat(chat_id), window, cx);
+                        });
                     });
-                    true
+                    false
                 })
         });
     }

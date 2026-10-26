@@ -1,167 +1,17 @@
 use std::path::PathBuf;
 
 use glyph_protocol::{
-    CallId, CallMedia, CallMediaSync, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
+    CallId, CallMediaSync, ChatId, EndpointId, InviteTicket, MessageId, PresenceStatus,
     SharedMediaTrack,
 };
 use glyph_store::{ChatRecord, ContactRecord, MessageRecord, Profile, StoreEvent};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CallPhase {
-    Idle,
-    Outgoing {
-        call_id: CallId,
-        chat_id: ChatId,
-        peer: EndpointId,
-        media: CallMedia,
-    },
-    Incoming {
-        call_id: CallId,
-        chat_id: ChatId,
-        peer: EndpointId,
-        media: CallMedia,
-    },
-    Active {
-        call_id: CallId,
-        chat_id: ChatId,
-        peer: EndpointId,
-        participants: Vec<EndpointId>,
-        media: CallMedia,
-        muted: bool,
-    },
-}
+/// Runtime-independent call state specialized to Glyph protocol identifiers.
+pub type CallPhase = glyph_domain::calls::CallPhase<CallId, ChatId, EndpointId>;
 
-impl CallPhase {
-    pub fn is_idle(&self) -> bool {
-        matches!(self, CallPhase::Idle)
-    }
-
-    pub fn is_video(&self) -> bool {
-        matches!(self.media(), Some(CallMedia::AudioVideo))
-    }
-
-    pub fn media(&self) -> Option<CallMedia> {
-        match self {
-            CallPhase::Idle => None,
-            CallPhase::Outgoing { media, .. }
-            | CallPhase::Incoming { media, .. }
-            | CallPhase::Active { media, .. } => Some(*media),
-        }
-    }
-
-    pub fn peer(&self) -> Option<EndpointId> {
-        match self {
-            CallPhase::Idle => None,
-            CallPhase::Outgoing { peer, .. }
-            | CallPhase::Incoming { peer, .. }
-            | CallPhase::Active { peer, .. } => Some(*peer),
-        }
-    }
-
-    pub fn chat_id(&self) -> Option<ChatId> {
-        match self {
-            CallPhase::Idle => None,
-            CallPhase::Outgoing { chat_id, .. }
-            | CallPhase::Incoming { chat_id, .. }
-            | CallPhase::Active { chat_id, .. } => Some(*chat_id),
-        }
-    }
-
-    pub fn call_id(&self) -> Option<CallId> {
-        match self {
-            CallPhase::Idle => None,
-            CallPhase::Outgoing { call_id, .. }
-            | CallPhase::Incoming { call_id, .. }
-            | CallPhase::Active { call_id, .. } => Some(*call_id),
-        }
-    }
-
-    /// Remote participants currently known to this call. Empty for ringing calls.
-    pub fn participants(&self) -> &[EndpointId] {
-        match self {
-            CallPhase::Active { participants, .. } => participants,
-            _ => &[],
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum SharedMediaPhase {
-    #[default]
-    Idle,
-    Outgoing {
-        session_id: CallId,
-        chat_id: ChatId,
-        peer: EndpointId,
-        playlist: Vec<SharedMediaTrack>,
-        playlist_index: u32,
-    },
-    Incoming {
-        session_id: CallId,
-        chat_id: ChatId,
-        peer: EndpointId,
-        playlist: Vec<SharedMediaTrack>,
-        playlist_index: u32,
-    },
-    Active {
-        session_id: CallId,
-        chat_id: ChatId,
-        peer: EndpointId,
-        playlist: Vec<SharedMediaTrack>,
-        playlist_index: u32,
-    },
-}
-
-impl SharedMediaPhase {
-    pub fn is_idle(&self) -> bool {
-        matches!(self, Self::Idle)
-    }
-
-    pub fn peer(&self) -> Option<EndpointId> {
-        match self {
-            Self::Idle => None,
-            Self::Outgoing { peer, .. }
-            | Self::Incoming { peer, .. }
-            | Self::Active { peer, .. } => Some(*peer),
-        }
-    }
-
-    pub fn chat_id(&self) -> Option<ChatId> {
-        match self {
-            Self::Idle => None,
-            Self::Outgoing { chat_id, .. }
-            | Self::Incoming { chat_id, .. }
-            | Self::Active { chat_id, .. } => Some(*chat_id),
-        }
-    }
-
-    pub fn session_id(&self) -> Option<CallId> {
-        match self {
-            Self::Idle => None,
-            Self::Outgoing { session_id, .. }
-            | Self::Incoming { session_id, .. }
-            | Self::Active { session_id, .. } => Some(*session_id),
-        }
-    }
-
-    pub fn playlist(&self) -> &[SharedMediaTrack] {
-        match self {
-            Self::Idle => &[],
-            Self::Outgoing { playlist, .. }
-            | Self::Incoming { playlist, .. }
-            | Self::Active { playlist, .. } => playlist,
-        }
-    }
-
-    pub fn playlist_index(&self) -> Option<u32> {
-        match self {
-            Self::Idle => None,
-            Self::Outgoing { playlist_index, .. }
-            | Self::Incoming { playlist_index, .. }
-            | Self::Active { playlist_index, .. } => Some(*playlist_index),
-        }
-    }
-}
+/// Runtime-independent shared-media state specialized to protocol track metadata.
+pub type SharedMediaPhase =
+    glyph_domain::calls::SharedMediaPhase<CallId, ChatId, EndpointId, SharedMediaTrack>;
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
