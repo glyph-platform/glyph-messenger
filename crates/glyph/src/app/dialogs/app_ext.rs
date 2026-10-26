@@ -43,7 +43,8 @@ impl GlyphApp {
         let online_set = self.store.state.online.clone();
         let my_id = self.store.state.endpoint_id;
         let profile = self.store.state.profile.clone();
-        let avatar = profile.avatar_hash.as_ref().and_then(|h| self.store.state.media.get(&h.0).cloned());
+        let avatar =
+            profile.avatar_hash.as_ref().and_then(|h| self.store.state.media.get(&h.0).cloned());
         let chats = self.store.state.chats.clone();
 
         self.store.overlay.present_and_focus_in(
@@ -115,11 +116,7 @@ impl GlyphApp {
         );
     }
 
-    pub fn handle_dialog_output(
-        &mut self,
-        output: &DialogOutput,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn handle_dialog_output(&mut self, output: &DialogOutput, cx: &mut Context<Self>) {
         match output {
             DialogOutput::Close => {
                 self.store.overlay.dismiss_top(cx);
@@ -192,12 +189,17 @@ impl GlyphApp {
     #[allow(dead_code)]
     pub fn open_peer_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat_id) = self.store.state.active else { return };
-        let Some(active_chat) = self.store.state.chats.iter().find(|c| c.id == chat_id) else { return };
+        let Some(active_chat) = self.store.state.chats.iter().find(|c| c.id == chat_id) else {
+            return;
+        };
         let peer_id = match active_chat.peer {
             Some(peer) => peer,
             None => {
-                if let Some(p) =
-                    active_chat.members.iter().copied().find(|m| Some(*m) != self.store.state.endpoint_id)
+                if let Some(p) = active_chat
+                    .members
+                    .iter()
+                    .copied()
+                    .find(|m| Some(*m) != self.store.state.endpoint_id)
                 {
                     p
                 } else if let Some(p) = active_chat.members.first().copied() {

@@ -252,9 +252,9 @@ impl gpui::Render for StartupErrorView {
         _window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
+        use gpui::prelude::*;
         use lawn_ui::button::Button;
         use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
-        use gpui::prelude::*;
 
         let theme = cx.theme();
         let is_running = self.is_already_running;

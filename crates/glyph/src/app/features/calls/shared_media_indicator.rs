@@ -1,10 +1,10 @@
 use glyph_core::{AppCommand, SharedMediaPhase};
 use glyph_protocol::{CallMediaAction, unix_now_ms};
-use lawn_ui::button::Button;
-use lawn_ui::{ActiveTheme, Icon, IconName, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, ImageSource, IntoElement, ParentElement, Styled, div, img, prelude::*, px,
 };
+use lawn_ui::button::Button;
+use lawn_ui::{ActiveTheme, Icon, IconName, h_flex, v_flex};
 
 use crate::app::state::GlyphApp;
 

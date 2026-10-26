@@ -327,8 +327,7 @@ impl GlyphApp {
         let preserve_shared_media = !self.store.state.shared_media_session.is_idle();
         crate::prefs::AudioTestState::global_mut(cx).is_call_active = is_active;
         if let Some(peer) = phase.peer() {
-            let (peer_name, peer_short, peer_avatar) =
-                self.store.state.resolve_peer_info(peer);
+            let (peer_name, peer_short, peer_avatar) = self.store.state.resolve_peer_info(peer);
             self.store.call_model.update(cx, |m, cx| {
                 let was_active = matches!(m.phase, CallPhase::Active { .. });
                 m.phase = phase.clone();

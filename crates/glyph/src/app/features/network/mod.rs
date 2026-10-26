@@ -1,3 +1,7 @@
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    prelude::*, px,
+};
 use lawn_ui::IconName;
 use lawn_ui::badge::Badge;
 use lawn_ui::button::Button;
@@ -5,10 +9,6 @@ use lawn_ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    prelude::*, px,
-};
 
 use crate::app::mvi::Intent;
 use crate::app::state::GlyphApp;
@@ -21,8 +21,11 @@ impl GlyphApp {
         } else {
             self.state().endpoint_short.clone()
         };
-        let endpoint_full =
-            self.state().endpoint_id.map(|id| id.to_string()).unwrap_or_else(|| "Не подключен".to_string());
+        let endpoint_full = self
+            .state()
+            .endpoint_id
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "Не подключен".to_string());
         let online_peers_count = self.state().online.len();
         let total_contacts = self.state().contacts.len();
 

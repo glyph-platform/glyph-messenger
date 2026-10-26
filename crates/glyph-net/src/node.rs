@@ -67,12 +67,10 @@ impl Node {
             .bind()
             .await?;
 
-        let primary_online = tokio::time::timeout(
-            std::time::Duration::from_secs(4),
-            endpoint.online(),
-        )
-        .await
-        .is_ok();
+        let primary_online =
+            tokio::time::timeout(std::time::Duration::from_secs(4), endpoint.online())
+                .await
+                .is_ok();
         if !primary_online {
             let added = crate::relay::enable_fallback_relays(&relay_map, &candidates);
             tracing::warn!(
@@ -278,7 +276,10 @@ impl Node {
     }
 
     pub async fn set_camera_enabled(&self, enabled: bool) -> Result<()> {
-        self.cmd_tx.send(NetCommand::SetCameraEnabled { enabled }).await.map_err(|_| NetError::Closed)
+        self.cmd_tx
+            .send(NetCommand::SetCameraEnabled { enabled })
+            .await
+            .map_err(|_| NetError::Closed)
     }
 
     pub async fn set_screen_share_camera_overlay(
@@ -328,8 +329,12 @@ async fn command_loop(
     while let Some(cmd) = cmds.recv().await {
         match cmd {
             NetCommand::SendDirect { peer, packed, reply } => {
-                let res = tokio::time::timeout(std::time::Duration::from_secs(15), dm.send(peer, packed))
-                    .await.unwrap_or_else(|_| Err(NetError::Connect("send deadline exceeded".into())));
+                let res =
+                    tokio::time::timeout(std::time::Duration::from_secs(15), dm.send(peer, packed))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(NetError::Connect("send deadline exceeded".into()))
+                        });
                 if let Err(ref err) = res {
                     tracing::warn!(error = %err, "direct send failed");
                     let _ = events.try_send(NetEvent::Error { message: err.to_string() });

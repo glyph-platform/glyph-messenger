@@ -1,14 +1,14 @@
 use glyph_core::{ContactRecord, EndpointId, PresenceStatus};
-use lawn_ui::IconName;
-use lawn_ui::avatar::Avatar;
-use lawn_ui::button::Button;
-use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
-use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, IntoElement, ParentElement, Render,
     Styled, Window, div, prelude::*, px,
 };
 use gpui_transit::NavFocusable;
+use lawn_ui::IconName;
+use lawn_ui::avatar::Avatar;
+use lawn_ui::button::Button;
+use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 
 use super::host::DialogOutput;
 use super::modal_card::modal_card;

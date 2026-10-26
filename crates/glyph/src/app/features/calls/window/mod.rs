@@ -1,4 +1,4 @@
-﻿pub mod audio;
+pub mod audio;
 pub mod helpers;
 pub mod shared_media;
 pub mod video;
@@ -12,13 +12,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glyph_core::{AppCommand, CallPhase};
-use lawn_ui::IconName;
-use lawn_ui::{ActiveTheme, Icon, Root, StyledExt, TitleBar, h_flex, v_flex};
 use gpui::{
     App, Bounds, Context, Entity, IntoElement, ParentElement, Render, RenderImage, Styled,
     Subscription, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
+use lawn_ui::IconName;
+use lawn_ui::{ActiveTheme, Icon, Root, StyledExt, TitleBar, h_flex, v_flex};
 use tokio::sync::mpsc;
 
 #[derive(Clone)]

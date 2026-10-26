@@ -1,8 +1,8 @@
 use glyph_core::CallPhase;
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::{ActiveTheme, Icon, StyledExt, h_flex};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use crate::app::state::GlyphApp;
 

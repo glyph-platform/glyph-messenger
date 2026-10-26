@@ -1,5 +1,5 @@
-use lawn_ui::ActiveTheme;
 use gpui::{App, ParentElement, Styled, div};
+use lawn_ui::ActiveTheme;
 
 use super::capsule::TitleBarCapsule;
 use crate::app::state::GlyphApp;

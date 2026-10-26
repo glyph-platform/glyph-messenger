@@ -1,9 +1,9 @@
-﻿use lawn_ui::searchable_list::SearchableListItem;
-use lawn_ui::{ActiveTheme, h_flex};
 use gpui::{
     AnyElement, App, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
     div, px,
 };
+use lawn_ui::searchable_list::SearchableListItem;
+use lawn_ui::{ActiveTheme, h_flex};
 use strum::VariantArray;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::IntoStaticStr, strum::VariantArray)]

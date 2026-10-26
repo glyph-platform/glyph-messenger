@@ -1,8 +1,8 @@
-use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
     px,
 };
+use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 
 use crate::app::state::GlyphApp;
 

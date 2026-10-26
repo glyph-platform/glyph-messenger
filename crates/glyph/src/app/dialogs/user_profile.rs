@@ -1,5 +1,10 @@
 use std::path::PathBuf;
 
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
+    Window, div, img, prelude::*, px,
+};
+use gpui_transit::NavFocusable;
 use lawn_ui::IconName;
 use lawn_ui::avatar::Avatar;
 use lawn_ui::button::Button;
@@ -7,11 +12,6 @@ use lawn_ui::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle
 use lawn_ui::form::Field;
 use lawn_ui::input::{Input, InputState};
 use lawn_ui::{ActiveTheme, StyledExt, h_flex, v_flex};
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement, Render, Styled,
-    Window, div, img, prelude::*, px,
-};
-use gpui_transit::NavFocusable;
 
 use super::host::DialogOutput;
 use super::modal_card::modal_card;
