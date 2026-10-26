@@ -129,9 +129,27 @@ pub(super) async fn handle_incoming_chat(
     attachments: Vec<Attachment>,
     timestamp_ms: u64,
     via_gossip: bool,
-) {
-    if let Ok(Some(_)) = state.store.find_message(message_id) {
-        return;
+    cloud_seq: Option<u64>,
+) -> Result<()> {
+    if let Some(existing) = state.store.find_message(message_id)? {
+        if existing.chat_id != chat_id
+            || existing.sender != sender
+            || existing.body != body
+            || existing.attachments != attachments
+            || existing.outgoing
+        {
+            return Err(CoreError::Other("conflicting message identity".into()));
+        }
+        // A prior attempt may have committed the message but failed while
+        // sending its receipt. A duplicate is safe to ignore as content, but
+        // it must still be allowed to retry the durable-delivery receipt.
+        if !existing.outgoing {
+            if let Some(seq_id) = cloud_seq {
+                state.store.advance_sync_cursor_with_message(chat_id, seq_id, Some(message_id))?;
+            }
+            send_delivery_receipts(state, chat_id, message_id).await?;
+        }
+        return Ok(());
     }
     let msg = MessageRecord {
         id: message_id,
@@ -143,25 +161,33 @@ pub(super) async fn handle_incoming_chat(
         outgoing: false,
         attachments: attachments.clone(),
     };
-    if let Err(err) = state.store.insert_message(&msg) {
-        warn!(%err, "store incoming");
-        return;
+    ensure_incoming_chat(state, sender, chat_id, via_gossip)?;
+    if let Some(seq_id) = cloud_seq {
+        if !state.store.insert_cloud_message(&msg, seq_id)? {
+            send_delivery_receipts(state, chat_id, message_id).await?;
+            return Ok(());
+        }
+    } else {
+        state.store.insert_message(&msg)?;
     }
-    ensure_incoming_chat(state, sender, chat_id, via_gossip);
     for att in &attachments {
         fetch_media(state, att.blob_hash, sender, Some(&att.name), Some(&att.mime)).await;
     }
     let _ = state.app_tx.send(AppEvent::IncomingMessage { chat_id, message: msg }).await;
     emit_chats(state).await;
 
-    // Send delivery receipt back
-    if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
-        let _ = seal_and_send(
-            state,
-            &chat,
-            Payload::Receipt { message_id, kind: ReceiptKind::Delivered },
-        )
-        .await;
+    send_delivery_receipts(state, chat_id, message_id).await?;
+    Ok(())
+}
+
+pub(super) async fn send_delivery_receipts(
+    state: &mut RunState,
+    chat_id: ChatId,
+    message_id: MessageId,
+) -> Result<()> {
+    if let Some(chat) = state.store.get_chat(chat_id)? {
+        seal_and_send(state, &chat, Payload::Receipt { message_id, kind: ReceiptKind::Delivered })
+            .await?;
 
         if state.messaging.active_chat == Some(chat_id) {
             let _ = seal_and_send(
@@ -172,29 +198,46 @@ pub(super) async fn handle_incoming_chat(
             .await;
         }
     }
+    Ok(())
 }
 
 pub(super) async fn handle_receipt_or_ack(
     state: &RunState,
+    sender: EndpointId,
     message_id: MessageId,
     kind: ReceiptKind,
-) {
-    process_receipt(&state.store, &state.app_tx, message_id, kind).await;
+) -> Result<()> {
+    let Some(msg) = state.store.find_message(message_id)? else {
+        return Ok(());
+    };
+    let Some(chat) = state.store.get_chat(msg.chat_id)? else {
+        return Ok(());
+    };
+    if !msg.outgoing
+        || !(chat.peer == Some(sender)
+            || (chat.kind == ChatKind::Group && chat.members.contains(&sender)))
+    {
+        return Err(CoreError::Other("receipt sender does not own delivery".into()));
+    }
+    state.store.commit_receipt_from(message_id, kind, Some(sender))?;
+    emit_messages(state, msg.chat_id).await;
+    Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn process_receipt(
     store: &Store,
     app_tx: &async_channel::Sender<AppEvent>,
     message_id: MessageId,
     kind: ReceiptKind,
-) {
-    if let Ok(Some(msg)) = store.find_message(message_id) {
-        let new_status = msg.status.apply_receipt(kind);
-        let _ = store.set_message_status(msg.chat_id, message_id, new_status);
+) -> Result<()> {
+    store.commit_receipt(message_id, kind)?;
+    if let Some(msg) = store.find_message(message_id)? {
         if let Ok(messages) = store.messages(msg.chat_id, 500) {
             let _ = app_tx.send(AppEvent::Messages { chat_id: msg.chat_id, messages }).await;
         }
     }
+    Ok(())
 }
 
 pub(super) async fn send_read_receipts_for_chat(state: &mut RunState, chat_id: ChatId) {
@@ -219,9 +262,9 @@ pub(super) fn ensure_incoming_chat(
     sender: EndpointId,
     chat_id: ChatId,
     via_gossip: bool,
-) {
-    if state.store.get_chat(chat_id).ok().flatten().is_some() {
-        return;
+) -> Result<()> {
+    if state.store.get_chat(chat_id)?.is_some() {
+        return Ok(());
     }
     if via_gossip {
         let chat = ChatRecord::group(
@@ -229,7 +272,7 @@ pub(super) fn ensure_incoming_chat(
             "group".into(),
             vec![state.identity.signer.endpoint_id(), sender],
         );
-        let _ = state.store.upsert_chat(&chat);
+        state.store.upsert_chat(&chat)?;
     } else {
         let name = state
             .store
@@ -244,8 +287,9 @@ pub(super) fn ensure_incoming_chat(
         } else {
             ChatRecord::direct(state.identity.signer.endpoint_id(), sender, name)
         };
-        let _ = state.store.upsert_chat(&chat);
+        state.store.upsert_chat(&chat)?;
     }
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -269,16 +313,23 @@ pub(super) async fn seal_and_send(
     {
         let _ = maybe_bootstrap_dm_mls(state, peer).await;
     }
-    // Cloud applications must be sealed before crossing the sync boundary.
-    if chat.chat_type.is_cloud() {
+    let delivery_message_id = match &payload {
+        Payload::Chat { message_id, .. } => Some(*message_id),
+        _ => None,
+    };
+    if chat.chat_type.is_cloud() || delivery_message_id.is_some() {
         if !state.messaging.mls.has_group(chat.id) {
             return Err(CoreError::MlsNotReady(chat.id));
         }
         let inner = glyph_protocol::encode_payload(&payload)?;
-        let encrypted = state.messaging.mls.encrypt_application(chat.id, &inner)?;
-        let saved = state.delivery.send_cloud(encrypted).await?;
-        let _ = state.store.set_chat_seq_id(chat.id, saved.seq_id);
-        return Ok(true);
+        let pending = state.messaging.mls.prepare_send(
+            chat.id,
+            &inner,
+            chat.chat_type.is_cloud(),
+            delivery_message_id,
+        )?;
+        dispatch_pending_send(state, pending).await?;
+        return Ok(chat.chat_type.is_cloud());
     }
     let to_send = if state.messaging.mls.has_group(chat.id) {
         let inner = glyph_protocol::encode_payload(&payload)?;
@@ -290,7 +341,7 @@ pub(super) async fn seal_and_send(
         }
         payload
     };
-    send_payload(state, chat, to_send).await?;
+    send_payload_correlated(state, chat, to_send, delivery_message_id).await?;
     Ok(false)
 }
 
@@ -405,51 +456,42 @@ pub(super) async fn ingest_mls(
     chat_id: ChatId,
     wire: Vec<u8>,
     ratchet_tree: Vec<u8>,
+    cloud_seq: Option<u64>,
 ) -> Result<()> {
-    if !state.messaging.mls.has_group(chat_id) {
-        state.messaging.mls.join_welcome(chat_id, &wire, &ratchet_tree)?;
-        let me = state.identity.signer.endpoint_id();
-        let is_direct = chat_id == ChatId::direct(me, sender);
-        let is_secret = chat_id == ChatId::secret(me, sender);
-        if is_secret && state.store.get_chat(chat_id)?.is_none() {
-            let title = state
-                .store
-                .get_contact(sender)
-                .ok()
-                .flatten()
-                .map(|c| c.display_name)
-                .unwrap_or_else(|| sender.fmt_short());
-            let chat = ChatRecord::secret(me, sender, title);
-            let _ = state.store.upsert_chat(&chat);
-            emit_chats(state).await;
-        } else if is_direct && state.store.get_chat(chat_id)?.is_none() {
-            let title = state
-                .store
-                .get_contact(sender)
-                .ok()
-                .flatten()
-                .map(|c| c.display_name)
-                .unwrap_or_else(|| sender.fmt_short());
-            let chat = ChatRecord::direct(me, sender, title);
-            let _ = state.store.upsert_chat(&chat);
-            emit_chats(state).await;
-        } else if !is_direct && !is_secret && state.store.get_chat(chat_id)?.is_none() {
-            let title = state
-                .store
-                .get_contact(sender)
-                .ok()
-                .flatten()
-                .map(|c| c.display_name)
-                .unwrap_or_else(|| "group".into());
-            let chat = ChatRecord::group(chat_id, title, vec![me, sender]);
-            let _ = state.store.upsert_chat(&chat);
-            let _ = state.delivery.node.join_group(chat_id, vec![sender]).await;
-            emit_chats(state).await;
+    let direct_key =
+        cloud_seq.is_none().then(|| MlsEngine::direct_delivery_key(chat_id, sender, &wire));
+    let plaintext =
+        state.messaging.mls.receive_durable(chat_id, sender, &wire, &ratchet_tree, cloud_seq)?;
+    if let Some(key) = &direct_key {
+        if state.messaging.mls.direct_is_applied(key)? {
+            if let MlsPlaintext::Application { bytes, .. } = plaintext {
+                if let Payload::Chat { message_id, .. } = glyph_protocol::decode_payload(&bytes)? {
+                    if let Some(message) = state.store.get_message(chat_id, message_id)? {
+                        if !message.outgoing {
+                            send_delivery_receipts(state, chat_id, message_id).await?;
+                        }
+                    }
+                }
+            }
+            return Ok(());
         }
-        let _ = send_key_package(state, sender).await;
-        return Ok(());
     }
-    match state.messaging.mls.decrypt(chat_id, &wire)? {
+    apply_mls_plaintext(state, sender, chat_id, cloud_seq, plaintext).await?;
+    if let Some(key) = direct_key {
+        state.messaging.mls.mark_direct_applied(&key)?;
+    } else if let Some(seq) = cloud_seq {
+        state.messaging.mls.clear_applied(chat_id, seq)?;
+    }
+    Ok(())
+}
+pub(super) async fn apply_mls_plaintext(
+    state: &mut RunState,
+    sender: EndpointId,
+    chat_id: ChatId,
+    cloud_seq: Option<u64>,
+    plaintext: glyph_crypto::MlsPlaintext,
+) -> Result<()> {
+    match plaintext {
         MlsPlaintext::Application { sender: authenticated_sender, bytes } => {
             if authenticated_sender != sender {
                 return Err(CoreError::Other("MLS author does not match envelope sender".into()));
@@ -466,14 +508,16 @@ pub(super) async fn ingest_mls(
                         attachments,
                         unix_now_ms(),
                         false,
+                        cloud_seq,
                     )
-                    .await;
+                    .await?;
                 }
                 Payload::Receipt { message_id, kind } => {
-                    handle_receipt_or_ack(state, message_id, kind).await;
+                    handle_receipt_or_ack(state, sender, message_id, kind).await?;
                 }
                 Payload::Ack { message_id } => {
-                    handle_receipt_or_ack(state, message_id, ReceiptKind::Delivered).await;
+                    handle_receipt_or_ack(state, sender, message_id, ReceiptKind::Delivered)
+                        .await?;
                 }
                 Payload::CallInvite { call_id, chat_id, media } => {
                     receive_call_invite(state, sender, call_id, chat_id, media).await;
@@ -510,7 +554,56 @@ pub(super) async fn ingest_mls(
                 _ => {}
             }
         }
+        MlsPlaintext::Welcome => {
+            let group = chat_id != ChatId::direct(state.identity.signer.endpoint_id(), sender)
+                && chat_id != ChatId::secret(state.identity.signer.endpoint_id(), sender);
+            ensure_incoming_chat(state, sender, chat_id, group)?;
+            if group {
+                let _ = state.delivery.node.join_group(chat_id, vec![sender]).await;
+            }
+            emit_chats(state).await;
+            let _ = send_key_package(state, sender).await;
+        }
         MlsPlaintext::Handshake => {}
+    }
+    if let Some(seq_id) = cloud_seq {
+        state.store.advance_sync_cursor(chat_id, seq_id)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn recover_mls_journal(state: &mut RunState) -> Result<()> {
+    for pending in state.messaging.mls.pending_applied()? {
+        if let Some(key) = pending.direct_key {
+            apply_mls_plaintext(state, pending.sender, pending.chat_id, None, pending.plaintext)
+                .await?;
+            state.messaging.mls.mark_direct_applied(&key)?;
+            continue;
+        }
+        let cursor = state.store.get_sync_cursor(pending.chat_id)?;
+        if pending.seq_id <= cursor {
+            if let Some(message_id) =
+                state.store.cloud_message_for_sequence(pending.chat_id, pending.seq_id)?
+            {
+                send_delivery_receipts(state, pending.chat_id, message_id).await?;
+            }
+            state.messaging.mls.clear_applied(pending.chat_id, pending.seq_id)?;
+            continue;
+        }
+        if pending.seq_id != cursor.saturating_add(1) {
+            // Keep the journal intact. A lower sequence is still outstanding.
+            continue;
+        }
+        let sender = pending.sender;
+        apply_mls_plaintext(
+            state,
+            sender,
+            pending.chat_id,
+            Some(pending.seq_id),
+            pending.plaintext,
+        )
+        .await?;
+        state.messaging.mls.clear_applied(pending.chat_id, pending.seq_id)?;
     }
     Ok(())
 }

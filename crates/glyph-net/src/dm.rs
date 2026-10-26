@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glyph_crypto::{Identity, IdentityExt, ReplayFilter, verify_envelope_with_replay};
+use crate::delivery_verification::verify_delivery;
+use glyph_crypto::{Identity, IdentityExt, ReplayFilter};
 use glyph_protocol::{ALPN, EndpointId, Payload};
 use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -267,7 +268,7 @@ async fn reader_loop(
             }
         };
 
-        let env = match verify_envelope_with_replay(&packed, &inner.replay_filter) {
+        let env = match verify_delivery(&packed, &inner.replay_filter) {
             Ok(env) => env,
             Err(err) => {
                 warn!(%peer, %err, "dropping unsigned/invalid/replayed envelope");

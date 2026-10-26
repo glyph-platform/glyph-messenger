@@ -63,6 +63,7 @@ parking_lot = "0.12"
 rand = "0.10"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 redb = "2.6"
+sea-orm = { version = "2.0.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "fs", "signal"] }
 tokio-util = { version = "0.7", features = ["rt"] }

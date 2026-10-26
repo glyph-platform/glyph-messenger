@@ -12,10 +12,10 @@ const CHATS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("chats");
 const MESSAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("messages");
 const MESSAGE_BY_ID: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("message_by_id");
 const OUTBOX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("outbox");
+const OUTBOX_MESSAGE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("outbox_message");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 const SYNC_CURSORS: TableDefinition<&[u8], u64> = TableDefinition::new("sync_cursors");
-
-static OUTBOX_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const SYNC_APPLIED: TableDefinition<&[u8], &[u8]> = TableDefinition::new("sync_applied");
 
 use crate::events::StoreEvent;
 use tokio::sync::broadcast;
@@ -26,6 +26,10 @@ use tokio::sync::broadcast;
 pub struct Store {
     db: std::sync::Arc<Database>,
     change_tx: broadcast::Sender<StoreEvent>,
+    #[cfg(any(test, feature = "test-support"))]
+    fail_next_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(any(test, feature = "test-support"))]
+    fail_next_write: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
@@ -35,7 +39,14 @@ impl Store {
         }
         let db = Database::create(path)?;
         let (change_tx, _) = broadcast::channel(1024);
-        let store = Self { db: std::sync::Arc::new(db), change_tx };
+        let store = Self {
+            db: std::sync::Arc::new(db),
+            change_tx,
+            #[cfg(any(test, feature = "test-support"))]
+            fail_next_commit: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            #[cfg(any(test, feature = "test-support"))]
+            fail_next_write: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
         store.init()?;
         Ok(store)
     }
@@ -58,8 +69,10 @@ impl Store {
             let messages = tx.open_table(MESSAGES)?;
             let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
             let _ = tx.open_table(OUTBOX)?;
+            let _ = tx.open_table(OUTBOX_MESSAGE)?;
             let _ = tx.open_table(META)?;
             let _ = tx.open_table(SYNC_CURSORS)?;
+            let _ = tx.open_table(SYNC_APPLIED)?;
 
             // Auto-index existing messages if the index is empty but messages exist
             if by_id.is_empty()? && !messages.is_empty()? {
@@ -229,28 +242,76 @@ impl Store {
     }
 
     pub fn insert_message(&self, msg: &MessageRecord) -> Result<()> {
+        self.insert_message_inner(msg, None)?;
+        Ok(())
+    }
+
+    /// Persist a cloud message and its applied cursor in one redb transaction.
+    /// The sequence must be exactly the next unapplied value; this prevents a
+    /// later envelope from hiding a gap in the server stream.
+    pub fn insert_cloud_message(&self, msg: &MessageRecord, seq_id: u64) -> Result<bool> {
+        self.insert_message_inner(msg, Some(seq_id))
+    }
+
+    fn insert_message_inner(&self, msg: &MessageRecord, sync_seq: Option<u64>) -> Result<bool> {
         let tx = self.db.begin_write()?;
-        let key = message_key(msg.chat_id, msg.timestamp_ms, msg.id);
-        {
-            let mut table = tx.open_table(MESSAGES)?;
-            let bytes = encode_message(msg);
-            table.insert(key.as_slice(), bytes.as_slice())?;
+        if let Some(seq) = sync_seq {
+            let table = tx.open_table(SYNC_CURSORS)?;
+            let current =
+                table.get(msg.chat_id.as_bytes().as_slice())?.map(|v| v.value()).unwrap_or(0);
+            if seq <= current {
+                return Ok(false);
+            }
+            if seq != current.saturating_add(1) {
+                return Err(StoreError::Corrupt("cloud sequence gap"));
+            }
         }
-        {
-            let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
-            by_id.insert(&msg.id.0, key.as_slice())?;
+        let existing = {
+            let table = tx.open_table(MESSAGE_BY_ID)?;
+            table.get(&msg.id.0)?.map(|v| v.value().to_vec())
+        };
+        if let Some(key) = &existing {
+            let table = tx.open_table(MESSAGES)?;
+            let value =
+                table.get(key.as_slice())?.ok_or(StoreError::Corrupt("missing indexed message"))?;
+            let saved = decode_message(value.value())?;
+            if saved.chat_id != msg.chat_id
+                || saved.sender != msg.sender
+                || saved.outgoing != msg.outgoing
+                || saved.body != msg.body
+                || saved.attachments != msg.attachments
+            {
+                return Err(StoreError::Corrupt("conflicting message identity"));
+            }
+        }
+        let key = message_key(msg.chat_id, msg.timestamp_ms, msg.id);
+        if existing.is_none() {
+            {
+                let mut table = tx.open_table(MESSAGES)?;
+                let bytes = encode_message(msg);
+                table.insert(key.as_slice(), bytes.as_slice())?;
+            }
+            {
+                let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
+                by_id.insert(&msg.id.0, key.as_slice())?;
+            }
         }
         {
             let mut chats = tx.open_table(CHATS)?;
             let updated = {
                 chats
                     .get(msg.chat_id.as_bytes().as_slice())?
-                    .map(|existing| {
-                        let mut chat = decode_chat(existing.value())?;
-                        chat.last_message_ms = msg.timestamp_ms;
-                        chat.last_preview = truncate(&msg.preview(), 80);
-                        if !msg.outgoing {
+                    .map(|record| {
+                        let mut chat = decode_chat(record.value())?;
+                        if existing.is_none() {
+                            chat.last_message_ms = msg.timestamp_ms;
+                            chat.last_preview = truncate(&msg.preview(), 80);
+                        }
+                        if !msg.outgoing && existing.is_none() {
                             chat.unread = chat.unread.saturating_add(1);
+                        }
+                        if let Some(seq_id) = sync_seq {
+                            chat.last_seq_id = seq_id;
                         }
                         Ok::<_, StoreError>(encode_chat(&chat))
                     })
@@ -260,10 +321,129 @@ impl Store {
                 chats.insert(msg.chat_id.as_bytes().as_slice(), encoded.as_slice())?;
             }
         }
-        tx.commit()?;
+        if let Some(seq_id) = sync_seq {
+            let mut cursors = tx.open_table(SYNC_CURSORS)?;
+            cursors.insert(msg.chat_id.as_bytes().as_slice(), seq_id)?;
+            let mut applied = tx.open_table(SYNC_APPLIED)?;
+            let mut marker = Vec::with_capacity(56);
+            marker.extend_from_slice(msg.chat_id.as_bytes());
+            marker.extend_from_slice(&seq_id.to_be_bytes());
+            applied.insert(marker.as_slice(), msg.id.0.as_slice())?;
+        }
+        self.check_write_failure()?;
+        self.commit_write(tx)?;
         self.notify(StoreEvent::MessagesChanged { chat_id: msg.chat_id });
         self.notify(StoreEvent::ChatsChanged);
+        Ok(existing.is_none())
+    }
+
+    pub fn cloud_message_for_sequence(
+        &self,
+        chat_id: ChatId,
+        seq_id: u64,
+    ) -> Result<Option<MessageId>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(SYNC_APPLIED)?;
+        let mut key = Vec::with_capacity(40);
+        key.extend_from_slice(chat_id.as_bytes());
+        key.extend_from_slice(&seq_id.to_be_bytes());
+        match table.get(key.as_slice())? {
+            Some(value) if value.value().len() == 16 => {
+                let mut id = [0; 16];
+                id.copy_from_slice(value.value());
+                Ok(Some(MessageId(id)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Advance a cloud cursor only after an envelope with no message record
+    /// (for example an MLS commit) has been successfully applied and persisted.
+    pub fn advance_sync_cursor(&self, chat_id: ChatId, seq_id: u64) -> Result<bool> {
+        self.advance_sync_cursor_with_message(chat_id, seq_id, None)
+    }
+
+    pub fn advance_sync_cursor_with_message(
+        &self,
+        chat_id: ChatId,
+        seq_id: u64,
+        message_id: Option<MessageId>,
+    ) -> Result<bool> {
+        let tx = self.db.begin_write()?;
+        if let Some(id) = message_id {
+            let table = tx.open_table(MESSAGE_BY_ID)?;
+            let key = table
+                .get(&id.0)?
+                .ok_or(StoreError::Corrupt("cursor references missing message"))?;
+            if !key.value().starts_with(chat_id.as_bytes()) {
+                return Err(StoreError::Corrupt("cursor references another chat"));
+            }
+        }
+        let current = {
+            let table = tx.open_table(SYNC_CURSORS)?;
+            table.get(chat_id.as_bytes().as_slice())?.map(|value| value.value()).unwrap_or(0)
+        };
+        if seq_id <= current {
+            return Ok(false);
+        }
+        if seq_id != current.saturating_add(1) {
+            return Err(StoreError::Corrupt("cloud sequence gap"));
+        }
+        {
+            let mut table = tx.open_table(SYNC_CURSORS)?;
+            table.insert(chat_id.as_bytes().as_slice(), seq_id)?;
+        }
+        {
+            let mut table = tx.open_table(SYNC_APPLIED)?;
+            let mut key = Vec::with_capacity(40);
+            key.extend_from_slice(chat_id.as_bytes());
+            key.extend_from_slice(&seq_id.to_be_bytes());
+            table.insert(
+                key.as_slice(),
+                message_id.map(|id| id.0.to_vec()).unwrap_or_default().as_slice(),
+            )?;
+        }
+        {
+            let mut chats = tx.open_table(CHATS)?;
+            let updated = chats
+                .get(chat_id.as_bytes().as_slice())?
+                .map(|existing| {
+                    let mut chat = decode_chat(existing.value())?;
+                    chat.last_seq_id = seq_id;
+                    Ok::<_, StoreError>(encode_chat(&chat))
+                })
+                .transpose()?;
+            if let Some(encoded) = updated {
+                chats.insert(chat_id.as_bytes().as_slice(), encoded.as_slice())?;
+            }
+        }
+        self.check_write_failure()?;
+        self.commit_write(tx)?;
+        Ok(true)
+    }
+
+    fn commit_write(&self, tx: redb::WriteTransaction) -> Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.fail_next_commit.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Corrupt("injected write commit failure"));
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    fn check_write_failure(&self) -> Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.fail_next_write.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Corrupt("injected table write failure"));
+        }
+        Ok(())
+    }
+
+    /// Deterministic fault injection on isolated test stores, never database corruption.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inject_delivery_failure(&self, commit: bool) {
+        if commit { &self.fail_next_commit } else { &self.fail_next_write }
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn messages(&self, chat_id: ChatId, limit: usize) -> Result<Vec<MessageRecord>> {
@@ -339,12 +519,7 @@ impl Store {
     }
 
     pub fn update_sync_cursor(&self, chat_id: ChatId, seq_id: u64) -> Result<()> {
-        let tx = self.db.begin_write()?;
-        {
-            let mut table = tx.open_table(SYNC_CURSORS)?;
-            table.insert(chat_id.as_bytes().as_slice(), seq_id)?;
-        }
-        tx.commit()?;
+        self.advance_sync_cursor(chat_id, seq_id)?;
         Ok(())
     }
 
@@ -588,18 +763,102 @@ impl Store {
     }
 
     pub fn enqueue_outbox(&self, packed_envelope: &[u8], peer: EndpointId) -> Result<()> {
+        self.enqueue_outbox_for_message(packed_envelope, peer, None)
+    }
+
+    pub fn enqueue_outbox_for_message(
+        &self,
+        packed_envelope: &[u8],
+        peer: EndpointId,
+        message_id: Option<MessageId>,
+    ) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
             let mut table = tx.open_table(OUTBOX)?;
+            let mut message_table = tx.open_table(OUTBOX_MESSAGE)?;
             let mut key = Vec::with_capacity(32 + 8 + 8);
             key.extend_from_slice(&peer.0);
             key.extend_from_slice(&glyph_protocol::unix_now_ms().to_be_bytes());
-            key.extend_from_slice(
-                &OUTBOX_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_be_bytes(),
-            );
+            let unique_tick = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos() as u64;
+            key.extend_from_slice(&unique_tick.to_be_bytes());
             table.insert(key.as_slice(), packed_envelope)?;
+            if let Some(message_id) = message_id {
+                message_table.insert(key.as_slice(), message_id.0.as_slice())?;
+            }
         }
-        tx.commit()?;
+        self.check_write_failure()?;
+        self.commit_write(tx)?;
+        self.notify(StoreEvent::OutboxChanged);
+        Ok(())
+    }
+
+    /// Remove outbox entries only after the peer's persisted-message receipt.
+    pub fn ack_outbox_message(&self, message_id: MessageId) -> Result<()> {
+        self.commit_receipt(message_id, glyph_protocol::ReceiptKind::Delivered)
+    }
+
+    /// Persist the recipient's receipt and remove its retry bytes atomically.
+    pub fn commit_receipt(
+        &self,
+        message_id: MessageId,
+        kind: glyph_protocol::ReceiptKind,
+    ) -> Result<()> {
+        self.commit_receipt_from(message_id, kind, None)
+    }
+
+    pub fn commit_receipt_from(
+        &self,
+        message_id: MessageId,
+        kind: glyph_protocol::ReceiptKind,
+        peer: Option<EndpointId>,
+    ) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        {
+            let by_id = tx.open_table(MESSAGE_BY_ID)?;
+            if let Some(key) = by_id.get(&message_id.0)? {
+                let mut table = tx.open_table(MESSAGES)?;
+                let updated = table
+                    .get(key.value())?
+                    .map(|v| {
+                        let mut msg = decode_message(v.value())?;
+                        if !msg.outgoing {
+                            return Err(StoreError::Corrupt("receipt for incoming message"));
+                        }
+                        msg.status = msg.status.apply_receipt(kind);
+                        Ok::<_, StoreError>(encode_message(&msg))
+                    })
+                    .transpose()?;
+                if let Some(bytes) = updated {
+                    table.insert(key.value(), bytes.as_slice())?;
+                }
+            }
+        }
+        let keys = {
+            let table = tx.open_table(OUTBOX_MESSAGE)?;
+            let mut keys = Vec::new();
+            for entry in table.iter()? {
+                let (key, value) = entry?;
+                if value.value() == message_id.0
+                    && peer.is_none_or(|peer| key.value().starts_with(&peer.0))
+                {
+                    keys.push(key.value().to_vec());
+                }
+            }
+            keys
+        };
+        {
+            let mut table = tx.open_table(OUTBOX)?;
+            let mut message_table = tx.open_table(OUTBOX_MESSAGE)?;
+            for key in &keys {
+                table.remove(key.as_slice())?;
+                message_table.remove(key.as_slice())?;
+            }
+        }
+        self.check_write_failure()?;
+        self.commit_write(tx)?;
         self.notify(StoreEvent::OutboxChanged);
         Ok(())
     }
@@ -623,29 +882,9 @@ impl Store {
         Ok(items)
     }
 
-    /// Acknowledge and remove sent messages from outbox (Two-phase delivery Phase 2).
-    pub fn ack_outbox(&self, keys: &[Vec<u8>]) -> Result<()> {
-        if keys.is_empty() {
-            return Ok(());
-        }
-        let tx = self.db.begin_write()?;
-        {
-            let mut table = tx.open_table(OUTBOX)?;
-            for key in keys {
-                table.remove(key.as_slice())?;
-            }
-        }
-        tx.commit()?;
-        self.notify(StoreEvent::OutboxChanged);
-        Ok(())
-    }
-
     pub fn take_outbox(&self, peer: EndpointId) -> Result<Vec<Vec<u8>>> {
         let entries = self.peek_outbox(peer)?;
-        let keys: Vec<Vec<u8>> = entries.iter().map(|(k, _)| k.clone()).collect();
-        let items: Vec<Vec<u8>> = entries.into_iter().map(|(_, v)| v).collect();
-        self.ack_outbox(&keys)?;
-        Ok(items)
+        Ok(entries.into_iter().map(|(_, v)| v).collect())
     }
 
     /// Return all distinct peers that currently have pending messages in the outbox.
@@ -1133,8 +1372,9 @@ mod tests {
         let out_peer1 = store.take_outbox(peer1).unwrap();
         assert_eq!(out_peer1.len(), 2);
 
-        // Taking outbox again for peer 1 should be empty
-        assert_eq!(store.take_outbox(peer1).unwrap().len(), 0);
+        // Reading/queuing entries is non-destructive; only an explicit
+        // acknowledgement may remove a durable outbox entry.
+        assert_eq!(store.take_outbox(peer1).unwrap().len(), 2);
 
         // Peer 2 outbox should still be untouched
         let out_peer2 = store.take_outbox(peer2).unwrap();
@@ -1242,8 +1482,10 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         let peer = EndpointId([5u8; 32]);
 
-        store.enqueue_outbox(b"envelope-1", peer).unwrap();
-        store.enqueue_outbox(b"envelope-2", peer).unwrap();
+        let first_message_id = MessageId::new();
+        store.enqueue_outbox_for_message(b"envelope-1", peer, Some(first_message_id)).unwrap();
+        let message_id = MessageId::new();
+        store.enqueue_outbox_for_message(b"envelope-2", peer, Some(message_id)).unwrap();
 
         // Phase 1: Peek does NOT delete
         let peeked = store.peek_outbox(peer).unwrap();
@@ -1254,18 +1496,18 @@ mod tests {
         // Peek again -> still there
         assert_eq!(store.peek_outbox(peer).unwrap().len(), 2);
 
-        // Phase 2: Acknowledge only the first message key
-        store.ack_outbox(&[peeked[0].0.clone()]).unwrap();
+        // Only the recipient's Delivered receipt acknowledges a correlated
+        // message. Queue acceptance itself leaves the outbox intact.
+        store.ack_outbox_message(message_id).unwrap();
 
         assert_eq!(store.outbox_peers().unwrap(), vec![peer]);
 
         // Remaining should be 1
         let remaining = store.peek_outbox(peer).unwrap();
         assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].1, b"envelope-2");
+        assert_eq!(remaining[0].1, b"envelope-1");
 
-        // Ack remaining
-        store.ack_outbox(&[remaining[0].0.clone()]).unwrap();
+        store.ack_outbox_message(first_message_id).unwrap();
         assert!(store.outbox_peers().unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1348,8 +1590,8 @@ mod tests {
 
         // Check sync cursor
         assert_eq!(store.get_sync_cursor(cloud_chat.id).unwrap(), 0);
-        store.update_sync_cursor(cloud_chat.id, 42).unwrap();
-        assert_eq!(store.get_sync_cursor(cloud_chat.id).unwrap(), 42);
+        store.update_sync_cursor(cloud_chat.id, 1).unwrap();
+        assert_eq!(store.get_sync_cursor(cloud_chat.id).unwrap(), 1);
 
         // Check seq_id update
         store.set_chat_seq_id(cloud_chat.id, 42).unwrap();
@@ -1360,9 +1602,66 @@ mod tests {
         let cursors = store.all_sync_cursors().unwrap();
         assert_eq!(cursors.len(), 1);
         assert_eq!(cursors[0].chat_id, cloud_chat.id);
-        assert_eq!(cursors[0].last_seq_id, 42);
+        assert_eq!(cursors[0].last_seq_id, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cloud_message_commit_is_atomic_with_cursor_and_recovers_after_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "glyph-store-cloud-apply-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("glyph.redb");
+        let me = EndpointId([41; 32]);
+        let peer = EndpointId([42; 32]);
+        let chat = ChatRecord::direct(me, peer, "peer".into());
+        let message = MessageRecord {
+            id: MessageId::new(),
+            chat_id: chat.id,
+            sender: peer,
+            body: "durable".into(),
+            timestamp_ms: 7,
+            status: MessageStatus::Delivered,
+            outgoing: false,
+            attachments: vec![],
+        };
+
+        {
+            let store = Store::open(&path).unwrap();
+            store.upsert_chat(&chat).unwrap();
+            store.fail_next_commit.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(store.insert_cloud_message(&message, 1).is_err());
+            assert_eq!(store.get_sync_cursor(chat.id).unwrap(), 0);
+            assert!(store.get_message(chat.id, message.id).unwrap().is_none());
+
+            assert!(store.insert_cloud_message(&message, 1).unwrap());
+            assert_eq!(store.get_sync_cursor(chat.id).unwrap(), 1);
+            assert_eq!(store.cloud_message_for_sequence(chat.id, 1).unwrap(), Some(message.id));
+            assert!(!store.insert_cloud_message(&message, 1).unwrap());
+            assert!(
+                store
+                    .insert_cloud_message(
+                        &MessageRecord { id: MessageId::new(), ..message.clone() },
+                        3
+                    )
+                    .is_err()
+            );
+            assert_eq!(store.get_sync_cursor(chat.id).unwrap(), 1);
+
+            store.fail_next_commit.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(store.advance_sync_cursor(chat.id, 2).is_err());
+            assert_eq!(store.get_sync_cursor(chat.id).unwrap(), 1);
+        }
+
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.get_sync_cursor(chat.id).unwrap(), 1);
+        assert_eq!(reopened.messages(chat.id, 10).unwrap().len(), 1);
+        assert_eq!(reopened.cloud_message_for_sequence(chat.id, 1).unwrap(), Some(message.id));
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

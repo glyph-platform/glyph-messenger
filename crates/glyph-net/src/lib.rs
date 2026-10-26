@@ -9,6 +9,7 @@
 mod addr;
 mod blobs;
 mod call;
+mod delivery_verification;
 mod dm;
 mod error;
 mod events;

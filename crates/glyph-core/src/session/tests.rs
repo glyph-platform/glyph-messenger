@@ -29,19 +29,19 @@ async fn test_process_receipt_updates_status() {
     let (app_tx, app_rx) = async_channel::bounded(16);
 
     // Process Delivered receipt
-    process_receipt(&store, &app_tx, msg_id, ReceiptKind::Delivered).await;
+    process_receipt(&store, &app_tx, msg_id, ReceiptKind::Delivered).await.unwrap();
     let found = store.find_message(msg_id).unwrap().unwrap();
     assert_eq!(found.status, MessageStatus::Delivered);
     assert!(matches!(app_rx.recv().await.unwrap(), AppEvent::Messages { .. }));
 
     // Process Read receipt
-    process_receipt(&store, &app_tx, msg_id, ReceiptKind::Read).await;
+    process_receipt(&store, &app_tx, msg_id, ReceiptKind::Read).await.unwrap();
     let found = store.find_message(msg_id).unwrap().unwrap();
     assert_eq!(found.status, MessageStatus::Read);
     assert!(matches!(app_rx.recv().await.unwrap(), AppEvent::Messages { .. }));
 
     // Delivered receipt arriving after Read must NOT downgrade to Delivered
-    process_receipt(&store, &app_tx, msg_id, ReceiptKind::Delivered).await;
+    process_receipt(&store, &app_tx, msg_id, ReceiptKind::Delivered).await.unwrap();
     let found = store.find_message(msg_id).unwrap().unwrap();
     assert_eq!(found.status, MessageStatus::Read);
 

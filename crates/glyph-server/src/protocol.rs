@@ -72,7 +72,10 @@ impl ServerProtocol {
                 && let Payload::Handshake { display_name, protocol_version, .. } = env.payload
             {
                 info!(%remote_ep, %display_name, %protocol_version, "device registered via handshake; entering live push subscription");
-                let _ = self.db.register_device(env.sender);
+                if let Err(err) = self.db.register_device(env.sender).await {
+                    warn!(%remote_ep, %err, "failed to register device");
+                    return Err(err);
+                }
                 let ack = Payload::HandshakeAck {
                     display_name: "Glyph Server".to_string(),
                     protocol_version: PROTOCOL_VERSION,
@@ -144,20 +147,28 @@ impl ServerProtocol {
 
             let response_payload = match env.payload {
                 Payload::Ping { seq } => Some(Payload::Pong { seq }),
-                Payload::KeyUpload(upload) => {
-                    let _ = self.db.upload_key_packages(&upload);
-                    Some(Payload::Pong { seq: 0 })
-                }
+                Payload::KeyUpload(upload) => match self.db.upload_key_packages(&upload).await {
+                    Ok(()) => Some(Payload::Pong { seq: 0 }),
+                    Err(err) => {
+                        warn!(%remote_ep, %err, "failed to save key packages");
+                        None
+                    }
+                },
                 Payload::KeyQuery(query) => {
-                    let pkg = self.db.fetch_key_package(query.endpoint_id).unwrap_or(None);
-                    Some(Payload::KeyResponse(KeyPackageResponse {
-                        endpoint_id: query.endpoint_id,
-                        key_package: pkg,
-                    }))
+                    match self.db.fetch_key_package(query.endpoint_id).await {
+                        Ok(pkg) => Some(Payload::KeyResponse(KeyPackageResponse {
+                            endpoint_id: query.endpoint_id,
+                            key_package: pkg,
+                        })),
+                        Err(err) => {
+                            warn!(%remote_ep, %err, "failed to fetch key package");
+                            None
+                        }
+                    }
                 }
                 Payload::ServerEnvelope(mut incoming) => {
                     incoming.sender = env.sender;
-                    match self.db.save_envelope(incoming) {
+                    match self.db.save_envelope(incoming).await {
                         Ok(saved) => {
                             let _ = self.envelope_tx.send(saved.clone());
                             Some(Payload::ServerEnvelopeAck(ServerEnvelopeAck {
@@ -171,7 +182,7 @@ impl ServerProtocol {
                         }
                     }
                 }
-                Payload::SyncRequest(req) => match self.db.sync_envelopes(&req) {
+                Payload::SyncRequest(req) => match self.db.sync_envelopes(&req).await {
                     Ok(resp) => Some(Payload::SyncResponse(resp)),
                     Err(e) => {
                         warn!(%remote_ep, %e, "failed to sync envelopes");

@@ -8,10 +8,10 @@ use glyph_protocol::{ChatId, EndpointId, ServerEnvelope};
 /// use glyph_crypto::EncryptedApplicationEnvelope;
 /// let envelope = EncryptedApplicationEnvelope { chat_id: todo!(), ciphertext: vec![] };
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EncryptedApplicationEnvelope {
-    chat_id: ChatId,
-    ciphertext: Vec<u8>,
+    pub(crate) chat_id: ChatId,
+    pub(crate) ciphertext: Vec<u8>,
 }
 
 impl MlsEngine {

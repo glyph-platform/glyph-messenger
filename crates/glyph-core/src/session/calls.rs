@@ -224,7 +224,10 @@ pub(super) async fn receive_shared_media_invite(
     playlist: Vec<SharedMediaTrack>,
     playlist_index: u32,
 ) {
-    ensure_incoming_chat(state, sender, chat_id, false);
+    if let Err(err) = ensure_incoming_chat(state, sender, chat_id, false) {
+        warn!(%err, "persist call chat");
+        return;
+    }
     let chat = state
         .store
         .get_chat(chat_id)
@@ -394,7 +397,10 @@ pub(super) async fn receive_call_invite(
     if !matches!(state.calls.phase, CallPhase::Idle) {
         return;
     }
-    ensure_incoming_chat(state, sender, chat_id, false);
+    if let Err(err) = ensure_incoming_chat(state, sender, chat_id, false) {
+        warn!(%err, "persist call chat");
+        return;
+    }
     state.calls.participants = vec![sender];
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
         let me = state.identity.signer.endpoint_id();
@@ -568,7 +574,7 @@ pub(super) async fn accept_call(state: &mut RunState) -> Result<()> {
     let CallPhase::Incoming { call_id, chat_id, peer, media } = state.calls.phase else {
         return Err(CoreError::Other("no incoming call".into()));
     };
-    ensure_incoming_chat(state, peer, chat_id, false);
+    ensure_incoming_chat(state, peer, chat_id, false)?;
     let chat =
         state.store.get_chat(chat_id)?.ok_or_else(|| CoreError::Other("unknown chat".into()))?;
     let me = state.identity.signer.endpoint_id();
@@ -601,7 +607,7 @@ pub(super) async fn reject_call(state: &mut RunState) -> Result<()> {
     let CallPhase::Incoming { call_id, chat_id, peer, .. } = state.calls.phase else {
         return Err(CoreError::Other("no incoming call".into()));
     };
-    ensure_incoming_chat(state, peer, chat_id, false);
+    ensure_incoming_chat(state, peer, chat_id, false)?;
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
         let _ =
             send_call_control(state, &chat, Payload::CallReject { call_id, reason: "busy".into() })

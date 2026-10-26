@@ -26,8 +26,12 @@ async fn main() -> Result<()> {
 
     std::fs::create_dir_all(&data_dir)?;
 
+    let database_url = std::env::var("DATABASE_URL").map_err(|_| {
+        anyhow::anyhow!("DATABASE_URL must point to the server PostgreSQL database")
+    })?;
+
     let identity = Identity::load_or_create(&data_dir.join("identity.key"))?;
-    let db = ServerDb::open(&data_dir)?;
+    let db = ServerDb::connect(&database_url, &data_dir).await?;
 
     let blobs_dir = data_dir.join("blobs");
     let blobs = FsStore::load(&blobs_dir).await?;

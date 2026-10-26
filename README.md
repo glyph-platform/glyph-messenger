@@ -30,10 +30,15 @@ QUIC packets and cannot read messages.
 To enable offline message delivery and cloud synchronization:
 
 ```bash
+docker compose --env-file deploy/postgres/.env -f deploy/postgres/compose.yaml up -d
+export DATABASE_URL='postgresql://glyph:<password>@127.0.0.1:5432/glyph'
 cargo run -p glyph-server
 ```
 
-The server generates a connection ticket in `glyph-server-data/server.ticket`.
+Create `deploy/postgres/.env` from `.env.example` first. The server applies its
+database schema on startup and generates a connection ticket in
+`glyph-server-data/server.ticket`. For the Orange Pi production setup, see
+[`docs/deployment/orange-pi-postgresql.md`](docs/deployment/orange-pi-postgresql.md).
 
 ### 2. Run Clients
 
@@ -63,7 +68,7 @@ Shortcuts: `Ctrl-N` add contact, `Ctrl-G` new group, `Ctrl-Shift-C` copy ticket,
 | `glyph-store` | redb: contacts, chats, messages, outbox, cursors |
 | `glyph-net` | iroh endpoint, DM/secret router, gossip, blobs, calls |
 | `glyph-sync` | QUIC sync client for communication with `glyph-server` |
-| `glyph-server` | Iroh QUIC sync server: envelope store, push streams, blobs |
+| `glyph-server` | Iroh QUIC sync server: PostgreSQL (SeaORM) envelope store, push streams, blobs |
 | `glyph-core` | Session façade coordinating sync, net, store, and UI |
 | `glyph` | Native UI application built with lawn-ui (FigCraft Luma design system) |
 

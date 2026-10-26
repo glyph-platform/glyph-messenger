@@ -11,6 +11,10 @@ impl DeliveryPort for DeliveryContext {
     type Error = glyph_net::NetError;
 
     async fn send_direct(&self, peer: EndpointId, envelope: Vec<u8>) -> glyph_net::Result<()> {
+        #[cfg(test)]
+        if let Some(tx) = &self.direct_capture {
+            return tx.send((peer, envelope)).await.map_err(|_| glyph_net::NetError::Closed);
+        }
         self.node.send_direct(peer, envelope).await
     }
 

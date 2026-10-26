@@ -195,6 +195,8 @@ impl SyncClient {
     }
 
     /// Only an MLS-produced application envelope may be sent to the server.
+    /// The returned ServerEnvelopeAck confirms server acceptance and sequence
+    /// assignment only; it is not a recipient-persistence receipt.
     ///
     /// ```compile_fail
     /// async fn plaintext(client: &glyph_sync::SyncClient, raw: glyph_protocol::ServerEnvelope) {
@@ -342,10 +344,9 @@ impl SyncClient {
                 if let Ok(resp) = self.sync_envelopes(cursors).await
                     && !resp.envelopes.is_empty()
                 {
-                    for env in &resp.envelopes {
-                        let _ = store.update_sync_cursor(env.chat_id, env.seq_id);
-                        let _ = store.set_chat_seq_id(env.chat_id, env.seq_id);
-                    }
+                    // The server's response is not an application-level delivery
+                    // acknowledgement. The cursor is advanced by glyph-core only
+                    // after MLS processing and the corresponding durable write.
                     let _ = event_tx.send(SyncEvent::EnvelopesReceived(resp.envelopes)).await;
                 }
 
@@ -362,8 +363,6 @@ impl SyncClient {
                                     if let Ok((env, _)) = decode_envelope(&frame)
                                         && let Payload::ServerEnvelope(server_env) = env.payload {
                                             debug!(chat_id = ?server_env.chat_id, seq_id = server_env.seq_id, "Real-time push envelope received");
-                                            let _ = store.update_sync_cursor(server_env.chat_id, server_env.seq_id);
-                                            let _ = store.set_chat_seq_id(server_env.chat_id, server_env.seq_id);
                                             let _ = event_tx.send(SyncEvent::EnvelopesReceived(vec![server_env])).await;
                                         }
                                 }
@@ -379,10 +378,6 @@ impl SyncClient {
                             match self.sync_envelopes(cursors).await {
                                 Ok(resp) => {
                                     if !resp.envelopes.is_empty() {
-                                        for env in &resp.envelopes {
-                                            let _ = store.update_sync_cursor(env.chat_id, env.seq_id);
-                                            let _ = store.set_chat_seq_id(env.chat_id, env.seq_id);
-                                        }
                                         let _ = event_tx.send(SyncEvent::EnvelopesReceived(resp.envelopes)).await;
                                     }
                                 }
@@ -416,10 +411,13 @@ mod tests {
     use iroh::protocol::Router;
 
     #[tokio::test]
+    #[ignore = "requires a dedicated PostgreSQL database in GLYPH_TEST_DATABASE_URL"]
     async fn test_sync_client_integration() {
         let server_dir = std::env::temp_dir()
             .join(format!("glyph-sync-test-srv-{}", glyph_protocol::unix_now_ms()));
-        let db = ServerDb::open(&server_dir).unwrap();
+        let database_url = std::env::var("GLYPH_TEST_DATABASE_URL")
+            .expect("set GLYPH_TEST_DATABASE_URL to a dedicated PostgreSQL test database");
+        let db = ServerDb::connect(&database_url, &server_dir).await.unwrap();
         let server_identity = Identity::generate();
 
         let server_endpoint = Endpoint::builder(presets::N0)
@@ -479,7 +477,7 @@ mod tests {
         assert_eq!(fetched_blob, blob_data);
 
         // 4. Send Envelope
-        let chat_id = ChatId([5u8; 32]);
+        let chat_id = ChatId::random();
         let mut mls = glyph_crypto::MlsEngine::open(
             &server_dir.join("client-mls"),
             client_identity.endpoint_id(),

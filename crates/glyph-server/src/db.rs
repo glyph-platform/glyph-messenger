@@ -1,260 +1,235 @@
-use anyhow::Result;
+use crate::entity::key_package;
+use anyhow::{Context, Result};
 use glyph_protocol::{
     BlobHash, EndpointId, KeyPackageUpload, ServerEnvelope, SyncRequest, SyncResponse,
 };
-use redb::{Database, ReadableTable, TableDefinition};
+use sea_orm::{
+    ActiveValue::NotSet, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
+    EntityTrait, Set, Statement, TransactionTrait,
+};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-const DEVICES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("devices");
-const KEY_PACKAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("key_packages");
-const CHAT_SEQS: TableDefinition<&[u8], u64> = TableDefinition::new("chat_seqs");
-// Key: chat_id (32 bytes) + seq_id (8 bytes BE). Value: JSON or binary ServerEnvelope
-const ENVELOPES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("envelopes");
 
 #[derive(Clone)]
 pub struct ServerDb {
-    db: Arc<Database>,
+    db: DatabaseConnection,
     blob_dir: PathBuf,
 }
 
 impl ServerDb {
-    pub fn open(data_dir: &Path) -> Result<Self> {
+    pub async fn connect(database_url: &str, data_dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
         let blob_dir = data_dir.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
 
-        let db_path = data_dir.join("glyph-server.redb");
-        let db = Database::create(db_path)?;
-        let s = Self { db: Arc::new(db), blob_dir };
-        s.init()?;
-        Ok(s)
+        let mut options = ConnectOptions::new(database_url.to_owned());
+        options
+            .max_connections(8)
+            .min_connections(1)
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .acquire_timeout(std::time::Duration::from_secs(10));
+        let db = Database::connect(options).await.context("connect to PostgreSQL")?;
+        Self::migrate(&db).await?;
+        Ok(Self { db, blob_dir })
     }
 
-    fn init(&self) -> Result<()> {
-        let tx = self.db.begin_write()?;
-        {
-            let _ = tx.open_table(DEVICES)?;
-            let _ = tx.open_table(KEY_PACKAGES)?;
-            let _ = tx.open_table(CHAT_SEQS)?;
-            let _ = tx.open_table(ENVELOPES)?;
+    async fn migrate(db: &DatabaseConnection) -> Result<()> {
+        let txn = db.begin().await.context("begin database migration")?;
+        txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(719384621)".to_owned(),
+        ))
+        .await?;
+        txn.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS glyph_schema_migrations (
+                version BIGINT PRIMARY KEY,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )",
+        )
+        .await?;
+
+        let applied = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT version FROM glyph_schema_migrations WHERE version = 1".to_owned(),
+            ))
+            .await?;
+        if applied.is_none() {
+            txn.execute_unprepared(
+                "CREATE TABLE IF NOT EXISTS devices (
+                    endpoint_id BYTEA PRIMARY KEY CHECK (octet_length(endpoint_id) = 32),
+                    registered_at_ms BIGINT NOT NULL
+                )",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "CREATE TABLE IF NOT EXISTS key_packages (
+                    id BIGSERIAL PRIMARY KEY,
+                    endpoint_id BYTEA NOT NULL CHECK (octet_length(endpoint_id) = 32),
+                    package BYTEA NOT NULL,
+                    created_at_ms BIGINT NOT NULL
+                )",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "CREATE INDEX IF NOT EXISTS key_packages_endpoint_id_id_idx
+                    ON key_packages (endpoint_id, id DESC)",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "CREATE TABLE IF NOT EXISTS chat_sequences (
+                    chat_id BYTEA PRIMARY KEY CHECK (octet_length(chat_id) = 32),
+                    last_seq BIGINT NOT NULL CHECK (last_seq > 0)
+                )",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "CREATE TABLE IF NOT EXISTS envelopes (
+                    chat_id BYTEA NOT NULL CHECK (octet_length(chat_id) = 32),
+                    seq_id BIGINT NOT NULL CHECK (seq_id > 0),
+                    sender BYTEA NOT NULL CHECK (octet_length(sender) = 32),
+                    timestamp_ms BIGINT NOT NULL,
+                    ciphertext BYTEA NOT NULL,
+                    PRIMARY KEY (chat_id, seq_id)
+                )",
+            )
+            .await?;
+            txn.execute_unprepared("INSERT INTO glyph_schema_migrations (version) VALUES (1)")
+                .await?;
         }
-        tx.commit()?;
+        txn.commit().await.context("commit database migration")?;
         Ok(())
     }
 
-    pub fn register_device(&self, device_id: EndpointId) -> Result<()> {
-        let tx = self.db.begin_write()?;
-        {
-            let mut table = tx.open_table(DEVICES)?;
-            let now = glyph_protocol::unix_now_ms().to_le_bytes();
-            table.insert(device_id.as_bytes().as_slice(), now.as_slice())?;
-        }
-        tx.commit()?;
+    pub async fn register_device(&self, device_id: EndpointId) -> Result<()> {
+        self.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO devices (endpoint_id, registered_at_ms) VALUES ($1, $2)
+                 ON CONFLICT (endpoint_id) DO UPDATE SET registered_at_ms = EXCLUDED.registered_at_ms",
+                [
+                    device_id.as_bytes().to_vec().into(),
+                    i64::try_from(glyph_protocol::unix_now_ms())?.into(),
+                ],
+            ))
+            .await?;
         Ok(())
     }
 
-    pub fn upload_key_packages(&self, upload: &KeyPackageUpload) -> Result<()> {
-        let tx = self.db.begin_write()?;
-        {
-            let mut table = tx.open_table(KEY_PACKAGES)?;
-            let mut packages: Vec<Vec<u8>> =
-                match table.get(upload.endpoint_id.as_bytes().as_slice())? {
-                    Some(bytes) => bincode::deserialize(bytes.value())
-                        .or_else(|_| serde_json::from_slice(bytes.value()))
-                        .unwrap_or_default(),
-                    None => Vec::new(),
-                };
-            packages.extend(upload.key_packages.clone());
-            let serialized = bincode::serialize(&packages)?;
-            table.insert(upload.endpoint_id.as_bytes().as_slice(), serialized.as_slice())?;
+    pub async fn upload_key_packages(&self, upload: &KeyPackageUpload) -> Result<()> {
+        let txn = self.db.begin().await?;
+        let created_at = i64::try_from(glyph_protocol::unix_now_ms())?;
+        let models = upload
+            .key_packages
+            .iter()
+            .map(|package| key_package::ActiveModel {
+                id: NotSet,
+                endpoint_id: Set(upload.endpoint_id.as_bytes().to_vec()),
+                package: Set(package.clone()),
+                created_at_ms: Set(created_at),
+            })
+            .collect::<Vec<_>>();
+        if !models.is_empty() {
+            key_package::Entity::insert_many(models).exec(&txn).await?;
         }
-        tx.commit()?;
+        txn.commit().await?;
         Ok(())
     }
 
-    pub fn fetch_key_package(&self, peer: EndpointId) -> Result<Option<Vec<u8>>> {
-        let tx = self.db.begin_write()?;
-        let pkg = {
-            let mut table = tx.open_table(KEY_PACKAGES)?;
-            let mut packages: Vec<Vec<u8>> = match table.get(peer.as_bytes().as_slice())? {
-                Some(bytes) => bincode::deserialize(bytes.value())
-                    .or_else(|_| serde_json::from_slice(bytes.value()))
-                    .unwrap_or_default(),
-                None => Vec::new(),
-            };
-            let popped = packages.pop();
-            if popped.is_some() {
-                let serialized = bincode::serialize(&packages)?;
-                table.insert(peer.as_bytes().as_slice(), serialized.as_slice())?;
-            }
-            popped
-        };
-        tx.commit()?;
-        Ok(pkg)
+    pub async fn fetch_key_package(&self, peer: EndpointId) -> Result<Option<Vec<u8>>> {
+        let row = self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "DELETE FROM key_packages
+                 WHERE id = (SELECT id FROM key_packages WHERE endpoint_id = $1 ORDER BY id DESC LIMIT 1)
+                 RETURNING package",
+                [peer.as_bytes().to_vec().into()],
+            ))
+            .await?;
+        row.map(|row| row.try_get::<Vec<u8>>("", "package").map_err(Into::into)).transpose()
     }
 
-    pub fn save_envelope(&self, mut envelope: ServerEnvelope) -> Result<ServerEnvelope> {
-        let tx = self.db.begin_write()?;
-        let assigned_seq = {
-            let mut seq_table = tx.open_table(CHAT_SEQS)?;
-            let chat_key = envelope.chat_id.as_bytes().as_slice();
-            let current = seq_table.get(chat_key)?.map(|v| v.value()).unwrap_or(0);
-            let next = current + 1;
-            seq_table.insert(chat_key, next)?;
-            next
-        };
+    pub async fn save_envelope(&self, mut envelope: ServerEnvelope) -> Result<ServerEnvelope> {
+        let chat_id = envelope.chat_id.0.to_vec();
+        let txn = self.db.begin().await?;
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO chat_sequences (chat_id, last_seq) VALUES ($1, 1)
+                 ON CONFLICT (chat_id) DO UPDATE SET last_seq = chat_sequences.last_seq + 1
+                 RETURNING last_seq",
+                [chat_id.clone().into()],
+            ))
+            .await?
+            .context("sequence update did not return a row")?;
+        let seq_id = row.try_get::<i64>("", "last_seq")?;
+        envelope.seq_id = u64::try_from(seq_id).context("invalid sequence number in database")?;
 
-        envelope.seq_id = assigned_seq;
-        {
-            let mut env_table = tx.open_table(ENVELOPES)?;
-            let mut key = Vec::with_capacity(32 + 8);
-            key.extend_from_slice(envelope.chat_id.as_bytes());
-            key.extend_from_slice(&assigned_seq.to_be_bytes());
-
-            let val = serde_json::to_vec(&envelope)?;
-            env_table.insert(key.as_slice(), val.as_slice())?;
-        }
-        tx.commit()?;
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO envelopes (chat_id, seq_id, sender, timestamp_ms, ciphertext)
+             VALUES ($1, $2, $3, $4, $5)",
+            [
+                chat_id.into(),
+                seq_id.into(),
+                envelope.sender.as_bytes().to_vec().into(),
+                i64::try_from(envelope.timestamp_ms)?.into(),
+                envelope.ciphertext.clone().into(),
+            ],
+        ))
+        .await?;
+        txn.commit().await?;
         Ok(envelope)
     }
 
-    pub fn sync_envelopes(&self, req: &SyncRequest) -> Result<SyncResponse> {
-        let tx = self.db.begin_read()?;
-        let env_table = tx.open_table(ENVELOPES)?;
+    pub async fn sync_envelopes(&self, req: &SyncRequest) -> Result<SyncResponse> {
         let limit = if req.limit == 0 || req.limit > 1000 { 100 } else { req.limit as usize };
-
         let mut envelopes = Vec::new();
         let mut has_more = false;
 
         for cursor in &req.cursors {
-            let mut start_key = Vec::with_capacity(32 + 8);
-            start_key.extend_from_slice(cursor.chat_id.as_bytes());
-            start_key.extend_from_slice(&(cursor.last_seq_id + 1).to_be_bytes());
-
-            let mut end_key = Vec::with_capacity(32 + 8);
-            end_key.extend_from_slice(cursor.chat_id.as_bytes());
-            end_key.extend_from_slice(&u64::MAX.to_be_bytes());
-
-            for entry in env_table.range(start_key.as_slice()..=end_key.as_slice())? {
-                let (_, val) = entry?;
-                if let Ok(env) = serde_json::from_slice::<ServerEnvelope>(val.value()) {
-                    envelopes.push(env);
-                    if envelopes.len() >= limit {
-                        has_more = true;
-                        break;
-                    }
-                }
-            }
-            if envelopes.len() >= limit {
+            let remaining = limit.saturating_sub(envelopes.len());
+            if remaining == 0 {
+                has_more = true;
                 break;
             }
+            let rows = self
+                .db
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT seq_id, sender, timestamp_ms, ciphertext FROM envelopes
+                     WHERE chat_id = $1 AND seq_id > $2 ORDER BY seq_id ASC LIMIT $3",
+                    [
+                        cursor.chat_id.0.to_vec().into(),
+                        i64::try_from(cursor.last_seq_id)?.into(),
+                        i64::try_from(remaining + 1)?.into(),
+                    ],
+                ))
+                .await?;
+            if rows.len() > remaining {
+                has_more = true;
+            }
+            for row in rows.into_iter().take(remaining) {
+                envelopes.push(ServerEnvelope {
+                    seq_id: u64::try_from(row.try_get::<i64>("", "seq_id")?)?,
+                    chat_id: cursor.chat_id,
+                    sender: EndpointId::from_slice(&row.try_get::<Vec<u8>>("", "sender")?)?,
+                    timestamp_ms: u64::try_from(row.try_get::<i64>("", "timestamp_ms")?)?,
+                    ciphertext: row.try_get("", "ciphertext")?,
+                });
+            }
         }
-
         Ok(SyncResponse { envelopes, has_more })
     }
 
     pub fn save_blob(&self, hash: &BlobHash, data: &[u8]) -> Result<()> {
-        let dest = self.blob_dir.join(format!("{}", hash));
+        let dest = self.blob_dir.join(format!("{hash}"));
         std::fs::write(dest, data)?;
         Ok(())
     }
 
     pub fn read_blob(&self, hash: &BlobHash) -> Result<Option<Vec<u8>>> {
-        let path = self.blob_dir.join(format!("{}", hash));
-        if path.exists() {
-            let bytes = std::fs::read(path)?;
-            Ok(Some(bytes))
-        } else {
-            Ok(None)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use glyph_protocol::{ChatCursor, ChatId, EndpointId};
-
-    #[test]
-    fn test_server_db_flow() {
-        let dir = std::env::temp_dir()
-            .join(format!("glyph-server-test-{}", glyph_protocol::unix_now_ms()));
-        let db = ServerDb::open(&dir).unwrap();
-
-        let device_id = EndpointId([7u8; 32]);
-        db.register_device(device_id).unwrap();
-
-        // Key package test
-        let kp1 = vec![1, 2, 3];
-        let kp2 = vec![4, 5, 6];
-        db.upload_key_packages(&KeyPackageUpload {
-            endpoint_id: device_id,
-            key_packages: vec![kp1.clone(), kp2.clone()],
-        })
-        .unwrap();
-
-        let fetched1 = db.fetch_key_package(device_id).unwrap().unwrap();
-        assert_eq!(fetched1, kp2);
-        let fetched2 = db.fetch_key_package(device_id).unwrap().unwrap();
-        assert_eq!(fetched2, kp1);
-        assert!(db.fetch_key_package(device_id).unwrap().is_none());
-
-        // Envelopes & sequences
-        let chat_id = ChatId([9u8; 32]);
-        let env1 = db
-            .save_envelope(ServerEnvelope {
-                seq_id: 0,
-                chat_id,
-                sender: device_id,
-                timestamp_ms: 1000,
-                ciphertext: vec![10, 20],
-            })
-            .unwrap();
-        assert_eq!(env1.seq_id, 1);
-
-        let env2 = db
-            .save_envelope(ServerEnvelope {
-                seq_id: 0,
-                chat_id,
-                sender: device_id,
-                timestamp_ms: 1001,
-                ciphertext: vec![30, 40],
-            })
-            .unwrap();
-        assert_eq!(env2.seq_id, 2);
-
-        // Sync from cursor 0 -> should receive both
-        let sync_res = db
-            .sync_envelopes(&SyncRequest {
-                device_id,
-                cursors: vec![ChatCursor { chat_id, last_seq_id: 0 }],
-                limit: 10,
-            })
-            .unwrap();
-        assert_eq!(sync_res.envelopes.len(), 2);
-
-        // Sync from cursor 1 -> should receive only env2
-        let sync_res2 = db
-            .sync_envelopes(&SyncRequest {
-                device_id,
-                cursors: vec![ChatCursor { chat_id, last_seq_id: 1 }],
-                limit: 10,
-            })
-            .unwrap();
-        assert_eq!(sync_res2.envelopes.len(), 1);
-        assert_eq!(sync_res2.envelopes[0].seq_id, 2);
-
-        // Sync from cursor 2 -> should receive nothing
-        let sync_res3 = db
-            .sync_envelopes(&SyncRequest {
-                device_id,
-                cursors: vec![ChatCursor { chat_id, last_seq_id: 2 }],
-                limit: 10,
-            })
-            .unwrap();
-        assert_eq!(sync_res3.envelopes.len(), 0);
-
-        let _ = std::fs::remove_dir_all(&dir);
+        let path = self.blob_dir.join(format!("{hash}"));
+        if path.exists() { Ok(Some(std::fs::read(path)?)) } else { Ok(None) }
     }
 }

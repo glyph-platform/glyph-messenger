@@ -202,6 +202,8 @@ impl Session {
             delivery: DeliveryContext {
                 #[cfg(test)]
                 cloud_capture: None,
+                #[cfg(test)]
+                direct_capture: None,
                 node,
                 connected_peers: HashSet::new(),
                 sync_client,

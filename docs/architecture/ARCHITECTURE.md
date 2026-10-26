@@ -27,7 +27,7 @@ In all chat modes, application confidentiality is protected by **MLS (RFC 9420)*
             │ packed Cap'n Proto                             │ glyph/sync/1
 ┌───────────┴───────────┐ ┌───────────────────┐ ┌────────────▼───────────┐
 │  glyph-protocol       │ │  glyph-crypto     │ │  glyph-server          │
-│  schemas, codec, ids  │ │  Ed25519 identity │ │  ServerDb (redb)       │
+│  schemas, codec, ids  │ │  Ed25519 identity │ │  ServerDb (PostgreSQL) │
 │  chat & media types   │ │  MLS engine       │ │  push queue, key pkgs  │
 └───────────────────────┘ └───────────────────┘ └────────────────────────┘
 ```
@@ -73,7 +73,7 @@ Glyph supports two distinct delivery modes:
 ### 1. Cloud Mode (`ChatType::CloudDirect`, `ChatType::CloudGroup`)
 * Addressed to `glyph-server` using the ticket in `GLYPH_SERVER_TICKET` or UI settings.
 * When sending a message, the client packages the MLS ciphertext into a `ServerEnvelope` and sends it to `glyph-server`.
-* The server writes the envelope to `glyph-server.redb`, assigns a monotonic sequence number (`seq_id`), and immediately pushes it over active subscription streams to online recipients.
+* The server writes the envelope to PostgreSQL, assigns a per-chat monotonic sequence number (`seq_id`) in the same transaction, and immediately pushes it over active subscription streams to online recipients.
 * Recipients that were offline retrieve pending envelopes upon connecting using incremental `ChatCursor` requests.
 * **Confidentiality**: The server only sees metadata (`chat_id`, `sender`, `timestamp_ms`, `seq_id`) and opaque MLS ciphertext. Plaintext is never exposed to the server.
 
@@ -108,7 +108,7 @@ blobs/              # iroh-blobs filesystem store
 ```
 identity.key        # Server Ed25519 secret and iroh endpoint ID
 server.ticket       # Base32/ticket string for client connections
-glyph-server.redb   # Devices, key_packages, chat_seqs, envelopes
+PostgreSQL          # Devices, key_packages, chat_sequences, envelopes (DATABASE_URL)
 blobs/              # Server-hosted blobs
 ```
 

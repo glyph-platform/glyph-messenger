@@ -20,7 +20,7 @@ pub use identity::{
 };
 pub use iroh_base::{PublicKey, SecretKey, Signature};
 pub use iroh_p2p_core::{SignedTicket, WireSignature};
-pub use mls::{MlsAdd, MlsEngine, MlsPlaintext};
+pub use mls::{AppliedMlsMessage, MlsAdd, MlsEngine, MlsPlaintext, PendingMlsSend};
 pub use replay::{
     DEFAULT_CAPACITY, DEFAULT_MAX_CLOCK_SKEW_MS, DEFAULT_MAX_FUTURE_SKEW_MS,
     DEFAULT_MAX_PAST_AGE_MS, ReplayFilter,

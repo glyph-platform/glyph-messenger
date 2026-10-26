@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glyph_crypto::{ReplayFilter, verify_envelope_with_replay};
+use crate::delivery_verification::verify_delivery;
+use glyph_crypto::ReplayFilter;
 use glyph_protocol::{ChatId, EndpointId};
 use iroh_gossip::api::Event;
 use iroh_gossip::{Gossip, TopicId};
@@ -55,7 +56,7 @@ impl GossipRooms {
             while let Some(event) = receiver.next().await {
                 match event {
                     Ok(Event::Received(msg)) => {
-                        match verify_envelope_with_replay(&msg.content, &replay_filter) {
+                        match verify_delivery(&msg.content, &replay_filter) {
                             Ok(envelope) => {
                                 let packed = msg.content.to_vec();
                                 let _ = events

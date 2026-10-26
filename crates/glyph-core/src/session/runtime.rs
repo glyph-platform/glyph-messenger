@@ -14,14 +14,24 @@ pub(super) struct RunState {
 }
 
 pub(super) async fn run(mut state: RunState) {
+    if let Err(err) = recover_mls_journal(&mut state).await {
+        warn!(%err, "failed to recover applied MLS journal");
+    }
     emit_snapshot(&state).await;
+    if let Err(err) = flush_mls_outgoing(&mut state).await {
+        warn!(%err, "retry durable MLS sends");
+    }
     let mut retry_interval = tokio::time::interval(std::time::Duration::from_secs(10));
     retry_interval.tick().await;
 
     loop {
         tokio::select! {
             _ = retry_interval.tick() => {
+                if let Err(err) = flush_mls_outgoing(&mut state).await { warn!(%err, "retry durable MLS sends"); }
                 flush_outbox(&state).await;
+                if let Err(err) = recover_mls_journal(&mut state).await {
+                    warn!(%err, "failed to retry applied MLS journal");
+                }
             }
             event = state.delivery.node.events.recv() => {
                 match event {
@@ -73,14 +83,29 @@ pub(super) async fn handle_net(state: &mut RunState, event: NetEvent) {
                         attachments,
                         envelope.timestamp_ms,
                         via_gossip,
+                        None,
                     )
-                    .await;
+                    .await
+                    .unwrap_or_else(|err| warn!(%err, "store incoming message"));
                 }
                 Payload::Receipt { message_id, kind } => {
-                    handle_receipt_or_ack(state, message_id, kind).await;
+                    if let Err(err) =
+                        handle_receipt_or_ack(state, envelope.sender, message_id, kind).await
+                    {
+                        warn!(%err, "persist delivery receipt");
+                    }
                 }
                 Payload::Ack { message_id } => {
-                    handle_receipt_or_ack(state, message_id, ReceiptKind::Delivered).await;
+                    if let Err(err) = handle_receipt_or_ack(
+                        state,
+                        envelope.sender,
+                        message_id,
+                        ReceiptKind::Delivered,
+                    )
+                    .await
+                    {
+                        warn!(%err, "persist delivery ACK");
+                    }
                 }
                 Payload::Handshake { display_name, avatar_hash, .. } => {
                     upsert_online(state, envelope.sender, display_name.clone());
@@ -238,7 +263,7 @@ pub(super) async fn handle_net(state: &mut RunState, event: NetEvent) {
                 }
                 Payload::Mls { chat_id, wire, ratchet_tree } => {
                     if let Err(err) =
-                        ingest_mls(state, envelope.sender, chat_id, wire, ratchet_tree).await
+                        ingest_mls(state, envelope.sender, chat_id, wire, ratchet_tree, None).await
                     {
                         warn!(%err, "mls ingest");
                     }

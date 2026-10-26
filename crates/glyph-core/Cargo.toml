@@ -21,3 +21,6 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 walkdir.workspace = true
+
+[dev-dependencies]
+glyph-store = { workspace = true, features = ["test-support"] }
