@@ -10,6 +10,12 @@ use crate::device::backends::default_backend;
 use crate::device::traits::StreamConfig;
 use crate::error::{MediaError, Result};
 
+static RADIO_MIC_BLOCKED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_radio_mic_blocked(blocked: bool) {
+    RADIO_MIC_BLOCKED.store(blocked, Ordering::Relaxed);
+}
+
 pub const CALL_SAMPLE_RATE: u32 = 48_000;
 pub const CALL_FRAME_SAMPLES: usize = 960; // 20ms at 48000 Hz
 
@@ -91,7 +97,10 @@ pub fn run_audio_session_with_system_audio(
     let capture_stream = match backend.create_capture_stream(
         cap_config,
         Box::new(move |input: &[f32]| {
-            if stop_in.load(Ordering::Relaxed) || muted_in.load(Ordering::Relaxed) {
+            if stop_in.load(Ordering::Relaxed)
+                || muted_in.load(Ordering::Relaxed)
+                || RADIO_MIC_BLOCKED.load(Ordering::Relaxed)
+            {
                 return;
             }
             let _ = cap_prod.push_slice(input);

@@ -67,29 +67,65 @@ impl CallViewModel {
 
 pub struct CallView {
     pub model: Entity<CallViewModel>,
+    focus: gpui::FocusHandle,
+    radio_held: bool,
+    _activation: Subscription,
     _observe_sub: Subscription,
     _timer_task: Option<gpui::Task<()>>,
 }
 
 impl CallView {
-    pub fn new(model: Entity<CallViewModel>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: Entity<CallViewModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let observe_sub = cx.observe(&model, |this, model, cx| {
             let phase = model.read(cx).phase.clone();
             if matches!(phase, CallPhase::Active { .. }) && this._timer_task.is_none() {
                 this.start_timer(cx);
             } else if !matches!(phase, CallPhase::Active { .. }) {
+                this.release_radio(cx);
                 this._timer_task = None;
             }
             cx.notify();
         });
 
-        let mut view = Self { model, _observe_sub: observe_sub, _timer_task: None };
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.release_radio(cx);
+            }
+        });
+        cx.on_release(|this, cx| {
+            if this.radio_held {
+                glyph_media::device::session::set_radio_mic_blocked(
+                    crate::prefs::Preferences::global(cx).radio_key.is_some(),
+                );
+            }
+        })
+        .detach();
+        let mut view = Self {
+            model,
+            focus,
+            radio_held: false,
+            _activation: activation,
+            _observe_sub: observe_sub,
+            _timer_task: None,
+        };
 
         if matches!(view.model.read(cx).phase, CallPhase::Active { .. }) {
             view.start_timer(cx);
         }
 
         view
+    }
+
+    fn release_radio(&mut self, cx: &mut Context<Self>) {
+        if self.radio_held {
+            self.radio_held = false;
+            glyph_media::device::session::set_radio_mic_blocked(
+                crate::prefs::Preferences::global(cx).radio_key.is_some(),
+            );
+            cx.notify();
+        }
     }
 
     fn start_timer(&mut self, cx: &mut Context<Self>) {
@@ -142,7 +178,32 @@ impl Render for CallView {
             IconName::Phone
         };
 
+        let radio_key = crate::prefs::Preferences::global(cx).radio_key.clone();
         v_flex()
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if window.is_window_active()
+                    && matches!(this.model.read(cx).phase, CallPhase::Active { muted: false, .. })
+                    && crate::prefs::Preferences::global(cx).radio_key.as_deref()
+                        == Some(event.keystroke.key.as_str())
+                {
+                    if !event.is_held && !this.radio_held {
+                        this.radio_held = true;
+                        glyph_media::device::session::set_radio_mic_blocked(false);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                if this.radio_held
+                    && crate::prefs::Preferences::global(cx).radio_key.as_deref()
+                        == Some(event.keystroke.key.as_str())
+                {
+                    this.release_radio(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -178,6 +239,19 @@ impl Render for CallView {
                                     .child(title_str),
                             ),
                     ),
+            )
+            .when_some(
+                radio_key.filter(|_| matches!(m.phase, CallPhase::Active { .. })),
+                |view, key| {
+                    let label = if matches!(m.phase, CallPhase::Active { muted: true, .. }) {
+                        "Микрофон выключен".to_string()
+                    } else if self.radio_held {
+                        "Микрофон включён".to_string()
+                    } else {
+                        format!("Удерживайте {}, чтобы говорить", key.to_uppercase())
+                    };
+                    view.child(div().text_sm().text_color(cx.theme().muted_foreground).child(label))
+                },
             )
             .when_some(m.verification.clone(), |view, code| {
                 view.child(

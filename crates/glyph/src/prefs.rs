@@ -100,6 +100,7 @@ pub struct Preferences {
     pub sidebar_width: f32,
     pub sidebar_side: Side,
     pub window_controls_style: WindowControlsStyle,
+    pub radio_key: Option<String>,
     pub audio_input_device: String,
     pub audio_output_device: String,
     pub audio_channels: AudioChannelsMode,
@@ -137,6 +138,7 @@ impl Default for Preferences {
             sidebar_width: 280.0,
             sidebar_side: Side::Left,
             window_controls_style: WindowControlsStyle::System,
+            radio_key: None,
             audio_input_device: "default".to_string(),
             audio_output_device: "default".to_string(),
             audio_channels: AudioChannelsMode::Auto,
@@ -224,6 +226,7 @@ impl Preferences {
     pub fn install(mut prefs: Self, cx: &mut App) {
         prefs.startup_server_ticket = prefs.server_ticket.clone();
         prefs.startup_relay_servers = prefs.relay_servers();
+        glyph_media::device::session::set_radio_mic_blocked(prefs.radio_key.is_some());
         prefs.apply(None, cx);
         cx.set_global(prefs);
         cx.set_global(AudioDevicesState::default());
@@ -345,6 +348,9 @@ impl Preferences {
         let prev = cx.global::<Self>().clone();
         edit(cx.global_mut::<Self>());
         let snapshot = cx.global::<Self>().clone();
+        if prev.radio_key != snapshot.radio_key {
+            glyph_media::device::session::set_radio_mic_blocked(snapshot.radio_key.is_some());
+        }
 
         if let Some(live) = AudioTestState::global(cx).live_filters.as_ref() {
             *live.write() = snapshot.ffmpeg_filters.clone();
@@ -1040,6 +1046,7 @@ mod tests {
             sidebar_width: 310.0,
             sidebar_side: Side::Right,
             window_controls_style: WindowControlsStyle::Macos,
+            radio_key: Some("f8".into()),
             audio_input_device: "custom-mic".into(),
             audio_output_device: "custom-speaker".into(),
             audio_channels: AudioChannelsMode::Stereo,

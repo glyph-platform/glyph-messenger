@@ -23,6 +23,22 @@ pub fn audio_page(commands: mpsc::Sender<AppCommand>, cx: &App) -> SettingPage {
         .description("Настройка микрофона, динамиков и проверка качества звука.")
         .group(
             SettingGroup::new()
+                .title("Микрофон в звонке")
+                .item(SettingItem::new(
+                    "Режим рации",
+                    SettingField::dropdown(
+                        std::iter::once(("off".into(), "Выключен".into()))
+                            .chain((1..=12).map(|n| (format!("f{n}").into(), format!("F{n}").into())))
+                            .collect::<Vec<_>>(),
+                        |cx| Preferences::global(cx).radio_key.clone().unwrap_or_else(|| "off".into()).into(),
+                        |value, cx| Preferences::update(cx, |p| {
+                            p.radio_key = (value.to_string() != "off").then(|| value.to_string());
+                        }),
+                    ),
+                ).description("Выберите клавишу и удерживайте её в окне звонка, чтобы говорить.")),
+        )
+        .group(
+            SettingGroup::new()
                 .title("Устройства")
                 .item(
                     SettingItem::new(

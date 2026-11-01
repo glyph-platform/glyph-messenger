@@ -91,7 +91,9 @@ impl CallView {
                 .child(div().text_3xl().font_bold().text_color(cx.theme().primary).child(initials))
         };
 
-        let soundwave = if is_active && !muted {
+        let radio_waiting =
+            crate::prefs::Preferences::global(cx).radio_key.is_some() && !self.radio_held;
+        let soundwave = if is_active && !muted && !radio_waiting {
             let t = model.elapsed_seconds as f32;
             let h1 = 6.0 + (t * 2.1).sin().abs() * 12.0;
             let h2 = 8.0 + (t * 2.7 + 1.0).sin().abs() * 14.0;
@@ -110,7 +112,7 @@ impl CallView {
                 .child(div().w(px(3.)).h(px(h4)).rounded_full().bg(cx.theme().primary))
                 .child(div().w(px(3.)).h(px(h5)).rounded_full().bg(cx.theme().primary))
                 .child(div().w(px(3.)).h(px(h6)).rounded_full().bg(cx.theme().primary))
-        } else if is_active && muted {
+        } else if is_active {
             h_flex()
                 .gap_1()
                 .items_center()
