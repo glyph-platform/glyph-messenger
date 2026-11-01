@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn startup_server_target_preserves_configuration_precedence() {
+    let target = |environment: Option<&str>, saved: Option<&str>, url: Option<&str>| {
+        resolve_server_target(
+            environment.map(str::to_owned),
+            saved.map(str::to_owned),
+            url.map(str::to_owned),
+        )
+    };
+    assert_eq!(target(Some("override"), Some("saved"), Some("url")), "override");
+    assert_eq!(target(None, Some("saved"), Some("url")), "saved");
+    assert_eq!(target(None, Some(" \n"), Some("url")), "url");
+    assert_eq!(target(Some(""), Some("saved"), Some("url")), "");
+    assert_eq!(target(None, None, None), "");
+}
+
 #[tokio::test]
 async fn test_process_receipt_updates_status() {
     let dir = std::env::temp_dir().join(format!(

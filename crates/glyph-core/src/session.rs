@@ -59,6 +59,23 @@ impl Session {
     }
 
     pub async fn start_with_dir(data_dir: PathBuf, display_name: Option<String>) -> Result<Self> {
+        Self::start_with_dir_and_ticket(data_dir, display_name, None).await
+    }
+
+    /// Start with a saved server ticket without mutating the process environment.
+    /// An explicit GLYPH_SERVER_TICKET still takes precedence over preferences.
+    pub async fn start_with_server_ticket(
+        display_name: Option<String>,
+        server_ticket: String,
+    ) -> Result<Self> {
+        Self::start_with_dir_and_ticket(data_dir(), display_name, Some(server_ticket)).await
+    }
+
+    async fn start_with_dir_and_ticket(
+        data_dir: PathBuf,
+        display_name: Option<String>,
+        server_ticket: Option<String>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Other(e.to_string()))?;
 
         // Open database first to acquire exclusive lock and detect another running instance
@@ -131,9 +148,11 @@ impl Session {
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let endpoint_id = node.endpoint_id;
 
-        let server_target = std::env::var("GLYPH_SERVER_TICKET")
-            .or_else(|_| std::env::var("GLYPH_SERVER_URL"))
-            .unwrap_or_default();
+        let server_target = resolve_server_target(
+            std::env::var("GLYPH_SERVER_TICKET").ok(),
+            server_ticket,
+            std::env::var("GLYPH_SERVER_URL").ok(),
+        );
         let sync_client = Arc::new(SyncClient::new(
             node.endpoint.clone(),
             identity.clone(),
@@ -241,6 +260,17 @@ impl Session {
     pub fn queries(&self) -> crate::ReadModel {
         self.queries.clone()
     }
+}
+
+fn resolve_server_target(
+    environment_ticket: Option<String>,
+    saved_ticket: Option<String>,
+    environment_url: Option<String>,
+) -> String {
+    environment_ticket
+        .or_else(|| saved_ticket.filter(|ticket| !ticket.trim().is_empty()))
+        .or(environment_url)
+        .unwrap_or_default()
 }
 
 pub fn data_dir() -> PathBuf {
