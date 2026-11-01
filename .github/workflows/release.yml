@@ -200,6 +200,9 @@ jobs:
     name: Build Windows (x86_64)
     needs: [init-release]
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -241,6 +244,33 @@ jobs:
           GLYPH_BUILD_TAG: ${{ needs.init-release.outputs.tag }}
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: cargo build --release -p glyph-messenger
+
+      - name: Authenticate to Azure for Windows signing
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Glyph executable
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.GLYPH_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.GLYPH_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.GLYPH_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\target\release\glyph-messenger.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify Windows publisher signature and timestamp
+        shell: pwsh
+        run: |
+          $signature = Get-AuthenticodeSignature -LiteralPath target/release/glyph-messenger.exe
+          if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+            throw "Glyph signature or timestamp verification failed ($($signature.Status))."
+          }
+          Write-Host "Signed by $($signature.SignerCertificate.Subject)"
 
       - name: Package Windows archive
         shell: pwsh
