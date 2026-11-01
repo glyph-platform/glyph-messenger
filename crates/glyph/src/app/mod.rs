@@ -76,7 +76,7 @@ pub fn restore_window(window: &mut Window) {
     window.activate_window();
 }
 
-pub fn start(cx: &mut App, session: Session) {
+pub fn start(cx: &mut App, session: Session) -> AnyWindowHandle {
     register_keybindings(cx);
 
     let (tray_tx, tray_rx) = async_channel::unbounded::<TrayAction>();
@@ -117,6 +117,7 @@ pub fn start(cx: &mut App, session: Session) {
                 ..TitleBar::window_options()
             },
             |window, cx| {
+                window.set_window_title("Glyph");
                 let has_tray = tray.is_some();
                 window.on_window_should_close(cx, move |window, _| {
                     if has_tray {
@@ -168,6 +169,7 @@ pub fn start(cx: &mut App, session: Session) {
     .detach();
 
     cx.activate(true);
+    any_window
 }
 
 impl Render for GlyphApp {

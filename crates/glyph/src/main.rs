@@ -1,6 +1,7 @@
 mod app;
 mod call_window;
 mod prefs;
+mod splash;
 pub mod updater;
 
 use std::borrow::Cow;
@@ -101,7 +102,6 @@ fn setup_panic_hook() {
 }
 
 fn main() {
-    updater::cleanup_old_update_files();
     setup_panic_hook();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -148,48 +148,10 @@ fn main() {
         }
     }
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("glyph-net")
-        .build()
-        .expect("tokio runtime");
-    let handle = rt.handle().clone();
-    std::thread::Builder::new()
-        .name("glyph-tokio".into())
-        .spawn(move || {
-            let _keep = rt;
-            std::thread::park();
-        })
-        .expect("park tokio");
-
-    lawn_ui::application().with_assets(GlyphAssets).run(move |cx| {
-        updater::init(handle.clone());
+    lawn_ui::application().with_assets(GlyphAssets).run(|cx| {
         lawn_ui::init(cx);
-        prefs::Preferences::init(cx);
-        let ticket = prefs::Preferences::global(cx).server_ticket.clone();
-        if !ticket.trim().is_empty() && std::env::var("GLYPH_SERVER_TICKET").is_err() {
-            unsafe {
-                std::env::set_var("GLYPH_SERVER_TICKET", &ticket);
-            }
-        }
-        cx.set_global(updater::UpdaterState::default());
-        cx.set_global(prefs::AudioTestState::default());
-        let session = match handle.block_on(glyph_core::Session::start(None)) {
-            Ok(session) => session,
-            Err(err) => {
-                tracing::error!("failed to start session: {err:#}");
-                if err.is_already_running() && try_activate_existing_window() {
-                    tracing::info!(
-                        "Existing Glyph window brought to foreground; exiting duplicate process"
-                    );
-                    cx.quit();
-                    return;
-                }
-                show_startup_error(cx, err);
-                return;
-            }
-        };
-        app::start(cx, session);
+        lawn_ui::Theme::sync_system_appearance(None, cx);
+        splash::start(cx);
     });
 }
 
@@ -197,13 +159,18 @@ fn main() {
 fn try_activate_existing_window() -> bool {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, SW_RESTORE,
-        SetForegroundWindow, ShowWindow,
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let found = lparam as *mut HWND;
         unsafe {
+            let mut process_id = 0;
+            GetWindowThreadProcessId(hwnd, &mut process_id);
+            if process_id == std::process::id() {
+                return 1;
+            }
             if IsWindowVisible(hwnd) != 0 {
                 let len = GetWindowTextLengthW(hwnd);
                 if len > 0 {

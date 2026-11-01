@@ -220,8 +220,8 @@ impl Preferences {
         cx.global_mut()
     }
 
-    pub fn init(cx: &mut App) {
-        let mut prefs = Self::load();
+    /// Install preferences already read off the UI thread during startup.
+    pub fn install(mut prefs: Self, cx: &mut App) {
         prefs.startup_server_ticket = prefs.server_ticket.clone();
         prefs.startup_relay_servers = prefs.relay_servers();
         prefs.apply(None, cx);
