@@ -775,6 +775,14 @@ async fn test_p2p_voice_call_flow() {
     assert!(s2_saw_s1_online);
     let chat_id = chat_id.expect("chat opened on s1");
 
+    s2.commands()
+        .send(AppCommand::SetMediaConfig(glyph_protocol::MediaConfig {
+            start_call_muted: true,
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+
     // 1. Alice starts an audio call to Bob
     s1.commands().send(AppCommand::StartCall { chat_id, video: false }).await.unwrap();
 
@@ -813,12 +821,14 @@ async fn test_p2p_voice_call_flow() {
     while start.elapsed() < timeout && (!alice_active || !bob_active) {
         tokio::select! {
             ev = s1.events.recv() => {
-                if let Ok(AppEvent::Call(CallPhase::Active { .. })) = ev {
+                if let Ok(AppEvent::Call(CallPhase::Active { muted, .. })) = ev {
+                    assert!(!muted);
                     alice_active = true;
                 }
             }
             ev = s2.events.recv() => {
-                if let Ok(AppEvent::Call(CallPhase::Active { .. })) = ev {
+                if let Ok(AppEvent::Call(CallPhase::Active { muted, .. })) = ev {
+                    assert!(muted);
                     bob_active = true;
                 }
             }

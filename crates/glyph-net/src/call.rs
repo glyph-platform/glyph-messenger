@@ -318,9 +318,9 @@ impl CallProtocol {
         let is_first_session = sessions.is_empty();
         if is_first_session {
             self.inner.video_capable.store(video_enabled, Ordering::Relaxed);
-            self.inner.camera_enabled.store(video_enabled, Ordering::Relaxed);
+            let camera_on = video_enabled && self.inner.camera_enabled.load(Ordering::Relaxed);
             self.inner.camera_overlay.store(false, Ordering::Relaxed);
-            self.inner.video_active.store(is_sharing || video_enabled, Ordering::Relaxed);
+            self.inner.video_active.store(is_sharing || camera_on, Ordering::Relaxed);
         }
         let media_config = self.inner.media_config.read().clone();
         let (video_rx, pli_signal, active_encoder_label) =
@@ -335,7 +335,6 @@ impl CallProtocol {
         }
         drop(sessions);
         let muted = self.inner.muted.clone();
-        muted.store(false, Ordering::Relaxed);
         let events = self.inner.events.clone();
         let session = self.inner.clone();
         let live_media_config = self.inner.media_config.clone();

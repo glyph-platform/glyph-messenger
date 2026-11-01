@@ -517,6 +517,10 @@ impl FfmpegFilterPipeline {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct MediaConfig {
+    #[serde(default)]
+    pub start_call_muted: bool,
+    #[serde(default)]
+    pub start_call_camera_off: bool,
     pub audio_channels: AudioChannelsMode,
     pub audio_quality: AudioQualityMode,
     pub video_quality: VideoQualityMode,

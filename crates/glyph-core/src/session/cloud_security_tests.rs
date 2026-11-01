@@ -42,6 +42,9 @@ async fn fixture() -> (RunState, async_channel::Receiver<glyph_protocol::ServerE
                 sync_rx,
             },
             calls: CallsContext {
+                default_muted: false,
+                default_camera_off: false,
+                initially_muted: false,
                 phase: CallPhase::Idle,
                 participants: vec![],
                 shared_media: SharedMediaPhase::Idle,

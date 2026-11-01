@@ -229,6 +229,9 @@ impl Session {
                 sync_rx,
             },
             calls: CallsContext {
+                default_muted: false,
+                default_camera_off: false,
+                initially_muted: false,
                 phase: CallPhase::Idle,
                 participants: Vec::new(),
                 shared_media: SharedMediaPhase::Idle,

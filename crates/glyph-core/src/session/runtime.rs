@@ -300,6 +300,9 @@ pub(super) async fn handle_net(state: &mut RunState, event: NetEvent) {
         }
         NetEvent::CallConnected { peer } => {
             if state.calls.phase.connect_incoming(peer) {
+                if let CallPhase::Active { muted, .. } = &mut state.calls.phase {
+                    *muted = state.calls.initially_muted;
+                }
                 let _ = state.app_tx.send(AppEvent::Call(state.calls.phase.clone())).await;
             }
         }
@@ -541,6 +544,8 @@ pub(super) async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             let _ = state.delivery.node.set_audio_devices(input, output).await;
         }
         AppCommand::SetMediaConfig(config) => {
+            state.calls.default_muted = config.start_call_muted;
+            state.calls.default_camera_off = config.start_call_camera_off;
             let _ = state.delivery.node.set_media_config(config).await;
         }
         AppCommand::ExportStoreBackup { include_profile, include_chats, reply } => {

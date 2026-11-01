@@ -3,10 +3,24 @@
 use super::*;
 
 pub(super) struct CallsContext {
+    pub(super) default_muted: bool,
+    pub(super) default_camera_off: bool,
+    pub(super) initially_muted: bool,
     pub(super) phase: CallPhase,
     pub(super) participants: Vec<EndpointId>,
     pub(super) shared_media: SharedMediaPhase,
     pub(super) current_media: Option<glyph_protocol::CallMediaSync>,
+}
+
+async fn initialize_call_devices(state: &mut RunState, media: CallMedia) -> Result<()> {
+    state.calls.initially_muted = state.calls.default_muted;
+    state.delivery.mute_call(state.calls.initially_muted).await?;
+    state
+        .delivery
+        .node
+        .set_camera_enabled(media == CallMedia::AudioVideo && !state.calls.default_camera_off)
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn start_call(state: &mut RunState, chat_id: ChatId, video: bool) -> Result<()> {
@@ -27,6 +41,7 @@ pub(super) async fn start_call(state: &mut RunState, chat_id: ChatId, video: boo
         .ok_or_else(|| CoreError::Other("group has no other members".into()))?;
     let call_id = CallId::new();
     let media = if video { CallMedia::AudioVideo } else { CallMedia::Audio };
+    initialize_call_devices(state, media).await?;
     for member in peers {
         let _ = state.delivery.prepare_call(member, media).await;
     }
@@ -401,6 +416,10 @@ pub(super) async fn receive_call_invite(
         warn!(%err, "persist call chat");
         return;
     }
+    if let Err(err) = initialize_call_devices(state, media).await {
+        warn!(%err, "initialize incoming call devices");
+        return;
+    }
     state.calls.participants = vec![sender];
     if let Ok(Some(chat)) = state.store.get_chat(chat_id) {
         let me = state.identity.signer.endpoint_id();
@@ -438,7 +457,12 @@ pub(super) async fn receive_call_accept(state: &mut RunState, sender: EndpointId
                 .copied()
                 .filter(|participant| *participant != me)
                 .collect::<Vec<_>>();
-            if state.calls.phase.activate(participants).is_err() {
+            if state
+                .calls
+                .phase
+                .activate_with_mute(participants, state.calls.initially_muted)
+                .is_err()
+            {
                 return;
             }
             let _ = state.app_tx.send(AppEvent::Call(state.calls.phase.clone())).await;
@@ -597,7 +621,7 @@ pub(super) async fn accept_call(state: &mut RunState) -> Result<()> {
     state
         .calls
         .phase
-        .activate(participants)
+        .activate_with_mute(participants, state.calls.initially_muted)
         .map_err(|_| CoreError::Other("no incoming call".into()))?;
     let _ = state.app_tx.send(AppEvent::Call(state.calls.phase.clone())).await;
     Ok(())

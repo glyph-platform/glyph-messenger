@@ -23,6 +23,39 @@ pub fn audio_page(commands: mpsc::Sender<AppCommand>, cx: &App) -> SettingPage {
         .description("Настройка микрофона, динамиков и проверка качества звука.")
         .group(
             SettingGroup::new()
+                .title("В начале звонка")
+                .description("Для исходящих и принятых звонков.")
+                .item(SettingItem::new(
+                    "Включать микрофон",
+                    SettingField::switch(
+                        |cx| !Preferences::global(cx).start_call_muted,
+                        {
+                            let commands = commands.clone();
+                            move |enabled, cx| {
+                                Preferences::update(cx, |prefs| prefs.start_call_muted = !enabled);
+                                let cfg = Preferences::global(cx).media_config();
+                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                            }
+                        },
+                    ).default_value(true),
+                ))
+                .item(SettingItem::new(
+                    "Включать камеру в видеозвонках",
+                    SettingField::switch(
+                        |cx| !Preferences::global(cx).start_call_camera_off,
+                        {
+                            let commands = commands.clone();
+                            move |enabled, cx| {
+                                Preferences::update(cx, |prefs| prefs.start_call_camera_off = !enabled);
+                                let cfg = Preferences::global(cx).media_config();
+                                let _ = commands.try_send(AppCommand::SetMediaConfig(cfg));
+                            }
+                        },
+                    ).default_value(true),
+                )),
+        )
+        .group(
+            SettingGroup::new()
                 .title("Микрофон в звонке")
                 .item(SettingItem::new(
                     "Режим рации",

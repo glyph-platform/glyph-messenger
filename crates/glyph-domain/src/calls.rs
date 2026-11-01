@@ -140,6 +140,14 @@ impl<CallId: Copy, ChatId: Copy, Peer: Copy> CallPhase<CallId, ChatId, Peer> {
     /// Apply acceptance after the application has completed signaling. Failed
     /// signaling must leave the ringing state untouched for retry.
     pub fn activate(&mut self, participants: Vec<Peer>) -> Result<(), CallTransitionError> {
+        self.activate_with_mute(participants, false)
+    }
+
+    pub fn activate_with_mute(
+        &mut self,
+        participants: Vec<Peer>,
+        muted: bool,
+    ) -> Result<(), CallTransitionError> {
         let (call_id, chat_id, peer, media) = match self {
             Self::Outgoing { call_id, chat_id, peer, media }
             | Self::Incoming { call_id, chat_id, peer, media } => {
@@ -147,7 +155,7 @@ impl<CallId: Copy, ChatId: Copy, Peer: Copy> CallPhase<CallId, ChatId, Peer> {
             }
             _ => return Err(CallTransitionError::NotRinging),
         };
-        *self = Self::Active { call_id, chat_id, peer, participants, media, muted: false };
+        *self = Self::Active { call_id, chat_id, peer, participants, media, muted };
         Ok(())
     }
 }

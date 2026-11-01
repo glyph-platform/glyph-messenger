@@ -332,6 +332,10 @@ impl GlyphApp {
                 super::verification::call_emoji(&phase, self.store.state.endpoint_id);
             self.store.call_model.update(cx, |m, cx| {
                 let was_active = matches!(m.phase, CallPhase::Active { .. });
+                if m.phase.is_idle() {
+                    m.local_camera_enabled = phase.is_video()
+                        && !crate::prefs::Preferences::global(cx).start_call_camera_off;
+                }
                 m.phase = phase.clone();
                 m.verification = verification;
                 m.peer_name = peer_name;

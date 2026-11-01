@@ -103,6 +103,8 @@ pub struct Preferences {
     pub radio_key: Option<String>,
     pub audio_input_device: String,
     pub audio_output_device: String,
+    pub start_call_muted: bool,
+    pub start_call_camera_off: bool,
     pub audio_channels: AudioChannelsMode,
     pub audio_quality: AudioQualityMode,
     pub video_quality: VideoQualityMode,
@@ -141,6 +143,8 @@ impl Default for Preferences {
             radio_key: None,
             audio_input_device: "default".to_string(),
             audio_output_device: "default".to_string(),
+            start_call_muted: false,
+            start_call_camera_off: false,
             audio_channels: AudioChannelsMode::Auto,
             audio_quality: AudioQualityMode::Auto,
             video_quality: VideoQualityMode::Auto,
@@ -159,6 +163,8 @@ impl Global for Preferences {}
 impl Preferences {
     pub fn media_config(&self) -> MediaConfig {
         MediaConfig {
+            start_call_muted: self.start_call_muted,
+            start_call_camera_off: self.start_call_camera_off,
             audio_channels: self.audio_channels,
             audio_quality: self.audio_quality,
             video_quality: self.video_quality,
@@ -1049,6 +1055,8 @@ mod tests {
             radio_key: Some("f8".into()),
             audio_input_device: "custom-mic".into(),
             audio_output_device: "custom-speaker".into(),
+            start_call_muted: true,
+            start_call_camera_off: true,
             audio_channels: AudioChannelsMode::Stereo,
             audio_quality: AudioQualityMode::High,
             video_quality: VideoQualityMode::Sd480p,
@@ -1116,6 +1124,8 @@ mod tests {
             "sidebar_side": "left"
         }"#;
         let parsed: Preferences = serde_json::from_str(legacy_json).unwrap();
+        assert!(!parsed.start_call_muted);
+        assert!(!parsed.start_call_camera_off);
         assert_eq!(parsed.audio_input_device, "default");
         assert_eq!(parsed.audio_output_device, "default");
         assert_eq!(parsed.server_ticket, "");
