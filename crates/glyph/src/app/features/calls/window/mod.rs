@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 #[derive(Clone)]
 pub struct CallViewModel {
     pub phase: CallPhase,
+    pub verification: Option<String>,
     pub peer_name: String,
     pub peer_short: String,
     pub peer_avatar: Option<PathBuf>,
@@ -178,6 +179,22 @@ impl Render for CallView {
                             ),
                     ),
             )
+            .when_some(m.verification.clone(), |view, code| {
+                view.child(
+                    v_flex()
+                        .w_full()
+                        .items_center()
+                        .py_2()
+                        .gap_1()
+                        .child(div().text_lg().child(code))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Сверьте эмодзи с собеседником"),
+                        ),
+                )
+            })
             .child(if is_video {
                 self.render_video_call(window, cx)
             } else {

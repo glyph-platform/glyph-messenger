@@ -3,6 +3,7 @@ pub mod call_page;
 pub(crate) mod commands;
 pub mod indicator;
 pub mod shared_media_indicator;
+mod verification;
 pub mod window;
 
 #[allow(unused_imports)]

@@ -75,6 +75,7 @@ impl GlyphApp {
 
         let call_model = cx.new(|_| CallViewModel {
             phase: CallPhase::Idle,
+            verification: None,
             peer_name: String::new(),
             peer_short: String::new(),
             peer_avatar: None,

@@ -328,9 +328,12 @@ impl GlyphApp {
         crate::prefs::AudioTestState::global_mut(cx).is_call_active = is_active;
         if let Some(peer) = phase.peer() {
             let (peer_name, peer_short, peer_avatar) = self.store.state.resolve_peer_info(peer);
+            let verification =
+                super::verification::call_emoji(&phase, self.store.state.endpoint_id);
             self.store.call_model.update(cx, |m, cx| {
                 let was_active = matches!(m.phase, CallPhase::Active { .. });
                 m.phase = phase.clone();
+                m.verification = verification;
                 m.peer_name = peer_name;
                 m.peer_short = peer_short;
                 m.peer_avatar = peer_avatar;
@@ -356,6 +359,7 @@ impl GlyphApp {
             self.store.call_model.update(cx, |m, cx| {
                 m.ended_message = Some("Звонок завершён".into());
                 m.phase = CallPhase::Idle;
+                m.verification = None;
                 m.elapsed_seconds = 0;
                 m.remote_video = None;
                 m.remote_videos.clear();
