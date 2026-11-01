@@ -45,6 +45,7 @@ zip.workspace = true
 strum.workspace = true
 pico-args.workspace = true
 linkify.workspace = true
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 gpui-base = { version = "0.8.0", default-features = false, features = ["gpui-fast", "test-support"] }

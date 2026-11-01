@@ -15,6 +15,7 @@ use crate::call_window::CallViewModel;
 pub struct GlyphApp {
     pub(crate) store: Store,
     pub(crate) vault: gpui::Entity<crate::app::features::vault::VaultFeature>,
+    pub(crate) contacts_panel: crate::app::features::chat_list::contacts::ContactsPanel,
     pub(crate) workspace_sidebar_open: bool,
     pub(crate) navigation_expanded: Option<bool>,
     pub(crate) workspace_inspector_sheet: Option<(gpui::EntityId, gpui::FocusHandle)>,
@@ -131,6 +132,9 @@ impl GlyphApp {
         let mut app = Self {
             store,
             vault,
+            contacts_panel: crate::app::features::chat_list::contacts::ContactsPanel::new(
+                window, cx,
+            ),
             workspace_sidebar_open: false,
             navigation_expanded: None,
             workspace_inspector_sheet: None,

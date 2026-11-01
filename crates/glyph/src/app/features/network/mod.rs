@@ -52,28 +52,16 @@ impl GlyphApp {
                     .child(Badge::new().child(format!("Онлайн: {}", online_peers_count))),
             )
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("btn-network-copy-ticket")
-                            .outline()
-                            .small()
-                            .icon(IconName::Copy)
-                            .label("Скопировать тикет")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.dispatch(Intent::CopyTicket, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("btn-network-add-peer")
-                            .primary()
-                            .small()
-                            .icon(IconName::UserPlus)
-                            .label("Подключить узел")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_add_contact(window, cx);
-                            })),
-                    ),
+                h_flex().gap_2().child(
+                    Button::new("btn-network-add-peer")
+                        .primary()
+                        .small()
+                        .icon(IconName::UserPlus)
+                        .label("Подключить узел")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_add_contact(window, cx);
+                        })),
+                ),
             );
 
         // Node Info Card

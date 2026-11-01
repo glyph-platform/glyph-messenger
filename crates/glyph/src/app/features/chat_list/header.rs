@@ -11,34 +11,42 @@ impl SidebarFeature {
     pub fn render_sidebar_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_contacts = self.state.active_tab == SidebarTab::Contacts;
         let app = cx.entity().clone();
-        let add_button = Button::new("sidebar-add")
-            .outline()
-            .small()
-            .pill()
-            .icon(IconName::Plus)
-            .tooltip(if is_contacts {
-                "Добавить контакт…"
-            } else {
-                "Новая беседа…"
-            })
-            .dropdown_menu(move |menu, _, _| {
-                let contact_app = app.clone();
-                let group_app = app.clone();
-                menu.item(
-                    PopupMenuItem::new("Добавить контакт…").icon(IconName::UserPlus).on_click(
-                        move |_, _, cx| {
-                            contact_app.update(cx, |_, cx| cx.emit(SidebarOutput::OpenAddContact));
-                        },
-                    ),
-                )
-                .item(
-                    PopupMenuItem::new("Создать группу…").icon(IconName::Users).on_click(
-                        move |_, _, cx| {
-                            group_app.update(cx, |_, cx| cx.emit(SidebarOutput::OpenNewGroup));
-                        },
-                    ),
-                )
-            });
+        let add_button = if is_contacts {
+            Button::new("sidebar-add")
+                .outline()
+                .small()
+                .pill()
+                .icon(IconName::Plus)
+                .tooltip("Приглашения")
+                .accessibility_label("Приглашения")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarOutput::ShowInvitation)))
+        } else {
+            Button::new("sidebar-add")
+                .outline()
+                .small()
+                .pill()
+                .icon(IconName::Plus)
+                .tooltip("Новая беседа…")
+                .dropdown_menu(move |menu, _, _| {
+                    let contact_app = app.clone();
+                    let group_app = app.clone();
+                    menu.item(
+                        PopupMenuItem::new("Добавить контакт…").icon(IconName::UserPlus).on_click(
+                            move |_, _, cx| {
+                                contact_app
+                                    .update(cx, |_, cx| cx.emit(SidebarOutput::OpenAddContact));
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new("Создать группу…").icon(IconName::Users).on_click(
+                            move |_, _, cx| {
+                                group_app.update(cx, |_, cx| cx.emit(SidebarOutput::OpenNewGroup));
+                            },
+                        ),
+                    )
+                })
+        };
 
         let nav_bar = self.render_sidebar_nav_bar(cx);
 

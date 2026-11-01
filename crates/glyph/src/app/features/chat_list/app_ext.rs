@@ -15,6 +15,19 @@ impl GlyphApp {
         cx: &mut Context<Self>,
     ) {
         match output {
+            SidebarOutput::ContactSelected(_) | SidebarOutput::ShowInvitation => {
+                let peer = match output {
+                    SidebarOutput::ContactSelected(id) => Some(*id),
+                    _ => None,
+                };
+                self.contacts_panel.show_invitation = peer.is_none();
+                self.store.sidebar.update(cx, |sidebar, cx| {
+                    sidebar.state.selected_contact = peer;
+                    cx.notify();
+                });
+                self.workspace_sidebar_open = false;
+                cx.notify();
+            }
             SidebarOutput::TabChanged(tab) => {
                 self.dispatch(Intent::SetSidebarTab(*tab), window, cx);
             }

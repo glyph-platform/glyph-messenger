@@ -71,7 +71,9 @@ impl GlyphApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let prefs = Preferences::global(cx);
-        let is_left = prefs.sidebar_side.is_left();
+        let contacts =
+            self.state().sidebar_tab == crate::app::features::chat_list::SidebarTab::Contacts;
+        let is_left = contacts || prefs.sidebar_side.is_left();
         let rem = window.rem_size();
         let available = (window.viewport_size().width
             - crate::app::shell::geometry::navigation_width(window, self.navigation_expanded))
@@ -81,7 +83,7 @@ impl GlyphApp {
         let sidebar_max = rem * 30.;
         let inspector_min = rem * 18.;
         let inspector_default = rem * 20.;
-        let has_inspector = !self.store.inspector_stack.is_empty();
+        let has_inspector = !contacts && !self.store.inspector_stack.is_empty();
         let dock_sidebar = !workspace_is_narrow(window) && !self.state().sidebar_collapsed;
         let dock_inspector = has_inspector
             && !workspace_is_narrow(window)
@@ -112,7 +114,11 @@ impl GlyphApp {
                 .bg(cx.theme().tokens.sidebar)
                 .child(self.store.sidebar.clone()),
         );
-        let conversation = self.render_conversation(window, cx);
+        let conversation = if contacts {
+            self.render_contacts_panel(cx)
+        } else {
+            self.render_conversation(window, cx)
+        };
         let conversation =
             workspace_pane("conversation-pane").bg(cx.theme().background).child(conversation);
         let mut inspector = has_inspector.then(|| {
@@ -609,6 +615,31 @@ mod tests {
         assert_eq!(control(cx, editor).focused(), Some(true));
         close_fixture(fixture, cx);
     }
+    #[gpui::test]
+    fn contacts_select_profile_and_open_invitations(cx: &mut TestAppContext) {
+        let (fixture, cx) = workspace(cx);
+        let peer = glyph_core::EndpointId::from(iroh::SecretKey::from_bytes(&[17; 32]).public());
+        cx.update(|_, cx| {
+            fixture.view.update(cx, |app, cx| {
+                app.store.state.contacts.push(ContactRecord::new(peer, "Ирина".into()));
+                app.store.state.ticket = "test-invitation".into();
+                app.sync_sidebar_state(cx);
+            })
+        });
+        click(cx, "navigation-rail-contacts");
+        click(cx, format!("contact-card-{peer}"));
+        assert!(control(cx, "contact-direct-chat").visible());
+        click(cx, "sidebar-add");
+        click(cx, "copy-contact-invitation");
+        cx.update(|_, cx| {
+            assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("test-invitation"))
+        });
+        assert!(control(cx, "accept-contact-invitation").visible());
+        click(cx, format!("contact-card-{peer}"));
+        assert!(control(cx, "contact-secret-chat").visible());
+        close_fixture(fixture, cx);
+    }
+
     #[gpui::test]
     fn professional_navigation_keeps_draft_and_opens_device_settings(cx: &mut TestAppContext) {
         let (fixture, cx) = workspace(cx);

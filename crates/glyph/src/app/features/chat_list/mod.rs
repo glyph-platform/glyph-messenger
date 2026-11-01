@@ -1,6 +1,7 @@
 pub mod app_ext;
 pub mod chat_item;
 pub mod contact_item;
+pub mod contacts;
 pub mod header;
 pub mod nav_bar;
 pub mod user_card;
@@ -51,6 +52,7 @@ pub struct SidebarState {
     pub contacts: Vec<ContactRecord>,
     pub online: HashSet<EndpointId>,
     pub media: HashMap<[u8; 32], PathBuf>,
+    pub selected_contact: Option<EndpointId>,
     pub active_chat_id: Option<ChatId>,
     pub display_name: String,
     pub user_status: UserStatus,
@@ -81,6 +83,8 @@ pub enum SidebarIntent {
 
 #[derive(Clone, Debug)]
 pub enum SidebarOutput {
+    ContactSelected(EndpointId),
+    ShowInvitation,
     TabChanged(SidebarTab),
     ChatSelected(ChatId),
     StartDirectChat(EndpointId),
@@ -370,7 +374,7 @@ impl Render for SidebarFeature {
                                             .icon(IconName::UserPlus)
                                             .label("Добавить контакт")
                                             .on_click(cx.listener(|_this, _, _, cx| {
-                                                cx.emit(SidebarOutput::OpenAddContact);
+                                                cx.emit(SidebarOutput::ShowInvitation);
                                             })),
                                     ),
                             )

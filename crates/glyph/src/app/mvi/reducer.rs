@@ -363,6 +363,7 @@ pub fn reduce(state: &mut AppState, intent: Intent) -> Vec<Effect> {
                 state.shared_media_session = phase;
             }
             AppEvent::ChatOpened(chat_id) => {
+                state.sidebar_tab = crate::app::features::chat_list::SidebarTab::Chats;
                 state.active = Some(chat_id);
                 state.messages.clear();
             }

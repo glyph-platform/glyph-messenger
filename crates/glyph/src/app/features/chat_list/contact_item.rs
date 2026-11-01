@@ -89,6 +89,9 @@ impl SidebarFeature {
             .child(
                 Button::new(format!("contact-card-{}", peer))
                     .ghost()
+                    .when(self.state.selected_contact == Some(peer), |button| {
+                        button.bg(cx.theme().accent)
+                    })
                     .accessibility_label(name.clone())
                     .w_full()
                     .h_auto()
@@ -101,7 +104,7 @@ impl SidebarFeature {
                     .border_1()
                     .border_color(cx.theme().border)
                     .on_click(cx.listener(move |_this, _, _, cx| {
-                        cx.emit(SidebarOutput::StartDirectChat(peer));
+                        cx.emit(SidebarOutput::ContactSelected(peer));
                     }))
                     .child(
                         lawn_ui::Avatar::new()
