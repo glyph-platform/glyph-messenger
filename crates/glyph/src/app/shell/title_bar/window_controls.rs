@@ -42,7 +42,9 @@ impl GlyphApp {
             .child(btn_forward)
             .into_any_element()
     }
+}
 
+impl crate::root_layout::RootLayout {
     /// Renders standard OS window controls (Min, Max, Close / macOS traffic lights),
     /// strictly isolated from application navigation.
     pub fn render_window_controls(
@@ -66,12 +68,8 @@ impl GlyphApp {
                 .cursor_default()
                 .hover(|s| s.opacity(0.8))
                 .tooltip(|window, cx| Tooltip::new("Закрыть").build(window, cx))
-                .on_click(cx.listener(|this, _, window, _| {
-                    if this.has_tray() {
-                        crate::app::hide_window(window);
-                    } else {
-                        window.minimize_window();
-                    }
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close(window, cx);
                 }));
 
             let min_btn = div()
@@ -179,12 +177,8 @@ impl GlyphApp {
                 .active(|s| s.bg(cx.theme().danger_active))
                 .tooltip(|window, cx| Tooltip::new("Закрыть").build(window, cx))
                 .when(is_windows, |this| this.window_control_area(WindowControlArea::Close))
-                .on_click(cx.listener(|this, _, window, _| {
-                    if this.has_tray() {
-                        crate::app::hide_window(window);
-                    } else {
-                        window.minimize_window();
-                    }
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close(window, cx);
                 }))
                 .child(Icon::new(IconName::WindowClose).xsmall());
 

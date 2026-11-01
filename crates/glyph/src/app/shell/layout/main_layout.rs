@@ -398,7 +398,9 @@ mod tests {
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| GlyphApp::new(commands, queries, window, cx));
             app = Some(view.clone());
-            Root::new(view, window, cx)
+            let layout = cx.new(crate::root_layout::RootLayout::new);
+            layout.update(cx, |layout, cx| layout.enter_home(view, cx));
+            Root::new(layout, window, cx)
         });
         cx.simulate_resize(size(px(1100.), px(720.)));
         render_frame(cx);

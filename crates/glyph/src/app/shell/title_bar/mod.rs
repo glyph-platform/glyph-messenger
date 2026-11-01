@@ -13,9 +13,9 @@ use gpui::{
 use lawn_ui::base::InteractiveElementExt;
 use lawn_ui::{ActiveTheme, StyledExt, h_flex};
 
-use crate::app::state::GlyphApp;
+use crate::root_layout::RootLayout;
 
-impl GlyphApp {
+impl RootLayout {
     pub fn render_title_bar(
         &self,
         window: &mut Window,
@@ -25,24 +25,25 @@ impl GlyphApp {
         let is_macos_style = prefs.window_controls_style.is_macos();
         let is_windows = cfg!(target_os = "windows");
 
-        let active_title = match self.state().current_page {
-            crate::app::routes::AppPage::Chats => self
-                .active_chat()
-                .map(|c| c.title.strip_prefix("🔒 ").unwrap_or(&c.title).to_string()),
-            crate::app::routes::AppPage::Network => Some("P2P Сеть".to_string()),
-            crate::app::routes::AppPage::Vault => Some("Медиатека".to_string()),
-            crate::app::routes::AppPage::Calls => Some("Звонки".to_string()),
-            crate::app::routes::AppPage::Settings => Some("Настройки".to_string()),
-        };
-
-        // 1. Navigation controls (Back, Forward)
-        let nav_controls = self.render_nav_controls(window, cx);
-
-        // 2. Sync Status Capsule
-        let sync_capsule = self.render_sync_capsule(cx);
-
-        // 3. Updater badge
-        let update_badge = self.render_updater_badge(cx);
+        let home = self.home(cx);
+        let active_title = home.as_ref().and_then(|home| {
+            let app = home.read(cx);
+            match app.state().current_page {
+                crate::app::routes::AppPage::Chats => app
+                    .active_chat()
+                    .map(|c| c.title.strip_prefix("🔒 ").unwrap_or(&c.title).to_string()),
+                crate::app::routes::AppPage::Network => Some("P2P Сеть".to_string()),
+                crate::app::routes::AppPage::Vault => Some("Медиатека".to_string()),
+                crate::app::routes::AppPage::Calls => Some("Звонки".to_string()),
+                crate::app::routes::AppPage::Settings => Some("Настройки".to_string()),
+            }
+        });
+        let nav_controls = home
+            .as_ref()
+            .map(|home| home.update(cx, |app, cx| app.render_nav_controls(window, cx)));
+        let sync_capsule = home.as_ref().map(|home| home.read(cx).render_sync_capsule(cx));
+        let update_badge =
+            home.as_ref().map(|home| home.update(cx, |app, cx| app.render_updater_badge(cx)));
 
         // 4. Brand element
         let brand_element =
@@ -67,9 +68,9 @@ impl GlyphApp {
                 .child(window_controls)
                 .child(lawn_ui::separator::Separator::vertical().h_3())
                 .child(brand_element)
-                .child(nav_controls);
+                .children(nav_controls);
         } else {
-            left_area = left_area.child(brand_element).child(nav_controls);
+            left_area = left_area.child(brand_element).children(nav_controls);
         }
 
         // Center area: window drag region + centered active title
@@ -106,8 +107,8 @@ impl GlyphApp {
             .items_center()
             .pr_3()
             .gap_2()
-            .child(sync_capsule)
-            .child(update_badge);
+            .children(sync_capsule)
+            .children(update_badge);
 
         if !is_macos_style {
             let window_controls = self.render_window_controls(window, cx);
@@ -117,6 +118,8 @@ impl GlyphApp {
         // Top title bar container
         h_flex()
             .id("app-title-bar")
+            .debug_selector(|| "app-title-bar".into())
+            .flex_shrink_0()
             .w_full()
             .h(gpui::rems(32. / 14.))
             .items_center()

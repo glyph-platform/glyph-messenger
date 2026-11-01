@@ -21,10 +21,10 @@ pub use status::*;
 
 use glyph_core::Session;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    Styled, Window, WindowBounds, WindowOptions, div, prelude::*, px,
+    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
+    div, prelude::*,
 };
-use lawn_ui::{ActiveTheme, Root, TitleBar, WindowExt, v_flex};
+use lawn_ui::{ActiveTheme, WindowExt, v_flex};
 use tray_item::{IconSource, TrayItem};
 
 pub fn hide_window(window: &Window) {
@@ -76,7 +76,7 @@ pub fn restore_window(window: &mut Window) {
     window.activate_window();
 }
 
-pub fn start(cx: &mut App, session: Session) -> AnyWindowHandle {
+pub fn start_home(window: &mut Window, cx: &mut App, session: Session) -> Entity<GlyphApp> {
     register_keybindings(cx);
 
     let (tray_tx, tray_rx) = async_channel::unbounded::<TrayAction>();
@@ -103,49 +103,25 @@ pub fn start(cx: &mut App, session: Session) -> AnyWindowHandle {
         });
     }
 
-    let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
     let events = session.events.clone();
     let video_frames = session.video_frames.clone();
     let commands = session.commands();
     cx.set_global(crate::app::actions::SessionCommands(commands.clone()));
     let tray_commands = commands.clone();
-    let window_handle = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(gpui::size(px(720.), px(500.))),
-                ..TitleBar::window_options()
-            },
-            |window, cx| {
-                window.set_window_title("Glyph");
-                let has_tray = tray.is_some();
-                window.on_window_should_close(cx, move |window, _| {
-                    if has_tray {
-                        hide_window(window);
-                    } else {
-                        window.minimize_window();
-                    }
-                    false
-                });
-                let queries = session.queries();
-                let view = cx.new(|cx| {
-                    crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
-                    let mut app = GlyphApp::new(commands, queries, window, cx);
-                    app.subscribe_events(events, cx);
-                    app.subscribe_video_frames(video_frames, cx);
-                    app.set_tray(tray);
-                    if crate::prefs::Preferences::global(cx).check_updates_on_startup {
-                        crate::updater::trigger_check(window, cx);
-                    }
-                    window.activate_window();
-                    app
-                });
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        )
-        .unwrap();
-
-    let any_window: AnyWindowHandle = window_handle.into();
+    let queries = session.queries();
+    let view = cx.new(|cx| {
+        crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
+        let mut app = GlyphApp::new(commands, queries, window, cx);
+        app.subscribe_events(events, cx);
+        app.subscribe_video_frames(video_frames, cx);
+        app.set_tray(tray);
+        if crate::prefs::Preferences::global(cx).check_updates_on_startup {
+            crate::updater::trigger_check(window, cx);
+        }
+        window.activate_window();
+        app
+    });
+    let any_window = window.window_handle();
     cx.spawn(async move |cx| {
         while let Ok(action) = tray_rx.recv().await {
             match action {
@@ -169,7 +145,7 @@ pub fn start(cx: &mut App, session: Session) -> AnyWindowHandle {
     .detach();
 
     cx.activate(true);
-    any_window
+    view
 }
 
 impl Render for GlyphApp {
@@ -273,7 +249,6 @@ impl Render for GlyphApp {
             .on_action(cx.listener(|this, _: &NavigateForward, window, cx| {
                 this.dispatch(Intent::NavigateForward, window, cx);
             }))
-            .child(self.render_title_bar(window, cx))
             .child(
                 lawn_ui::h_flex()
                     .size_full()

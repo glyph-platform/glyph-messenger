@@ -1,6 +1,7 @@
 mod app;
 mod call_window;
 mod prefs;
+mod root_layout;
 mod splash;
 pub mod updater;
 
@@ -151,7 +152,7 @@ fn main() {
     lawn_ui::application().with_assets(GlyphAssets).run(|cx| {
         lawn_ui::init(cx);
         lawn_ui::Theme::sync_system_appearance(None, cx);
-        splash::start(cx);
+        root_layout::start(cx);
     });
 }
 
@@ -293,28 +294,4 @@ impl gpui::Render for StartupErrorView {
                     )),
             )
     }
-}
-
-fn show_startup_error(cx: &mut gpui::App, err: glyph_core::CoreError) {
-    use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
-    let is_already_running = err.is_already_running();
-    let err_str = err.to_string();
-    let bounds = Bounds::centered(None, size(px(480.), px(260.)), cx);
-    let _ = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(400.), px(220.))),
-            ..lawn_ui::TitleBar::window_options()
-        },
-        |window, cx| {
-            crate::prefs::Preferences::global(cx).clone().apply(Some(window), cx);
-            window.on_window_should_close(cx, |_, cx| {
-                cx.quit();
-                true
-            });
-            let view = cx.new(|_| StartupErrorView { err: err_str, is_already_running });
-            window.activate_window();
-            cx.new(|cx| lawn_ui::Root::new(view, window, cx))
-        },
-    );
 }

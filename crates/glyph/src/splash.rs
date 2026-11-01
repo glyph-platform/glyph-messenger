@@ -2,11 +2,10 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyWindowHandle, App, AppContext, Bounds, Context, FontWeight, Global,
-    InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, WindowBounds,
-    WindowOptions, div, px, rems, size,
+    Animation, AnimationExt, AnyWindowHandle, App, Context, FontWeight, Global, InteractiveElement,
+    IntoElement, ParentElement, Render, Styled, Window, div, rems,
 };
-use lawn_ui::{ActiveTheme, Root, v_flex};
+use lawn_ui::{ActiveTheme, v_flex};
 
 use crate::prefs::Preferences;
 
@@ -22,9 +21,9 @@ impl Drop for NetworkRuntime {
     }
 }
 
-struct Splash;
+pub(crate) struct SplashScreen;
 
-impl Render for Splash {
+impl Render for SplashScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         // FigCraft's 960×640 composition, expressed relative to the 14px base
@@ -124,34 +123,11 @@ impl Render for Splash {
     }
 }
 
-pub fn start(cx: &mut App) {
-    // Only UI prerequisites precede the first window; no disk or network work.
-    let bounds = Bounds::centered(None, size(px(960.), px(640.)), cx);
-    let splash = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(480.), px(600.))),
-            ..WindowOptions::default()
-        },
-        |window, cx| {
-            window.set_window_title("Glyph");
-            window.on_window_should_close(cx, |_, cx| {
-                cx.quit();
-                true
-            });
-            let view = cx.new(|_| Splash);
-            // Start after the window has entered its frame lifecycle.
-            window.on_next_frame(|window, cx| bootstrap(window.window_handle(), cx));
-            cx.new(|cx| Root::new(view, window, cx))
-        },
-    );
-    if let Err(err) = splash {
-        tracing::error!("failed to open splash: {err:#}");
-        cx.quit();
-    }
-}
-
-fn bootstrap(splash: AnyWindowHandle, cx: &mut App) {
+pub fn bootstrap(
+    layout: gpui::Entity<crate::root_layout::RootLayout>,
+    handle: AnyWindowHandle,
+    cx: &mut App,
+) {
     let preferences = cx.background_executor().spawn(async { Preferences::load() });
     cx.spawn(async move |cx| {
         let preferences = preferences.await;
@@ -174,30 +150,26 @@ fn bootstrap(splash: AnyWindowHandle, cx: &mut App) {
             Ok::<_, glyph_core::CoreError>((NetworkRuntime(Some(runtime)), session))
         });
         let result = startup.await;
-        cx.update(|cx| {
-            match result {
-                Ok((runtime, session)) => {
-                    crate::updater::init(runtime.0.as_ref().unwrap().handle().clone());
-                    cx.set_global(runtime);
-                    let main = crate::app::start(cx, session);
-                    let _ = main.update(cx, |_, window, _| {
-                        window.on_next_frame(move |_, cx| {
-                            let _ = splash.update(cx, |_, window, _| window.remove_window());
-                        });
-                    });
+        cx.update(|cx| match result {
+            Ok((runtime, session)) => {
+                crate::updater::init(runtime.0.as_ref().unwrap().handle().clone());
+                cx.set_global(runtime);
+                let _ = handle.update(cx, |_, window, cx| {
+                    let home = crate::app::start_home(window, cx, session);
+                    layout.update(cx, |layout, cx| layout.enter_home(home, cx));
+                });
+            }
+            Err(err) => {
+                tracing::error!("failed to start session: {err:#}");
+                if err.is_already_running() && crate::try_activate_existing_window() {
+                    cx.quit();
                     return;
                 }
-                Err(err) => {
-                    tracing::error!("failed to start session: {err:#}");
-                    if err.is_already_running() && crate::try_activate_existing_window() {
-                        cx.quit();
-                        return;
-                    }
-                    crate::show_startup_error(cx, err);
-                }
+                let _ = handle.update(cx, |_, window, cx| {
+                    Preferences::global(cx).clone().apply(Some(window), cx);
+                    layout.update(cx, |layout, cx| layout.show_error(err, cx));
+                });
             }
-            // Keep the splash until the replacement window exists.
-            let _ = splash.update(cx, |_, window, _| window.remove_window());
         });
     })
     .detach();
@@ -206,7 +178,8 @@ fn bootstrap(splash: AnyWindowHandle, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{AppContext, TestAppContext, px, size};
+    use lawn_ui::Root;
 
     #[gpui::test]
     fn splash_stays_centered_and_readable_across_themes_and_zoom(cx: &mut TestAppContext) {
@@ -215,7 +188,7 @@ mod tests {
             cx.set_reduce_motion(true);
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|_| Splash);
+            let view = cx.new(|_| SplashScreen);
             Root::new(view, window, cx)
         });
         for mode in [lawn_ui::ThemeMode::Light, lawn_ui::ThemeMode::Dark] {
