@@ -1,5 +1,9 @@
+use ffmpeg_next::format::Pixel;
+
 /// Cross-platform Screen Capture source with synthetic fallback.
 pub struct ScreenCaptureSource {
+    #[cfg(target_os = "windows")]
+    surface: Option<windows_capture::Surface>,
     width: usize,
     height: usize,
     synthetic_phase: u32,
@@ -7,139 +11,41 @@ pub struct ScreenCaptureSource {
 
 impl ScreenCaptureSource {
     pub fn new(width: usize, height: usize) -> Self {
-        Self { width, height, synthetic_phase: 0 }
+        Self {
+            width,
+            height,
+            synthetic_phase: 0,
+            #[cfg(target_os = "windows")]
+            surface: None,
+        }
     }
 
     /// Read next captured screen frame as RGBA bytes.
     pub fn next_frame(&mut self) -> Vec<u8> {
-        #[cfg(target_os = "windows")]
-        {
-            if let Some(frame) = self.capture_windows_screen() {
-                return frame;
+        self.with_frame(|pixels, format| {
+            let mut rgba = pixels.to_vec();
+            if format == Pixel::BGRZ {
+                for pixel in rgba.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                    pixel[3] = 255;
+                }
             }
-        }
-
-        self.synthetic_frame()
+            rgba
+        })
     }
 
-    #[cfg(target_os = "windows")]
-    fn capture_windows_screen(&mut self) -> Option<Vec<u8>> {
-        use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::Graphics::Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap,
-            CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HALFTONE,
-            HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
-        };
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CURSOR_SHOWING, CURSORINFO, DrawIcon, GetCursorInfo, GetSystemMetrics, SM_CXSCREEN,
-            SM_CYSCREEN,
-        };
-
-        unsafe {
-            let hdc_screen = GetDC(0 as HWND);
-            if hdc_screen == 0 {
-                return None;
+    pub(crate) fn with_frame<T>(&mut self, consume: impl FnOnce(&mut [u8], Pixel) -> T) -> T {
+        #[cfg(target_os = "windows")]
+        {
+            if self.surface.is_none() {
+                self.surface = windows_capture::Surface::new(self.width, self.height);
             }
-
-            let screen_w = GetSystemMetrics(SM_CXSCREEN);
-            let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            if screen_w <= 0 || screen_h <= 0 {
-                ReleaseDC(0 as HWND, hdc_screen);
-                return None;
+            if let Some(pixels) = self.surface.as_mut().and_then(|surface| surface.capture()) {
+                return consume(pixels, Pixel::BGRZ);
             }
-
-            let hdc_mem = CreateCompatibleDC(hdc_screen);
-            if hdc_mem == 0 {
-                ReleaseDC(0 as HWND, hdc_screen);
-                return None;
-            }
-
-            let target_w = self.width as i32;
-            let target_h = self.height as i32;
-
-            let hbitmap = CreateCompatibleBitmap(hdc_screen, target_w, target_h);
-            if hbitmap == 0 {
-                DeleteDC(hdc_mem);
-                ReleaseDC(0 as HWND, hdc_screen);
-                return None;
-            }
-
-            let old_bmp = SelectObject(hdc_mem, hbitmap as HGDIOBJ);
-
-            // Blit screen to memory DC (scaled if target differs from screen)
-            if screen_w == target_w && screen_h == target_h {
-                BitBlt(hdc_mem, 0, 0, target_w, target_h, hdc_screen, 0, 0, SRCCOPY);
-            } else {
-                SetStretchBltMode(hdc_mem, HALFTONE);
-                StretchBlt(
-                    hdc_mem, 0, 0, target_w, target_h, hdc_screen, 0, 0, screen_w, screen_h,
-                    SRCCOPY,
-                );
-            }
-
-            // Draw cursor on the captured surface if visible
-            let mut ci: CURSORINFO = std::mem::zeroed();
-            ci.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
-            if GetCursorInfo(&mut ci) != 0 && (ci.flags & CURSOR_SHOWING) != 0 && ci.hCursor != 0 {
-                let cursor_x = (ci.ptScreenPos.x as i64 * target_w as i64 / screen_w as i64) as i32;
-                let cursor_y = (ci.ptScreenPos.y as i64 * target_h as i64 / screen_h as i64) as i32;
-                DrawIcon(hdc_mem, cursor_x, cursor_y, ci.hCursor);
-            }
-
-            let mut bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: target_w,
-                    biHeight: -target_h, // Negative for top-down DIB
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB,
-                    biSizeImage: 0,
-                    biXPelsPerMeter: 0,
-                    biYPelsPerMeter: 0,
-                    biClrUsed: 0,
-                    biClrImportant: 0,
-                },
-                bmiColors: [windows_sys::Win32::Graphics::Gdi::RGBQUAD {
-                    rgbBlue: 0,
-                    rgbGreen: 0,
-                    rgbRed: 0,
-                    rgbReserved: 0,
-                }],
-            };
-
-            let mut buf = vec![0u8; self.width * self.height * 4];
-            let lines = GetDIBits(
-                hdc_mem,
-                hbitmap,
-                0,
-                self.height as u32,
-                buf.as_mut_ptr() as *mut _,
-                &mut bmi,
-                DIB_RGB_COLORS,
-            );
-
-            // Clean up GDI objects
-            SelectObject(hdc_mem, old_bmp);
-            DeleteObject(hbitmap as HGDIOBJ);
-            DeleteDC(hdc_mem);
-            ReleaseDC(0 as HWND, hdc_screen);
-
-            if lines == 0 {
-                return None;
-            }
-
-            // Convert BGRA (Windows DIB format) to RGBA
-            for pixel in buf.as_chunks_mut::<4>().0 {
-                let b = pixel[0];
-                let r = pixel[2];
-                pixel[0] = r;
-                pixel[2] = b;
-                pixel[3] = 255;
-            }
-
-            Some(buf)
+            self.surface = None;
         }
+        consume(&mut self.synthetic_frame(), Pixel::RGBA)
     }
 
     /// Synthetic simulated desktop screen fallback when native capture is unavailable.
@@ -231,5 +137,120 @@ mod tests {
         assert_eq!(frame2.len(), 320 * 240 * 4);
         // Animated phase should cause frames to differ
         assert_ne!(frame1, frame2);
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows_capture {
+    use std::ptr::NonNull;
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CURSOR_SHOWING, CURSORINFO, DrawIcon, GetCursorInfo, GetSystemMetrics, SM_CXSCREEN,
+        SM_CYSCREEN,
+    };
+
+    pub(super) struct Surface {
+        dc: HDC,
+        bitmap: HBITMAP,
+        previous: HGDIOBJ,
+        pixels: NonNull<u8>,
+        width: i32,
+        height: i32,
+        len: usize,
+    }
+
+    impl Surface {
+        pub(super) fn new(width: usize, height: usize) -> Option<Self> {
+            let len = width.checked_mul(height)?.checked_mul(4)?;
+            if len == 0 || len > isize::MAX as usize {
+                return None;
+            }
+            let width = i32::try_from(width).ok()?;
+            let height = i32::try_from(height).ok()?;
+            unsafe {
+                let mut info: BITMAPINFO = std::mem::zeroed();
+                info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                info.bmiHeader.biWidth = width;
+                info.bmiHeader.biHeight = -height;
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                info.bmiHeader.biCompression = BI_RGB;
+                let dc = CreateCompatibleDC(0);
+                if dc == 0 {
+                    return None;
+                }
+                let mut bits = std::ptr::null_mut();
+                let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, 0, 0);
+                if bitmap == 0 || bits.is_null() {
+                    DeleteObject(bitmap);
+                    DeleteDC(dc);
+                    return None;
+                }
+                let previous = SelectObject(dc, bitmap);
+                if previous == 0 || previous == -1 {
+                    DeleteObject(bitmap);
+                    DeleteDC(dc);
+                    return None;
+                }
+                SetStretchBltMode(dc, HALFTONE);
+                Some(Self {
+                    dc,
+                    bitmap,
+                    previous,
+                    pixels: NonNull::new_unchecked(bits.cast()),
+                    width,
+                    height,
+                    len,
+                })
+            }
+        }
+
+        pub(super) fn capture(&mut self) -> Option<&mut [u8]> {
+            unsafe {
+                let w = GetSystemMetrics(SM_CXSCREEN);
+                let h = GetSystemMetrics(SM_CYSCREEN);
+                if w <= 0 || h <= 0 {
+                    return None;
+                }
+                let screen = GetDC(0);
+                if screen == 0 {
+                    return None;
+                }
+                let copied = if (w, h) == (self.width, self.height) {
+                    BitBlt(self.dc, 0, 0, w, h, screen, 0, 0, SRCCOPY)
+                } else {
+                    StretchBlt(self.dc, 0, 0, self.width, self.height, screen, 0, 0, w, h, SRCCOPY)
+                };
+                let mut cursor: CURSORINFO = std::mem::zeroed();
+                cursor.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
+                if copied != 0
+                    && GetCursorInfo(&mut cursor) != 0
+                    && cursor.flags & CURSOR_SHOWING != 0
+                    && cursor.hCursor != 0
+                {
+                    let x = cursor.ptScreenPos.x as i64 * self.width as i64 / w as i64;
+                    let y = cursor.ptScreenPos.y as i64 * self.height as i64 / h as i64;
+                    DrawIcon(self.dc, x as i32, y as i32, cursor.hCursor);
+                }
+                let flushed = GdiFlush();
+                ReleaseDC(0, screen);
+                if copied == 0 || flushed == 0 {
+                    return None;
+                }
+                // The top-down 32-bit DIB has tightly packed rows. GDI has finished
+                // drawing and the exclusive borrow prevents reuse while pixels are read.
+                Some(std::slice::from_raw_parts_mut(self.pixels.as_ptr(), self.len))
+            }
+        }
+    }
+
+    impl Drop for Surface {
+        fn drop(&mut self) {
+            unsafe {
+                SelectObject(self.dc, self.previous);
+                DeleteObject(self.bitmap);
+                DeleteDC(self.dc);
+            }
+        }
     }
 }

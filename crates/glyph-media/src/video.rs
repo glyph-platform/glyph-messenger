@@ -101,7 +101,7 @@ pub struct VideoEncoder {
     height: usize,
     encoder_name: String,
     encoder: ffmpeg_next::codec::encoder::video::Encoder,
-    rgba_scaler: SwsContext,
+    input_scaler: SwsContext,
     seq: u32,
     pts: i64,
     force_keyframe: bool,
@@ -147,7 +147,7 @@ impl VideoEncoder {
             }
         };
 
-        let rgba_scaler = SwsContext::get(
+        let input_scaler = SwsContext::get(
             Pixel::RGBA,
             width as u32,
             height as u32,
@@ -163,7 +163,7 @@ impl VideoEncoder {
             height,
             encoder_name,
             encoder,
-            rgba_scaler,
+            input_scaler,
             seq: 0,
             pts: 0,
             force_keyframe: true,
@@ -177,19 +177,40 @@ impl VideoEncoder {
 
     /// Encode an RGBA buffer (width * height * 4) into an H.264 packet.
     pub fn encode_rgba(&mut self, rgba: &[u8]) -> Result<Option<EncodedVideoPacket>, String> {
-        let mut rgba_frame = VideoFrame::new(Pixel::RGBA, self.width as u32, self.height as u32);
-        let stride = rgba_frame.stride(0);
+        self.encode_pixels(rgba, Pixel::RGBA)
+    }
+
+    fn encode_pixels(
+        &mut self,
+        pixels: &[u8],
+        format: Pixel,
+    ) -> Result<Option<EncodedVideoPacket>, String> {
+        if self.input_scaler.input().format != format {
+            let output = *self.input_scaler.output();
+            self.input_scaler = SwsContext::get(
+                format,
+                self.width as u32,
+                self.height as u32,
+                output.format,
+                output.width,
+                output.height,
+                SwsFlags::BILINEAR,
+            )
+            .map_err(|e| format!("Failed to switch encoder input format: {e:?}"))?;
+        }
+        let mut input_frame = VideoFrame::new(format, self.width as u32, self.height as u32);
+        let stride = input_frame.stride(0);
         let row_bytes = self.width * 4;
-        let data = rgba_frame.data_mut(0);
-        let copy_len = rgba.len().min(data.len());
+        let data = input_frame.data_mut(0);
+        let copy_len = pixels.len().min(data.len());
         if stride == row_bytes {
-            data[..copy_len].copy_from_slice(&rgba[..copy_len]);
+            data[..copy_len].copy_from_slice(&pixels[..copy_len]);
         } else {
             for y in 0..self.height {
                 let src_start = y * row_bytes;
                 let src_end = src_start + row_bytes;
-                if src_end <= rgba.len() {
-                    let src = &rgba[src_start..src_end];
+                if src_end <= pixels.len() {
+                    let src = &pixels[src_start..src_end];
                     let dst = &mut data[y * stride..y * stride + row_bytes];
                     dst.copy_from_slice(src);
                 }
@@ -197,8 +218,8 @@ impl VideoEncoder {
         }
 
         let mut enc_frame = VideoFrame::empty();
-        self.rgba_scaler
-            .run(&rgba_frame, &mut enc_frame)
+        self.input_scaler
+            .run(&input_frame, &mut enc_frame)
             .map_err(|e| format!("scaler run error: {e:?}"))?;
 
         enc_frame.set_pts(Some(self.pts));
@@ -830,6 +851,17 @@ pub fn composite_camera_overlay(
     height: usize,
     position: ScreenCameraPosition,
 ) {
+    composite_overlay(screen, camera, width, height, position, Pixel::RGBA);
+}
+
+fn composite_overlay(
+    screen: &mut [u8],
+    camera: &[u8],
+    width: usize,
+    height: usize,
+    position: ScreenCameraPosition,
+    format: Pixel,
+) {
     if screen.len() < width.saturating_mul(height).saturating_mul(4)
         || camera.len() < width.saturating_mul(height).saturating_mul(4)
         || width < 8
@@ -872,6 +904,9 @@ pub fn composite_camera_overlay(
             let source_y = y * height / overlay_h;
             let source = (source_y * width + source_x) * 4;
             screen[target..target + 4].copy_from_slice(&camera[source..source + 4]);
+            if format == Pixel::BGRZ {
+                screen.swap(target, target + 2);
+            }
         }
     }
 }
@@ -948,31 +983,33 @@ pub fn spawn_video_pipeline(
                 encoder.request_keyframe();
             }
 
-            let rgba = match current_source {
+            let result = match current_source {
                 VideoSourceType::Camera => {
-                    camera.get_or_insert_with(|| CameraSource::new(width, height)).next_frame()
+                    let frame =
+                        camera.get_or_insert_with(|| CameraSource::new(width, height)).next_frame();
+                    encoder.encode_rgba(&frame)
                 }
-                VideoSourceType::Screen => {
-                    let mut frame = screen.next_frame();
+                VideoSourceType::Screen => screen.with_frame(|frame, format| {
                     if camera_overlay.load(Ordering::Relaxed)
                         && camera_enabled.load(Ordering::Relaxed)
                     {
                         let camera_frame = camera
                             .get_or_insert_with(|| CameraSource::new(width, height))
                             .next_frame();
-                        composite_camera_overlay(
-                            &mut frame,
+                        composite_overlay(
+                            frame,
                             &camera_frame,
                             width,
                             height,
                             *camera_position.read(),
+                            format,
                         );
                     }
-                    frame
-                }
+                    encoder.encode_pixels(frame, format)
+                }),
             };
 
-            match encoder.encode_rgba(&rgba) {
+            match result {
                 Ok(Some(packet)) => {
                     let _ = capture_tx.send(packet);
                 }
@@ -996,6 +1033,19 @@ pub fn spawn_video_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_overlay_preserves_colors_in_both_screen_formats() {
+        let camera = [231, 45, 12, 255].repeat(32 * 32);
+        for (format, expected) in
+            [(Pixel::RGBA, [231, 45, 12, 255]), (Pixel::BGRZ, [12, 45, 231, 255])]
+        {
+            let mut screen = vec![0; camera.len()];
+            composite_overlay(&mut screen, &camera, 32, 32, ScreenCameraPosition::TopLeft, format);
+            let interior = (6 * 32 + 6) * 4;
+            assert_eq!(screen[interior..interior + 4], expected);
+        }
+    }
 
     #[test]
     fn test_ffmpeg_devices() {
