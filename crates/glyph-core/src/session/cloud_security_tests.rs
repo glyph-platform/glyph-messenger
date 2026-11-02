@@ -229,6 +229,51 @@ fn restart_delivery_storage(state: &mut RunState) {
 }
 
 #[tokio::test]
+async fn deleted_records_stay_deleted_after_restart_and_background_delivery() {
+    let (mut state, _, chat) = fixture().await;
+    let peer = chat.peer.unwrap();
+    upsert_online(&state, peer, "peer".into());
+    let message = MessageRecord {
+        id: MessageId::new(),
+        chat_id: chat.id,
+        sender: peer,
+        body: "old message".into(),
+        timestamp_ms: 1,
+        status: MessageStatus::Delivered,
+        outgoing: false,
+        attachments: vec![],
+    };
+    state.store.insert_message(&message).unwrap();
+    state.store.delete_contact(peer).unwrap();
+    state.store.delete_chat(chat.id).unwrap();
+    restart_delivery_storage(&mut state);
+
+    upsert_online(&state, peer, "updated profile".into());
+    assert!(state.store.get_contact(peer).unwrap().is_none());
+    apply_mls_plaintext(&mut state, peer, chat.id, Some(1), MlsPlaintext::Welcome).await.unwrap();
+    handle_incoming_chat(
+        &mut state,
+        peer,
+        chat.id,
+        message.id,
+        message.body,
+        vec![],
+        1,
+        false,
+        Some(2),
+    )
+    .await
+    .unwrap();
+    assert_eq!(state.store.get_sync_cursor(chat.id).unwrap(), 2);
+    assert!(state.store.get_chat(chat.id).unwrap().is_none());
+    assert!(state.store.get_message(chat.id, message.id).unwrap().is_none());
+
+    start_direct_chat(&mut state, peer).await.unwrap();
+    assert!(!state.store.is_deleted_chat(chat.id).unwrap());
+    assert!(state.store.messages(chat.id, 10).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn delivery_faults_restart_redelivery_and_sequence_gap() {
     for commit in [false, true] {
         let (mut state, receipts, chat) = fixture().await;

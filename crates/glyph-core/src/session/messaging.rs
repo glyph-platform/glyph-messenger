@@ -131,6 +131,17 @@ pub(super) async fn handle_incoming_chat(
     via_gossip: bool,
     cloud_seq: Option<u64>,
 ) -> Result<()> {
+    let me = state.identity.signer.endpoint_id();
+    if state.store.was_message_deleted_with_chat(message_id)?
+        || (chat_id != ChatId::direct(me, sender)
+            && chat_id != ChatId::secret(me, sender)
+            && state.store.is_deleted_chat(chat_id)?)
+    {
+        if let Some(seq) = cloud_seq {
+            state.store.advance_sync_cursor(chat_id, seq)?;
+        }
+        return Ok(());
+    }
     if let Some(existing) = state.store.find_message(message_id)? {
         if existing.chat_id != chat_id
             || existing.sender != sender
@@ -554,6 +565,7 @@ pub(super) async fn apply_mls_plaintext(
                 _ => {}
             }
         }
+        MlsPlaintext::Welcome if state.store.is_deleted_chat(chat_id)? => {}
         MlsPlaintext::Welcome => {
             let group = chat_id != ChatId::direct(state.identity.signer.endpoint_id(), sender)
                 && chat_id != ChatId::secret(state.identity.signer.endpoint_id(), sender);

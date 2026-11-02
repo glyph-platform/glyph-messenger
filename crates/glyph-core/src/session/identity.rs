@@ -29,6 +29,9 @@ pub(super) async fn add_contact(state: &mut RunState, ticket: InviteTicket) -> R
 }
 
 pub(super) fn upsert_online(state: &RunState, id: EndpointId, name: String) {
+    if !matches!(state.store.is_deleted_contact(id), Ok(false)) {
+        return;
+    }
     let mut contact = state
         .store
         .get_contact(id)

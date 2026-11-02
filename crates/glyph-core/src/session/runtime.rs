@@ -149,6 +149,9 @@ pub(super) async fn handle_net(state: &mut RunState, event: NetEvent) {
                 }
                 Payload::Invite { chat_id, title, bootstrap } => {
                     let me = state.identity.signer.endpoint_id();
+                    if !matches!(state.store.is_deleted_chat(chat_id), Ok(false)) {
+                        return;
+                    }
                     let mut members = bootstrap.clone();
                     if !members.contains(&me) {
                         members.push(me);

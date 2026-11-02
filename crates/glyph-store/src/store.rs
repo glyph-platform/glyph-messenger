@@ -9,6 +9,9 @@ use glyph_protocol::PresenceStatus;
 
 const CONTACTS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("contacts");
 const CHATS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("chats");
+const DELETED_CONTACTS: TableDefinition<&[u8], ()> = TableDefinition::new("deleted_contacts");
+const DELETED_CHATS: TableDefinition<&[u8], ()> = TableDefinition::new("deleted_chats");
+const DELETED_MESSAGES: TableDefinition<&[u8], ()> = TableDefinition::new("deleted_chat_messages");
 const MESSAGES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("messages");
 const MESSAGE_BY_ID: TableDefinition<&[u8; 16], &[u8]> = TableDefinition::new("message_by_id");
 const OUTBOX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("outbox");
@@ -65,7 +68,10 @@ impl Store {
         let tx = self.db.begin_write()?;
         {
             let _ = tx.open_table(CONTACTS)?;
+            let _ = tx.open_table(DELETED_CONTACTS)?;
             let _ = tx.open_table(CHATS)?;
+            let _ = tx.open_table(DELETED_CHATS)?;
+            let _ = tx.open_table(DELETED_MESSAGES)?;
             let messages = tx.open_table(MESSAGES)?;
             let mut by_id = tx.open_table(MESSAGE_BY_ID)?;
             let _ = tx.open_table(OUTBOX)?;
@@ -125,9 +131,15 @@ impl Store {
         self.set_profile(&profile)
     }
 
+    pub fn is_deleted_contact(&self, id: EndpointId) -> Result<bool> {
+        let tx = self.db.begin_read()?;
+        Ok(tx.open_table(DELETED_CONTACTS)?.get(id.as_bytes().as_slice())?.is_some())
+    }
+
     pub fn upsert_contact(&self, contact: &ContactRecord) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
+            tx.open_table(DELETED_CONTACTS)?.remove(contact.endpoint_id.as_bytes().as_slice())?;
             let mut table = tx.open_table(CONTACTS)?;
             let bytes = encode_contact(contact);
             table.insert(contact.endpoint_id.as_bytes().as_slice(), bytes.as_slice())?;
@@ -140,6 +152,7 @@ impl Store {
     pub fn delete_contact(&self, id: EndpointId) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
+            tx.open_table(DELETED_CONTACTS)?.insert(id.as_bytes().as_slice(), ())?;
             let mut table = tx.open_table(CONTACTS)?;
             table.remove(id.as_bytes().as_slice())?;
         }
@@ -192,9 +205,15 @@ impl Store {
         Ok(out)
     }
 
+    pub fn is_deleted_chat(&self, id: ChatId) -> Result<bool> {
+        let tx = self.db.begin_read()?;
+        Ok(tx.open_table(DELETED_CHATS)?.get(id.as_bytes().as_slice())?.is_some())
+    }
+
     pub fn upsert_chat(&self, chat: &ChatRecord) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
+            tx.open_table(DELETED_CHATS)?.remove(chat.id.as_bytes().as_slice())?;
             let mut table = tx.open_table(CHATS)?;
             let bytes = encode_chat(chat);
             table.insert(chat.id.as_bytes().as_slice(), bytes.as_slice())?;
@@ -558,9 +577,15 @@ impl Store {
         Ok(())
     }
 
+    pub fn was_message_deleted_with_chat(&self, id: MessageId) -> Result<bool> {
+        let tx = self.db.begin_read()?;
+        Ok(tx.open_table(DELETED_MESSAGES)?.get(id.0.as_slice())?.is_some())
+    }
+
     pub fn delete_chat(&self, chat_id: ChatId) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
+            tx.open_table(DELETED_CHATS)?.insert(chat_id.as_bytes().as_slice(), ())?;
             let mut chats = tx.open_table(CHATS)?;
             chats.remove(chat_id.as_bytes().as_slice())?;
 
@@ -580,10 +605,12 @@ impl Store {
                 keys_to_remove.push(k.value().to_vec());
             }
 
+            let mut deleted = tx.open_table(DELETED_MESSAGES)?;
             for key in keys_to_remove {
                 if key.len() >= 56 {
                     let mut id = [0u8; 16];
                     id.copy_from_slice(&key[40..56]);
+                    deleted.insert(id.as_slice(), ())?;
                     by_id.remove(&id)?;
                 }
                 messages.remove(key.as_slice())?;
