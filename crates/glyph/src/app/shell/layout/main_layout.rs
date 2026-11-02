@@ -691,6 +691,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn reset_requires_fresh_acknowledgement_each_time(cx: &mut TestAppContext) {
+        let (fixture, cx) = workspace(cx);
+        cx.update(|window, cx| {
+            fixture.view.update(cx, |app, cx| {
+                app.open_settings_page(crate::app::features::settings::PAGE_DATA, window, cx);
+            });
+        });
+        click(cx, "btn-open-clear-data-dialog");
+        assert_eq!(control(cx, "reset-confirm").disabled(), Some(true));
+        click(cx, "reset-acknowledgement");
+        assert_ne!(control(cx, "reset-confirm").disabled(), Some(true));
+        click(cx, "reset-cancel");
+        click(cx, "btn-open-clear-data-dialog");
+        assert_eq!(control(cx, "reset-confirm").disabled(), Some(true));
+        cx.simulate_keystrokes("escape");
+        render_frame(cx);
+        cx.update(|_, cx| assert!(fixture.view.read(cx).store.overlay.is_empty()));
+        close_fixture(fixture, cx);
+    }
+    #[gpui::test]
     fn rail_and_conversation_stay_inside_window_at_zoom(cx: &mut TestAppContext) {
         let (fixture, cx) = workspace(cx);
         for (width, font) in [(1440., 14.), (1100., 14.), (720., 14.), (1100., 18.)] {
