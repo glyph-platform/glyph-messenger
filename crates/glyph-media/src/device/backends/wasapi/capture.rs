@@ -53,6 +53,16 @@ enum CandFormat {
     Raw(*mut WAVEFORMATEX),
 }
 
+struct CaptureEvent(HANDLE);
+
+impl Drop for CaptureEvent {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 struct ActiveGuard(Arc<AtomicBool>);
 
 impl Drop for ActiveGuard {
@@ -381,7 +391,7 @@ impl WasapiCaptureStream {
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
                 candidates.push((
-                    "Standard IEEE float (auto-convert, 48kHz, buf 0)",
+                    "Standard IEEE float (auto-convert, buf 0)",
                     CandFormat::Std(create_standard_float_wave_format(config.sample_rate, target_channels)),
                     auto_flags,
                     0,
@@ -401,7 +411,7 @@ impl WasapiCaptureStream {
                     standard_mask
                 };
                 candidates.push((
-                    "Extensible IEEE float (native/direct mask, 48kHz, buf 0)",
+                    "Extensible IEEE float (native/direct mask, buf 0)",
                     CandFormat::Ext(create_float_wave_format_with_mask(
                         config.sample_rate,
                         target_channels,
@@ -414,7 +424,7 @@ impl WasapiCaptureStream {
 
                 // 3. Extensible IEEE float with standard speaker mask (0x04 mono / 0x03 stereo)
                 candidates.push((
-                    "Extensible IEEE float (standard speaker mask, 48kHz, buf 0)",
+                    "Extensible IEEE float (standard speaker mask, buf 0)",
                     CandFormat::Ext(create_float_wave_format_with_mask(
                         config.sample_rate,
                         target_channels,
@@ -459,9 +469,17 @@ impl WasapiCaptureStream {
                         200_000,
                         np.clone(),
                     ));
+                    // Fall back to timer-driven capture if the endpoint rejects event callbacks.
+                    candidates.push((
+                        "Device native mix format (timer-driven, 20ms buffer)",
+                        CandFormat::Raw(mix_format),
+                        0,
+                        200_000,
+                        np.clone(),
+                    ));
                 }
 
-                let mut chosen: Option<(IAudioClient, WasapiCaptureFormat)> = None;
+                let mut chosen: Option<(IAudioClient, WasapiCaptureFormat, bool)> = None;
                 let mut last_error = None;
 
                 for (idx, (desc, cand_fmt, flags, buf_duration, stream_fmt)) in
@@ -504,12 +522,12 @@ impl WasapiCaptureStream {
                     match res {
                         Ok(()) => {
                             debug!(candidate = desc, ?stream_fmt, "WASAPI capture initialized successfully");
-                            chosen = Some((client, stream_fmt));
+                            chosen = Some((client, stream_fmt, flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK != 0));
                             break;
                         }
                         Err(e) => {
                             debug!(candidate = desc, err = %e, "WASAPI capture candidate failed, trying next");
-                            last_error = Some(e);
+                            last_error = Some(format!("{desc}, {} Hz, {} ch, flags {stream_flags:#x}: {e}", stream_fmt.sample_rate, stream_fmt.channels));
                         }
                     }
                 }
@@ -518,11 +536,10 @@ impl WasapiCaptureStream {
                     CoTaskMemFree(Some(mix_format as *const _ as *const std::ffi::c_void));
                 }
 
-                let (client, actual_format) = match chosen {
+                let (client, actual_format, event_driven) = match chosen {
                     Some(pair) => pair,
                     None => {
                         let err_msg = last_error
-                            .map(|e| e.to_string())
                             .unwrap_or_else(|| "All WASAPI capture format candidates rejected".to_string());
                         let _ = init_tx.send(Err(MediaError::Other(format!(
                             "WASAPI IAudioClient::Initialize failed: {err_msg}"
@@ -531,32 +548,31 @@ impl WasapiCaptureStream {
                     }
                 };
 
-                let event: HANDLE = match unsafe { CreateEventW(None, false, false, None) } {
-                    Ok(h) => h,
-                    Err(err) => {
+                let event = if event_driven {
+                    let event = match unsafe { CreateEventW(None, false, false, None) } {
+                        Ok(h) => CaptureEvent(h),
+                        Err(err) => {
+                            let _ = init_tx.send(Err(MediaError::Other(format!(
+                                "Failed to create WASAPI event handle: {err}"
+                            ))));
+                            return;
+                        }
+                    };
+
+                    if let Err(err) = unsafe { client.SetEventHandle(event.0) } {
                         let _ = init_tx.send(Err(MediaError::Other(format!(
-                            "Failed to create WASAPI event handle: {err}"
+                            "WASAPI IAudioClient::SetEventHandle failed: {err}"
                         ))));
                         return;
                     }
+                    Some(event)
+                } else {
+                    None
                 };
-
-                if let Err(err) = unsafe { client.SetEventHandle(event) } {
-                    unsafe {
-                        let _ = CloseHandle(event);
-                    }
-                    let _ = init_tx.send(Err(MediaError::Other(format!(
-                        "WASAPI IAudioClient::SetEventHandle failed: {err}"
-                    ))));
-                    return;
-                }
 
                 let buffer_frame_count = match unsafe { client.GetBufferSize() } {
                     Ok(frames) => frames.max(1) as usize,
                     Err(err) => {
-                        unsafe {
-                            let _ = CloseHandle(event);
-                        }
                         let _ = init_tx.send(Err(MediaError::Other(format!(
                             "Failed to get WASAPI capture buffer size: {err}"
                         ))));
@@ -567,9 +583,6 @@ impl WasapiCaptureStream {
                 let capture: IAudioCaptureClient = match unsafe { client.GetService() } {
                     Ok(c) => c,
                     Err(err) => {
-                        unsafe {
-                            let _ = CloseHandle(event);
-                        }
                         let _ = init_tx.send(Err(MediaError::Other(format!(
                             "Failed to get IAudioCaptureClient service: {err}"
                         ))));
@@ -578,9 +591,6 @@ impl WasapiCaptureStream {
                 };
 
                 if let Err(err) = unsafe { client.Start() } {
-                    unsafe {
-                        let _ = CloseHandle(event);
-                    }
                     let _ = init_tx.send(Err(MediaError::Other(format!(
                         "Failed to start WASAPI capture stream: {err}"
                     ))));
@@ -596,6 +606,7 @@ impl WasapiCaptureStream {
                     block_align = actual_format.block_align,
                     valid_bits = actual_format.valid_bits,
                     channel_mask = actual_format.channel_mask,
+                    event_driven,
                     "WASAPI capture stream started"
                 );
 
@@ -614,15 +625,21 @@ impl WasapiCaptureStream {
                 let mut resample_scratch =
                     Vec::with_capacity(resampled_frames.saturating_mul(output_channels));
                 let mut channel_scratch = vec![0.0f32; source_channels];
-                // Real-time event-driven capture loop
+                let poll_interval = Duration::from_secs_f64(
+                    buffer_frame_count as f64 / actual_format.sample_rate as f64 / 2.0,
+                ).clamp(Duration::from_millis(1), Duration::from_millis(10));
                 while !stop_thread.load(Ordering::Relaxed) {
-                    let wait_res = unsafe { WaitForSingleObject(event, 200) };
-                    if wait_res == WAIT_TIMEOUT {
-                        continue;
-                    }
-                    if wait_res != WAIT_OBJECT_0 {
-                        tracing::warn!(wait_result = ?wait_res, "WASAPI capture event wait failed");
-                        break;
+                    if let Some(event) = &event {
+                        let wait_res = unsafe { WaitForSingleObject(event.0, 200) };
+                        if wait_res == WAIT_TIMEOUT {
+                            continue;
+                        }
+                        if wait_res != WAIT_OBJECT_0 {
+                            tracing::warn!(wait_result = ?wait_res, "WASAPI capture event wait failed");
+                            break;
+                        }
+                    } else {
+                        std::thread::sleep(poll_interval);
                     }
 
                     let mut terminal_error = false;
@@ -715,7 +732,6 @@ impl WasapiCaptureStream {
 
                 unsafe {
                     let _ = client.Stop();
-                    let _ = CloseHandle(event);
                 }
                 debug!("WASAPI capture stream ended");
             })
