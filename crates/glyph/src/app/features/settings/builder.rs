@@ -17,6 +17,7 @@ pub fn settings_ui<F>(
     selected_page: usize,
     _nav_token: usize,
     on_select_page: F,
+    on_reset: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Settings
 where
@@ -30,6 +31,6 @@ where
         .page(audio_page(commands.clone(), cx))
         .page(ffmpeg_page(commands.clone()))
         .page(server_page(cx))
-        .page(data_page(commands, cx))
+        .page(data_page(commands, on_reset))
         .page(updates_page(cx))
 }

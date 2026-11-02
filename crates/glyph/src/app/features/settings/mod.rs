@@ -130,6 +130,7 @@ impl GlyphApp {
                 self.state().settings_selected_page,
                 self.state().settings_nav_token,
                 on_select,
+                cx.listener(|this, _, window, cx| this.dispatch(Intent::OpenClearData, window, cx)),
                 cx,
             ),
         );

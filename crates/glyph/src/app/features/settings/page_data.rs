@@ -10,10 +10,13 @@ use lawn_ui::{ActiveTheme, WindowExt, h_flex};
 use tokio::sync::mpsc;
 
 use crate::app::dialogs::backup::{do_restore, open_backup_dialog};
-use crate::app::dialogs::clear_data::open_clear_data_dialog;
 
-pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
-    SettingPage::new("Данные")
+pub fn data_page(
+    commands: mpsc::Sender<AppCommand>,
+    on_reset: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> SettingPage {
+    let on_reset = std::rc::Rc::new(on_reset);
+    SettingPage::new("Данные и резервные копии")
         .icon(IconName::Folder)
         .description("Локальные файлы хранилища и резервное копирование.")
         .group(
@@ -134,24 +137,17 @@ pub fn data_page(commands: mpsc::Sender<AppCommand>, _cx: &App) -> SettingPage {
                 )
                 .item(
                     SettingItem::new(
-                        "Очистить папку данных",
-                        SettingField::render({
-                            let commands = commands.clone();
-                            move |_, _, _| {
-                                let commands = commands.clone();
-                                Button::new("btn-open-clear-data-dialog")
-                                    .danger()
-                                    .label("Очистить данные…")
-                                    .icon(IconName::Trash)
-                                    .on_click(move |_, window, cx| {
-                                        open_clear_data_dialog(window, cx, commands.clone());
-                                    })
-                            }
+                        "Полный сброс",
+                        SettingField::render(move |_, _, _| {
+                            let on_reset = on_reset.clone();
+                            Button::new("btn-open-clear-data-dialog")
+                                .danger()
+                                .label("Сбросить данные…")
+                                .icon(IconName::Trash)
+                                .on_click(move |event, window, cx| on_reset(event, window, cx))
                         }),
                     )
-                    .description(
-                        "Очистка папки appdata/glyph или полный сброс аккаунта, истории сообщений и настроек.",
-                    )
+                    .description("Удаляет локальный профиль, переписки и настройки на этом устройстве.")
                     .keywords([
                         "очистка",
                         "сброс",
