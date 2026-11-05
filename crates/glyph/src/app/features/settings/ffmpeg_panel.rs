@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, pre
 use lawn_ui::IconName;
 use lawn_ui::button::Button;
 use lawn_ui::switch::Switch;
-use lawn_ui::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
+use lawn_ui::{ActiveTheme, Icon, StyledExt, WindowExt, h_flex, v_flex};
 use tokio::sync::mpsc;
 
 use crate::prefs::Preferences;
@@ -21,7 +21,8 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
     let filters_len = pipeline.filters.len();
 
     // 1. Pipeline flow diagram
-    let flow_diagram = h_flex()
+    let arrow = || Icon::new(IconName::ArrowRight).xsmall().text_color(theme.muted_foreground);
+    let flow_diagram = v_flex()
         .id("settings-filter-flow-diagram")
         .w_full()
         .min_w_0()
@@ -31,15 +32,12 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
         .bg(theme.control_fill)
         .border_1()
         .border_color(theme.card_outline)
-        .items_center()
-        .justify_between()
-        .flex_wrap()
+        .items_start()
         .gap_3()
         .child(
             h_flex()
-                .flex_1()
+                .w_full()
                 .min_w_0()
-                .flex_basis(rems(320. / 14.))
                 .gap_2()
                 .items_center()
                 .flex_wrap()
@@ -52,61 +50,47 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                         .text_color(theme.muted_foreground)
                         .child("Микрофон"),
                 )
-                .child(
-                    div()
-                        .text_size(gpui::rems(12. / 14.))
-                        .text_color(theme.muted_foreground)
-                        .child("➔"),
-                )
                 .children(pipeline.filters.iter().enumerate().map(|(ix, f)| {
                     let active = pipeline_enabled && f.enabled;
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap_1_5()
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .gap_1()
-                                .items_center()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(theme.radius_2xl)
-                                .bg(if active {
-                                    theme.primary.opacity(0.18)
-                                } else {
-                                    theme.muted.opacity(0.4)
-                                })
-                                .border_1()
-                                .border_color(if active {
-                                    theme.primary.opacity(0.5)
-                                } else {
-                                    theme.border
-                                })
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .whitespace_nowrap()
-                                        .text_size(gpui::rems(12. / 14.))
-                                        .font_medium()
-                                        .text_color(if active {
-                                            theme.primary
-                                        } else {
-                                            theme.muted_foreground
-                                        })
-                                        .child(format!("{}. {}", ix + 1, f.ffmpeg_name)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(gpui::rems(12. / 14.))
-                                .text_color(theme.muted_foreground)
-                                .child("➔"),
-                        )
+                    h_flex().flex_shrink_0().gap_1_5().items_center().child(arrow()).child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .gap_1()
+                            .items_center()
+                            .px_2()
+                            .py_0p5()
+                            .rounded(theme.radius_2xl)
+                            .bg(if active {
+                                theme.primary.opacity(0.18)
+                            } else {
+                                theme.muted.opacity(0.4)
+                            })
+                            .border_1()
+                            .border_color(if active {
+                                theme.primary.opacity(0.5)
+                            } else {
+                                theme.border
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(gpui::rems(12. / 14.))
+                                    .font_medium()
+                                    .text_color(if active {
+                                        theme.primary
+                                    } else {
+                                        theme.muted_foreground
+                                    })
+                                    .child(format!("{}. {}", ix + 1, f.ffmpeg_name)),
+                            ),
+                    )
                 }))
                 .child(
-                    div()
+                    h_flex()
+                        .gap_1_5()
+                        .child(arrow())
                         .flex_shrink_0()
                         .whitespace_nowrap()
                         .text_size(gpui::rems(12. / 14.))
@@ -327,8 +311,6 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                             .flex_wrap()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .flex_basis(rems(180. / 14.))
                                     .min_w_0()
                                     .text_base()
                                     .font_semibold()
@@ -386,16 +368,16 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
             .child(
                 h_flex()
                     .min_w_0()
-                    .flex_basis(rems(240. / 14.))
-                    .flex_shrink_0()
+                    .w_full()
+                    .justify_between()
                     .gap_3()
                     .items_center()
                     .flex_wrap()
                     .child(
-                        v_flex()
+                        h_flex()
                             .min_w_0()
-                            .gap_1()
-                            .items_end()
+                            .gap_2()
+                            .flex_wrap()
                             .child(
                                 h_flex()
                                     .gap_1_5()
@@ -423,7 +405,6 @@ pub(crate) fn render_ffmpeg_full_settings_panel(
                                     .gap_1()
                                     .items_center()
                                     .flex_wrap()
-                                    .justify_end()
                                     .child(
                                         Button::new(format!("btn-sub10-settings-{filter_id}"))
                                             .ghost()
