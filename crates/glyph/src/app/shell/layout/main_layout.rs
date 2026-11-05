@@ -583,6 +583,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn shared_media_accepts_attachments_before_download(cx: &mut TestAppContext) {
+        use crate::app::mvi::Intent;
+        use glyph_core::{AppEvent, Attachment, BlobHash, EndpointId, MessageId, MessageStatus};
+        let (mut fixture, cx) = workspace(cx);
+        cx.simulate_resize(size(px(1500.), px(820.)));
+        click(cx, "btn-chat-media");
+        let hash = BlobHash([42; 32]);
+        let sender = EndpointId([17; 32]);
+        cx.update(|_, cx| {
+            fixture.view.update(cx, |app, cx| {
+                let chat_id = app.state().active.unwrap();
+                let message = MessageRecord {
+                    id: MessageId::new(),
+                    chat_id,
+                    sender,
+                    body: String::new(),
+                    timestamp_ms: 1,
+                    status: MessageStatus::Delivered,
+                    outgoing: false,
+                    attachments: vec![Attachment {
+                        blob_hash: hash,
+                        name: "voice.flac".into(),
+                        mime: "application/octet-stream".into(),
+                        size: 128,
+                    }],
+                };
+                app.dispatch_no_win(
+                    Intent::CoreEvent(AppEvent::IncomingMessage { chat_id, message }),
+                    cx,
+                );
+            })
+        });
+        click(cx, format!("download-shared-media-play-{hash}"));
+        assert!(std::iter::from_fn(|| fixture._commands.try_recv().ok()).any(|command| matches!(command, AppCommand::FetchAttachment {hash: h, sender: s} if h == hash && s == sender)));
+        cx.update(|_, cx| {
+            fixture.view.update(cx, |app, cx| {
+                app.dispatch_no_win(
+                    Intent::CoreEvent(AppEvent::MediaReady {
+                        hash: hash.0,
+                        path: "cached-file".into(),
+                    }),
+                    cx,
+                );
+            })
+        });
+        assert!(control(cx, format!("save-shared-media-play-{hash}")).visible());
+        close_fixture(fixture, cx);
+    }
+
+    #[gpui::test]
     fn narrow_inspector_accepts_keyboard_and_escape_returns_to_composer(cx: &mut TestAppContext) {
         let (fixture, cx) = workspace(cx);
         cx.simulate_resize(size(px(720.), px(500.)));
