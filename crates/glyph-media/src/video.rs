@@ -47,9 +47,9 @@ pub fn get_encoder_candidates() -> Vec<&'static str> {
     #[cfg(target_os = "windows")]
     {
         if is_nvenc_available() {
-            vec!["h264_nvenc", "h264_mf", "h264_amf", "h264_qsv", "libx264", "libopenh264"]
+            vec!["libx264", "h264_nvenc", "h264_mf", "h264_amf", "h264_qsv", "libopenh264"]
         } else {
-            vec!["h264_mf", "h264_amf", "h264_qsv", "libx264", "libopenh264"]
+            vec!["libx264", "h264_mf", "h264_amf", "h264_qsv", "libopenh264"]
         }
     }
 
