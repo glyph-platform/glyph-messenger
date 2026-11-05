@@ -18,7 +18,8 @@ pub struct SharedMediaItem {
     pub hash: [u8; 32],
     pub name: String,
     pub mime: String,
-    pub path: PathBuf,
+    pub path: Option<PathBuf>,
+    pub sender: glyph_core::EndpointId,
 }
 
 pub struct SharedMediaView {
@@ -74,12 +75,20 @@ impl Render for SharedMediaView {
                         .text_color(cx.theme().muted_foreground)
                         .child("Нет общих медиафайлов"),
                 )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Прикрепите файл кнопкой «+» и отправьте его в чат."),
+                )
         } else {
             let mut seen = HashSet::new();
             let playlist = self
                 .media_items
                 .iter()
-                .filter(|item| is_playable(&item.path, &item.mime))
+                .filter(|item| {
+                    item.path.is_some() && is_playable(std::path::Path::new(&item.name), &item.mime)
+                })
                 .filter(|item| seen.insert(item.hash))
                 .take(500)
                 .map(|item| {
@@ -118,14 +127,10 @@ impl Render for SharedMediaView {
                     let media_hash = item.hash;
                     let name_for_command = file_name.clone();
                     let commands = commands.clone();
-                    let preview =
-                        file_path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
-                            matches!(
-                                ext.to_ascii_lowercase().as_str(),
-                                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
-                            )
-                        });
-                    let playable = is_playable(&file_path, &item.mime);
+                    let preview = file_path.clone().filter(|_| {
+                        glyph_core::is_image_attachment(Some(&item.name), Some(&item.mime))
+                    });
+                    let sender = item.sender;
                     let playlist = playlist.clone();
                     let playlist_index = playlist
                         .iter()
@@ -145,9 +150,9 @@ impl Render for SharedMediaView {
                         .child(
                             v_flex()
                                 .gap_2()
-                                .when(preview, |el| {
+                                .when_some(preview, |el, path| {
                                     el.child(
-                                        img(file_path)
+                                        img(path)
                                             .w_full()
                                             .max_h(px(160.))
                                             .rounded(cx.theme().radius),
@@ -159,9 +164,45 @@ impl Render for SharedMediaView {
                                         .text_color(cx.theme().foreground)
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .child(file_name),
+                                        .child(file_name.clone()),
                                 )
-                                .when(playable && playlist_index.is_some() && can_control, |el| {
+                                .child(if let Some(path) = file_path {
+                                    Button::new(format!("save-{id}"))
+                                        .ghost()
+                                        .small()
+                                        .label("Сохранить как…")
+                                        .on_click(move |_, window, cx| {
+                                            crate::app::features::vault::save_file(
+                                                file_name.clone(),
+                                                path.clone(),
+                                                window,
+                                                cx,
+                                            )
+                                        })
+                                } else {
+                                    let commands = commands.clone();
+                                    Button::new(format!("download-{id}"))
+                                        .outline()
+                                        .small()
+                                        .label("Загрузить")
+                                        .on_click(move |_, window, cx| {
+                                            use lawn_ui::WindowExt;
+                                            let result =
+                                                commands.try_send(AppCommand::FetchAttachment {
+                                                    hash: glyph_protocol::BlobHash(media_hash),
+                                                    sender,
+                                                });
+                                            window.push_notification(
+                                                if result.is_ok() {
+                                                    "Запрошена загрузка файла"
+                                                } else {
+                                                    "Не удалось начать загрузку"
+                                                },
+                                                cx,
+                                            );
+                                        })
+                                })
+                                .when(playlist_index.is_some() && can_control, |el| {
                                     let playlist = playlist.clone();
                                     let commands = commands.clone();
                                     let id = id.clone();
@@ -185,10 +226,7 @@ impl Render for SharedMediaView {
                                     )
                                 })
                                 .when(
-                                    playable
-                                        && playlist_index.is_some()
-                                        && !can_control
-                                        && can_invite,
+                                    playlist_index.is_some() && !can_control && can_invite,
                                     |el| {
                                         let commands = commands.clone();
                                         let playlist = playlist.clone();
@@ -218,7 +256,7 @@ impl Render for SharedMediaView {
     }
 }
 
-fn is_playable(path: &PathBuf, mime: &str) -> bool {
+fn is_playable(path: &std::path::Path, mime: &str) -> bool {
     mime.starts_with("audio/")
         || mime.starts_with("video/")
         || path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {

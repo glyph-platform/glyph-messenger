@@ -200,6 +200,7 @@ impl GlyphApp {
         }
         if let Some(ev) = is_core_event {
             self.sync_chat_room_event(&ev, cx);
+            self.sync_shared_media_inspector(&ev, cx);
         }
 
         self.sync_sidebar_state(cx);
@@ -226,6 +227,7 @@ impl GlyphApp {
 
         if let Some(ev) = is_core_event {
             self.sync_chat_room_event(&ev, cx);
+            self.sync_shared_media_inspector(&ev, cx);
         }
 
         self.sync_sidebar_state(cx);

@@ -392,6 +392,9 @@ pub(super) async fn handle_cmd(state: &mut RunState, cmd: AppCommand) {
             emit_messages(state, chat_id).await;
             emit_chats(state).await;
         }
+        AppCommand::FetchAttachment { hash, sender } => {
+            fetch_media(state, hash, sender, None, None).await;
+        }
         AppCommand::RetryMessage { chat_id, message_id } => {
             if let Err(err) = retry_message(state, chat_id, message_id).await {
                 let _ = state.app_tx.send(AppEvent::Error(err.to_string())).await;

@@ -1,4 +1,5 @@
 mod details;
+pub(crate) use details::save_file;
 mod model;
 use crate::app::state::GlyphApp;
 use gpui::AppContext;

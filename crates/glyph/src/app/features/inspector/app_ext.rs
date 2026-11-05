@@ -22,35 +22,12 @@ impl GlyphApp {
         let chats = self.store.state.chats.clone();
         let online_set = self.store.state.online.clone();
         let my_id = self.store.state.endpoint_id;
-        let media_map = self.store.state.media.clone();
-        let shared_media_call_chat = match &self.store.state.call {
-            CallPhase::Active { chat_id, .. } => Some(*chat_id),
-            _ => None,
-        };
-        let shared_media_session_chat = match &self.store.state.shared_media_session {
-            glyph_core::SharedMediaPhase::Active { chat_id, .. } => Some(*chat_id),
-            _ => None,
-        };
-        let shared_media_invite_allowed =
-            self.store.state.call.is_idle() && self.store.state.shared_media_session.is_idle();
-        let shared_media_items = match &route {
-            InspectorRoute::SharedMedia(chat_id) => self
-                .store
-                .queries
-                .messages(*chat_id, 500)
-                .unwrap_or_default()
-                .into_iter()
-                .flat_map(|message| message.attachments)
-                .filter_map(|attachment| {
-                    media_map.get(&attachment.blob_hash.0).cloned().map(|path| SharedMediaItem {
-                        hash: attachment.blob_hash.0,
-                        name: attachment.name,
-                        mime: attachment.mime,
-                        path,
-                    })
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
+        let (can_control, can_invite, shared_media_items) = match &route {
+            InspectorRoute::SharedMedia(chat_id) => {
+                let (control, invite) = self.shared_media_controls(*chat_id);
+                (control, invite, self.shared_media_items(*chat_id))
+            }
+            _ => (false, false, Vec::new()),
         };
         let shared_media_commands = self.store.commands.clone();
 
@@ -87,15 +64,11 @@ impl GlyphApp {
                     InspectorHost::group_info(child, cx)
                 }
                 InspectorRoute::SharedMedia(chat_id) => {
-                    let chat_is_direct = chats.iter().any(|chat| {
-                        chat.id == *chat_id && chat.kind == glyph_core::ChatKind::Direct
-                    });
                     let child = cx.new(|cx| {
                         SharedMediaView::new(
                             *chat_id,
-                            shared_media_call_chat == Some(*chat_id)
-                                || shared_media_session_chat == Some(*chat_id),
-                            shared_media_invite_allowed && chat_is_direct,
+                            can_control,
+                            can_invite,
                             shared_media_items,
                             shared_media_commands,
                             cx,
@@ -108,6 +81,113 @@ impl GlyphApp {
                 this.handle_inspector_output(output, window, cx);
             },
         );
+    }
+
+    fn shared_media_controls(&self, chat_id: glyph_core::ChatId) -> (bool, bool) {
+        let state = self.state();
+        let control = matches!(&state.call, CallPhase::Active { chat_id: id, .. } if *id == chat_id)
+            || matches!(&state.shared_media_session, glyph_core::SharedMediaPhase::Active { chat_id: id, .. } if *id == chat_id);
+        let invite = state.call.is_idle()
+            && state.shared_media_session.is_idle()
+            && state
+                .chats
+                .iter()
+                .any(|c| c.id == chat_id && c.kind == glyph_core::ChatKind::Direct);
+        (control, invite)
+    }
+
+    fn shared_media_items(&self, chat_id: glyph_core::ChatId) -> Vec<SharedMediaItem> {
+        let messages = self.store.queries.messages(chat_id, usize::MAX).unwrap_or_default();
+        self.collect_media_items(&messages, std::collections::HashSet::new())
+    }
+
+    fn collect_media_items(
+        &self,
+        messages: &[glyph_core::MessageRecord],
+        mut seen: std::collections::HashSet<[u8; 32]>,
+    ) -> Vec<SharedMediaItem> {
+        messages
+            .iter()
+            .rev()
+            .flat_map(|message| message.attachments.iter().map(move |a| (message.sender, a)))
+            .filter(|(_, a)| seen.insert(a.blob_hash.0))
+            .map(|(sender, a)| {
+                let path = self
+                    .state()
+                    .media
+                    .get(&a.blob_hash.0)
+                    .filter(|p| p.is_file())
+                    .cloned()
+                    .or_else(|| {
+                        let path =
+                            self.state().data_dir.join("media").join(a.blob_hash.to_string());
+                        path.is_file().then_some(path)
+                    });
+                SharedMediaItem {
+                    hash: a.blob_hash.0,
+                    name: a.name.clone(),
+                    mime: a.mime.clone(),
+                    path,
+                    sender,
+                }
+            })
+            .collect()
+    }
+
+    pub fn sync_shared_media_inspector(
+        &self,
+        event: &glyph_core::AppEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use glyph_core::AppEvent;
+        let Some(host) = self.store.inspector_stack.active_entity() else { return };
+        let InspectorHost::SharedMedia { entity, .. } = host.read(cx) else { return };
+        let entity = entity.clone();
+        let chat_id = entity.read(cx).chat_id;
+        match event {
+            AppEvent::Messages { chat_id: id, messages } if *id == chat_id => {
+                self.append_shared_media(&entity, messages, cx);
+            }
+            AppEvent::IncomingMessage { chat_id: id, message } if *id == chat_id => {
+                self.append_shared_media(&entity, std::slice::from_ref(message), cx);
+            }
+            AppEvent::MediaReady { hash, path } => {
+                entity.update(cx, |view, cx| {
+                    if let Some(item) = view.media_items.iter_mut().find(|i| i.hash == *hash) {
+                        item.path = Some(path.clone());
+                        cx.notify();
+                    }
+                });
+            }
+            AppEvent::Call(_) | AppEvent::SharedMedia(_) | AppEvent::Chats(_) => {
+                let (control, invite) = self.shared_media_controls(chat_id);
+                entity.update(cx, |view, cx| {
+                    view.can_control = control;
+                    view.can_invite = invite;
+                    cx.notify();
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn append_shared_media(
+        &self,
+        entity: &gpui::Entity<SharedMediaView>,
+        messages: &[glyph_core::MessageRecord],
+        cx: &mut Context<Self>,
+    ) {
+        if messages.iter().all(|m| m.attachments.is_empty()) {
+            return;
+        }
+        let seen = entity.read(cx).media_items.iter().map(|i| i.hash).collect();
+        let items = self.collect_media_items(messages, seen);
+        if !items.is_empty() {
+            entity.update(cx, |view, cx| {
+                view.media_items.splice(0..0, items);
+                cx.notify();
+            });
+        }
     }
 
     pub fn handle_inspector_output(

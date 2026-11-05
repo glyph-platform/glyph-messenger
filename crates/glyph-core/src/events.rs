@@ -77,6 +77,10 @@ pub enum AppCommand {
         chat_id: ChatId,
         path: PathBuf,
     },
+    FetchAttachment {
+        hash: glyph_protocol::BlobHash,
+        sender: EndpointId,
+    },
     RetryMessage {
         chat_id: ChatId,
         message_id: MessageId,
