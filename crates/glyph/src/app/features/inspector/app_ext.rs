@@ -22,14 +22,30 @@ impl GlyphApp {
         let chats = self.store.state.chats.clone();
         let online_set = self.store.state.online.clone();
         let my_id = self.store.state.endpoint_id;
-        let (can_control, can_invite, shared_media_items) = match &route {
-            InspectorRoute::SharedMedia(chat_id) => {
-                let (control, invite) = self.shared_media_controls(*chat_id);
-                (control, invite, self.shared_media_items(*chat_id))
+        let media_chat = match &route {
+            InspectorRoute::SharedMedia(chat_id) | InspectorRoute::GroupInfo(chat_id) => {
+                Some(*chat_id)
             }
-            _ => (false, false, Vec::new()),
+            InspectorRoute::PeerProfile(peer) => chats
+                .iter()
+                .filter(|chat| {
+                    chat.peer == Some(*peer) && chat.kind == glyph_core::ChatKind::Direct
+                })
+                .max_by_key(|chat| (Some(chat.id) == self.state().active, chat.last_message_ms))
+                .map(|chat| chat.id),
         };
-        let shared_media_commands = self.store.commands.clone();
+        let media = media_chat.map(|chat_id| {
+            let (control, invite) = self.shared_media_controls(chat_id);
+            let items = self.shared_media_items(chat_id);
+            let commands = self.store.commands.clone();
+            cx.new(|cx| {
+                let mut view = SharedMediaView::new(chat_id, control, invite, items, commands, cx);
+                if !matches!(route, InspectorRoute::SharedMedia(_)) {
+                    view.mode = super::shared_media::MediaViewMode::Attachments;
+                }
+                view
+            })
+        });
 
         self.store.inspector_stack.push_and_focus_in(
             route,
@@ -39,7 +55,11 @@ impl GlyphApp {
                 InspectorRoute::PeerProfile(peer) => {
                     let contact = contacts.iter().find(|c| c.endpoint_id == *peer).cloned();
                     let is_online = online_set.contains(peer);
-                    let child = cx.new(|cx| PeerProfileView::new(*peer, contact, is_online, cx));
+                    let child = cx.new(|cx| {
+                        let mut profile = PeerProfileView::new(*peer, contact, is_online, cx);
+                        profile.media = media;
+                        profile
+                    });
                     InspectorHost::peer_profile(child, cx)
                 }
                 InspectorRoute::GroupInfo(chat_id) => {
@@ -59,22 +79,15 @@ impl GlyphApp {
                                 last_seq_id: 0,
                             }
                         });
-                    let child =
-                        cx.new(|cx| GroupInfoView::new(chat, contacts, online_set, my_id, cx));
+                    let child = cx.new(|cx| {
+                        let mut profile = GroupInfoView::new(chat, contacts, online_set, my_id, cx);
+                        profile.media = media;
+                        profile
+                    });
                     InspectorHost::group_info(child, cx)
                 }
-                InspectorRoute::SharedMedia(chat_id) => {
-                    let child = cx.new(|cx| {
-                        SharedMediaView::new(
-                            *chat_id,
-                            can_control,
-                            can_invite,
-                            shared_media_items,
-                            shared_media_commands,
-                            cx,
-                        )
-                    });
-                    InspectorHost::shared_media(child, cx)
+                InspectorRoute::SharedMedia(_) => {
+                    InspectorHost::shared_media(media.expect("media route has a chat"), cx)
                 }
             },
             |this, _child, output, window, cx| {
@@ -98,7 +111,12 @@ impl GlyphApp {
 
     fn shared_media_items(&self, chat_id: glyph_core::ChatId) -> Vec<SharedMediaItem> {
         let messages = self.store.queries.messages(chat_id, usize::MAX).unwrap_or_default();
-        self.collect_media_items(&messages, std::collections::HashSet::new())
+        let mut items = self.collect_media_items(&messages, std::collections::HashSet::new());
+        let seen = items.iter().map(|item| item.hash).collect();
+        let recent: Vec<_> =
+            self.state().messages.iter().filter(|m| m.chat_id == chat_id).cloned().collect();
+        items.splice(0..0, self.collect_media_items(&recent, seen));
+        items
     }
 
     fn collect_media_items(
@@ -141,8 +159,12 @@ impl GlyphApp {
     ) {
         use glyph_core::AppEvent;
         let Some(host) = self.store.inspector_stack.active_entity() else { return };
-        let InspectorHost::SharedMedia { entity, .. } = host.read(cx) else { return };
-        let entity = entity.clone();
+        let entity = match host.read(cx) {
+            InspectorHost::SharedMedia { entity, .. } => Some(entity.clone()),
+            InspectorHost::PeerProfile { entity, .. } => entity.read(cx).media.clone(),
+            InspectorHost::GroupInfo { entity, .. } => entity.read(cx).media.clone(),
+        };
+        let Some(entity) = entity else { return };
         let chat_id = entity.read(cx).chat_id;
         match event {
             AppEvent::Messages { chat_id: id, messages } if *id == chat_id => {
@@ -168,6 +190,26 @@ impl GlyphApp {
                 });
             }
             _ => {}
+        }
+    }
+
+    fn refresh_inspector_media(&self, cx: &mut Context<Self>) {
+        let Some(host) = self.store.inspector_stack.active_entity() else { return };
+        let media = match host.read(cx) {
+            InspectorHost::SharedMedia { entity, .. } => Some(entity.clone()),
+            InspectorHost::PeerProfile { entity, .. } => entity.read(cx).media.clone(),
+            InspectorHost::GroupInfo { entity, .. } => entity.read(cx).media.clone(),
+        };
+        if let Some(media) = media {
+            let chat_id = media.read(cx).chat_id;
+            let items = self.shared_media_items(chat_id);
+            let (control, invite) = self.shared_media_controls(chat_id);
+            media.update(cx, |view, cx| {
+                view.media_items = items;
+                view.can_control = control;
+                view.can_invite = invite;
+                cx.notify();
+            });
         }
     }
 
@@ -224,6 +266,7 @@ impl GlyphApp {
 
     pub fn render_inspector(
         &mut self,
+        docked: bool,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -239,9 +282,16 @@ impl GlyphApp {
             .map(|e| e.read(cx).title())
             .unwrap_or("Инспектор");
         let can_go_back = self.store.inspector_stack.can_go_back();
+        use gpui_transit::NavFocusable;
+        let focus = self
+            .store
+            .inspector_stack
+            .active_entity()
+            .and_then(|host| host.read(cx).focus_handle(cx));
 
         v_flex()
             .id("inspector-panel")
+            .when(docked, |panel| panel.when_some(focus, |panel, focus| panel.track_focus(&focus)))
             .size_full()
             .bg(cx.theme().background)
             .child(
@@ -265,6 +315,7 @@ impl GlyphApp {
                                         .tooltip("Назад")
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.store.inspector_stack.pop_and_focus(window, cx);
+                                            this.refresh_inspector_media(cx);
                                         })),
                                 )
                             })

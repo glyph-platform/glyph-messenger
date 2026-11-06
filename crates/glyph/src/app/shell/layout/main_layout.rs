@@ -122,7 +122,7 @@ impl GlyphApp {
         let conversation =
             workspace_pane("conversation-pane").bg(cx.theme().background).child(conversation);
         let mut inspector = has_inspector.then(|| {
-            let content = self.render_inspector(window, cx);
+            let content = self.render_inspector(dock_inspector, window, cx);
             workspace_pane("inspector-pane").bg(cx.theme().tokens.sidebar).child(content)
         });
         let handle_appearance: ResizeHandleRenderer = Rc::new(move |handle, _, cx| {
@@ -382,9 +382,14 @@ mod tests {
     }
 
     fn workspace(cx: &mut TestAppContext) -> (WorkspaceFixture, &mut VisualTestContext) {
-        let queries = std::sync::Arc::new(WorkspaceQueries {
-            chat: ChatRecord::group(ChatId::random(), "Product team".into(), vec![]),
-        });
+        workspace_with_chat(cx, ChatRecord::group(ChatId::random(), "Product team".into(), vec![]))
+    }
+
+    fn workspace_with_chat(
+        cx: &mut TestAppContext,
+        chat: ChatRecord,
+    ) -> (WorkspaceFixture, &mut VisualTestContext) {
+        let queries = std::sync::Arc::new(WorkspaceQueries { chat });
         let (commands, receiver) = mpsc::channel(64);
         cx.update(|cx| {
             lawn_ui::init(cx);
@@ -628,7 +633,114 @@ mod tests {
                 );
             })
         });
+        cx.update(|_, cx| {
+            let app = fixture.view.read(cx);
+            let host = app.store.inspector_stack.active_entity().unwrap().read(cx);
+            let crate::app::features::inspector::InspectorHost::SharedMedia { entity, .. } = host
+            else {
+                panic!("watch together inspector")
+            };
+            assert!(
+                entity
+                    .read(cx)
+                    .media_items
+                    .iter()
+                    .any(|item| item.hash == hash.0 && item.path.is_some())
+            );
+        });
+        close_fixture(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn group_profile_owns_attachments(cx: &mut TestAppContext) {
+        check_profile_media(cx, false);
+    }
+
+    #[gpui::test]
+    fn peer_profile_owns_attachments(cx: &mut TestAppContext) {
+        check_profile_media(cx, true);
+    }
+
+    fn check_profile_media(cx: &mut TestAppContext, direct: bool) {
+        use crate::app::mvi::Intent;
+        use glyph_core::{AppEvent, Attachment, BlobHash, EndpointId, MessageId, MessageStatus};
+        let chat = if direct {
+            ChatRecord::direct(EndpointId([18; 32]), EndpointId([17; 32]), "Ирина".into())
+        } else {
+            ChatRecord::group(ChatId::random(), "Product team".into(), vec![])
+        };
+        let (mut fixture, cx) = workspace_with_chat(cx, chat);
+        cx.simulate_resize(size(px(1500.), px(1100.)));
+        let editor = composer_id(&fixture, cx);
+        click(cx, editor.clone());
+        cx.simulate_input("Черновик с вложениями");
+        click(cx, "chat-room-header-clickable");
+        let hash = BlobHash([43; 32]);
+        let audio = BlobHash([44; 32]);
+        let sender = EndpointId([17; 32]);
+        cx.update(|_, cx| {
+            fixture.view.update(cx, |app, cx| {
+                let chat_id = app.state().active.unwrap();
+                let message = MessageRecord {
+                    id: MessageId::new(),
+                    chat_id,
+                    sender,
+                    body: String::new(),
+                    timestamp_ms: 1,
+                    status: MessageStatus::Delivered,
+                    outgoing: false,
+                    attachments: vec![
+                        Attachment {
+                            blob_hash: hash,
+                            name: "notes.pdf".into(),
+                            mime: "application/pdf".into(),
+                            size: 128,
+                        },
+                        Attachment {
+                            blob_hash: audio,
+                            name: "voice.flac".into(),
+                            mime: "application/octet-stream".into(),
+                            size: 128,
+                        },
+                    ],
+                };
+                app.dispatch_no_win(
+                    Intent::CoreEvent(AppEvent::IncomingMessage { chat_id, message }),
+                    cx,
+                );
+            })
+        });
+        click(cx, format!("download-shared-media-play-{hash}"));
+        assert!(std::iter::from_fn(|| fixture._commands.try_recv().ok()).any(|command| matches!(command, AppCommand::FetchAttachment {hash: h, sender: s} if h == hash && s == sender)));
+        cx.update(|_, cx| {
+            fixture.view.update(cx, |app, cx| {
+                app.dispatch_no_win(
+                    Intent::CoreEvent(AppEvent::MediaReady {
+                        hash: hash.0,
+                        path: "cached-document".into(),
+                    }),
+                    cx,
+                );
+            })
+        });
+        assert!(control(cx, format!("open-shared-media-play-{hash}")).visible());
         assert!(control(cx, format!("save-shared-media-play-{hash}")).visible());
+        click(cx, "inspector-close");
+        click(cx, "btn-chat-media");
+        assert!(control(cx, format!("download-shared-media-play-{audio}")).visible());
+        cx.update(|window, _| {
+            for id in [
+                "navigation-rail-vault".to_string(),
+                format!("download-shared-media-play-{hash}"),
+                format!("save-shared-media-play-{hash}"),
+            ] {
+                assert!(find(window, &[], &ElementId::Name(id.into())).is_none());
+            }
+        });
+        cx.simulate_keystrokes("escape");
+        render_frame(cx);
+        assert_eq!(control(cx, editor).focused(), Some(true));
+        assert_eq!(draft(&fixture, cx), "Черновик с вложениями");
         close_fixture(fixture, cx);
     }
 
@@ -724,8 +836,6 @@ mod tests {
         render_frame(cx);
         assert_eq!(control(cx, editor.clone()).focused(), Some(true));
         assert_eq!(draft(&fixture, cx), "Сохранённый черновик");
-        click(cx, "navigation-rail-vault");
-        click(cx, "vault-kind-documents");
         click(cx, "navigation-rail-calls");
         click(cx, "calls-device-settings");
         cx.update(|_, cx| {

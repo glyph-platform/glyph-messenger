@@ -59,10 +59,6 @@ impl GlyphApp {
             .on_click(
                 cx.listener(|this, _, window, cx| this.switch_page(AppPage::Calls, window, cx)),
             );
-        let files = nav("navigation-rail-vault", "Файлы", IconName::Folder, page == AppPage::Vault)
-            .on_click(
-                cx.listener(|this, _, window, cx| this.switch_page(AppPage::Vault, window, cx)),
-            );
         let settings = nav(
             "navigation-rail-settings",
             "Настройки",
@@ -194,7 +190,7 @@ impl GlyphApp {
                     )
                     .when(!expanded, |row| row.justify_center()),
             )
-            .child(v_flex().gap_2().child(chats).child(contacts).child(calls).child(files))
+            .child(v_flex().gap_2().child(chats).child(contacts).child(calls))
             .child(div().flex_1())
             .child(v_flex().gap_2().child(network).child(settings).child(profile))
             .into_any_element()

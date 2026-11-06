@@ -33,7 +33,6 @@ impl RootLayout {
                     .active_chat()
                     .map(|c| c.title.strip_prefix("🔒 ").unwrap_or(&c.title).to_string()),
                 crate::app::routes::AppPage::Network => Some("P2P Сеть".to_string()),
-                crate::app::routes::AppPage::Vault => Some("Медиатека".to_string()),
                 crate::app::routes::AppPage::Calls => Some("Звонки".to_string()),
                 crate::app::routes::AppPage::Settings => Some("Настройки".to_string()),
             }

@@ -17,6 +17,7 @@ pub struct GroupInfoView {
     pub contacts: Vec<ContactRecord>,
     pub online_set: HashSet<EndpointId>,
     pub my_id: Option<EndpointId>,
+    pub media: Option<gpui::Entity<super::SharedMediaView>>,
     pub focus_handle: FocusHandle,
 }
 
@@ -28,7 +29,7 @@ impl GroupInfoView {
         my_id: Option<EndpointId>,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self { chat, contacts, online_set, my_id, focus_handle: cx.focus_handle() }
+        Self { chat, contacts, online_set, my_id, media: None, focus_handle: cx.focus_handle() }
     }
 }
 
@@ -177,5 +178,6 @@ impl Render for GroupInfoView {
                             )
                     }))),
             )
+            .when_some(self.media.clone(), |el, media| el.child(media))
     }
 }

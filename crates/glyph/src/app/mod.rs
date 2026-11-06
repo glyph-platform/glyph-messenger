@@ -184,6 +184,7 @@ impl Render for GlyphApp {
                 }
                 if !this.store.inspector_stack.is_empty() {
                     this.store.inspector_stack.clear(cx);
+                    this.focus_workspace_conversation(window, cx);
                     return;
                 }
                 if this.state().current_page != AppPage::Chats {
@@ -210,6 +211,7 @@ impl Render for GlyphApp {
                 }
                 if !this.store.inspector_stack.is_empty() {
                     this.store.inspector_stack.clear(cx);
+                    this.focus_workspace_conversation(window, cx);
                     return;
                 }
                 if this.state().current_page != AppPage::Chats {
@@ -261,7 +263,6 @@ impl Render for GlyphApp {
                                 self.render_main_layout(window, cx).into_any_element()
                             }
                             AppPage::Network => self.render_network_page(window, cx),
-                            AppPage::Vault => self.render_vault_page(window, cx),
                             AppPage::Calls => self.render_calls_page(window, cx),
                             AppPage::Settings => {
                                 self.render_settings_page(window, cx).into_any_element()

@@ -1,4 +1,5 @@
 pub mod app_ext;
+mod file_actions;
 pub mod group_info;
 pub mod peer_profile;
 pub mod shared_media;
@@ -35,7 +36,7 @@ impl InspectorHost {
         match self {
             Self::PeerProfile { .. } => "Информация о контакте",
             Self::GroupInfo { .. } => "Информация о группе",
-            Self::SharedMedia { .. } => "Общие медиафайлы",
+            Self::SharedMedia { .. } => "Совместный просмотр",
         }
     }
 }

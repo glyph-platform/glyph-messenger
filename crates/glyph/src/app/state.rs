@@ -14,7 +14,6 @@ use crate::call_window::CallViewModel;
 /// GlyphApp is the root GPUI view that hosts the MVI Store and renders the top-level application.
 pub struct GlyphApp {
     pub(crate) store: Store,
-    pub(crate) vault: gpui::Entity<crate::app::features::vault::VaultFeature>,
     pub(crate) contacts_panel: crate::app::features::chat_list::contacts::ContactsPanel,
     pub(crate) workspace_sidebar_open: bool,
     pub(crate) navigation_expanded: Option<bool>,
@@ -128,10 +127,8 @@ impl GlyphApp {
         let store =
             Store::new(queries, state, commands, search, call_model, sidebar, subscriptions);
 
-        let vault = cx.new(|cx| crate::app::features::vault::VaultFeature::new(window, cx));
         let mut app = Self {
             store,
-            vault,
             contacts_panel: crate::app::features::chat_list::contacts::ContactsPanel::new(
                 window, cx,
             ),
@@ -204,7 +201,6 @@ impl GlyphApp {
         }
 
         self.sync_sidebar_state(cx);
-        self.sync_vault(cx);
 
         cx.notify();
     }
@@ -231,7 +227,6 @@ impl GlyphApp {
         }
 
         self.sync_sidebar_state(cx);
-        self.sync_vault(cx);
 
         cx.notify();
     }

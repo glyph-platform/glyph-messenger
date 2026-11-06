@@ -4,7 +4,6 @@ pub mod chat_room;
 pub mod inspector;
 pub mod network;
 pub mod settings;
-pub mod vault;
 
 #[allow(unused_imports)]
 pub use calls as call;

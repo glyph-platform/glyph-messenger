@@ -289,8 +289,9 @@ impl ChatRoomFeature {
                         Button::new("btn-chat-media")
                             .outline()
                             .pill()
-                            .label("Медиа")
-                            .tooltip("Общие медиафайлы")
+                            .label("Смотреть вместе")
+                            .accessibility_label("Совместный просмотр")
+                            .tooltip("Совместный просмотр")
                             .on_click({
                                 let view = view.clone();
                                 move |_, _, cx| {
@@ -364,7 +365,7 @@ impl ChatRoomFeature {
 
                                     let v_media = view.clone();
                                     m = m.item(
-                                        PopupMenuItem::new("Общие медиафайлы")
+                                        PopupMenuItem::new("Совместный просмотр")
                                             .icon(IconName::Image)
                                             .on_click(move |_, _, cx| {
                                                 v_media.update(cx, |this, cx| {

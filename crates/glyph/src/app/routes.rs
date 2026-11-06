@@ -7,7 +7,6 @@ pub enum AppPage {
     #[default]
     Chats,
     Network,
-    Vault,
     Calls,
     Settings,
 }
@@ -18,7 +17,6 @@ impl AppPage {
         match self {
             Self::Chats => "Чаты",
             Self::Network => "P2P Сеть",
-            Self::Vault => "Медиатека",
             Self::Calls => "Звонки",
             Self::Settings => "Настройки",
         }

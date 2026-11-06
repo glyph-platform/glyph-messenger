@@ -20,6 +20,7 @@ pub struct PeerProfileView {
     pub relay_url: Option<String>,
     pub presence: PresenceStatus,
     pub last_seen_ms: u64,
+    pub media: Option<gpui::Entity<super::SharedMediaView>>,
     pub focus_handle: FocusHandle,
 }
 
@@ -51,6 +52,7 @@ impl PeerProfileView {
             relay_url,
             presence,
             last_seen_ms,
+            media: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -253,5 +255,6 @@ impl Render for PeerProfileView {
                         })),
                 )
             })
+            .when_some(self.media.clone(), |el, media| el.child(media))
     }
 }

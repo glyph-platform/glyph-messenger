@@ -22,7 +22,14 @@ pub struct SharedMediaItem {
     pub sender: glyph_core::EndpointId,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MediaViewMode {
+    Attachments,
+    WatchTogether,
+}
+
 pub struct SharedMediaView {
+    pub mode: MediaViewMode,
     pub chat_id: glyph_core::ChatId,
     pub can_control: bool,
     pub can_invite: bool,
@@ -41,6 +48,7 @@ impl SharedMediaView {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            mode: MediaViewMode::WatchTogether,
             chat_id,
             can_control,
             can_invite,
@@ -61,20 +69,25 @@ impl NavFocusable for SharedMediaView {
 
 impl Render for SharedMediaView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.media_items.is_empty() {
+        let watching = self.mode == MediaViewMode::WatchTogether;
+        let items: Vec<_> = self
+            .media_items
+            .iter()
+            .filter(|item| !watching || is_playable(std::path::Path::new(&item.name), &item.mime))
+            .collect();
+        if items.is_empty() {
             v_flex()
-                .size_full()
+                .w_full()
                 .items_center()
                 .justify_center()
                 .p_6()
                 .gap_2()
                 .child(Icon::new(IconName::Image).size_8().text_color(cx.theme().muted_foreground))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Нет общих медиафайлов"),
-                )
+                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(if watching {
+                    "Нет аудио и видео для просмотра"
+                } else {
+                    "Нет вложений"
+                }))
                 .child(
                     div()
                         .text_xs()
@@ -97,11 +110,11 @@ impl Render for SharedMediaView {
                 .collect::<Vec<_>>();
             let chat_id = self.chat_id;
             let commands = self.commands.clone();
-            let can_control = self.can_control;
-            let can_invite = self.can_invite;
+            let can_control = watching && self.can_control;
+            let can_invite = watching && self.can_invite;
             v_flex()
-                .w_full()
-                .p_4()
+                    .w_full()
+                .when(watching, |el| el.p_4())
                 .gap_2()
                 .child(
                     v_flex()
@@ -112,16 +125,20 @@ impl Render for SharedMediaView {
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child("Плейлист аудио и видео"),
+                                .child(if watching { "Выберите аудио или видео" } else { "Медиа и файлы" }),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!("{} файлов в очереди", playlist.len())),
+                                .child(if watching {
+                                    if can_control { "Выберите файл для воспроизведения всем.".to_string() }
+                                    else if can_invite { "Выберите файл и пригласите собеседника.".to_string() }
+                                    else { "Для совместного просмотра начните звонок в этой беседе или завершите другую сессию.".to_string() }
+                                } else { format!("Вложений: {}", items.len()) }),
                         ),
                 )
-                .children(self.media_items.iter().map(|item| {
+                .children(items.into_iter().map(|item| {
                     let file_name = item.name.clone();
                     let file_path = item.path.clone();
                     let media_hash = item.hash;
@@ -142,6 +159,7 @@ impl Render for SharedMediaView {
                     );
 
                     div()
+                        .id(format!("media-row-{id}"))
                         .w_full()
                         .p_2()
                         .rounded(cx.theme().radius)
@@ -166,13 +184,24 @@ impl Render for SharedMediaView {
                                         .text_ellipsis()
                                         .child(file_name.clone()),
                                 )
-                                .child(if let Some(path) = file_path {
+                                .when(!watching && file_path.is_some(), |el| {
+                                    let path = file_path.clone().unwrap();
+                                    el.child(Button::new(format!("open-{id}"))
+                                        .outline().small().label("Открыть")
+                                        .on_click(move |_, window, cx| {
+                                            use lawn_ui::WindowExt;
+                                            if open::that_detached(&path).is_err() {
+                                                window.push_notification("Не удалось открыть файл", cx);
+                                            }
+                                        }))
+                                })
+                                .when(!watching || file_path.is_none(), |el| el.child(if let Some(path) = file_path {
                                     Button::new(format!("save-{id}"))
                                         .ghost()
                                         .small()
                                         .label("Сохранить как…")
                                         .on_click(move |_, window, cx| {
-                                            crate::app::features::vault::save_file(
+                                            super::file_actions::save_file(
                                                 file_name.clone(),
                                                 path.clone(),
                                                 window,
@@ -201,7 +230,7 @@ impl Render for SharedMediaView {
                                                 cx,
                                             );
                                         })
-                                })
+                                }))
                                 .when(playlist_index.is_some() && can_control, |el| {
                                     let playlist = playlist.clone();
                                     let commands = commands.clone();
@@ -236,7 +265,7 @@ impl Render for SharedMediaView {
                                             div().child(
                                                 Button::new(id)
                                                     .outline()
-                                                    .label("Пригласить послушать")
+                                                    .label("Пригласить смотреть вместе")
                                                     .on_click(move |_, _, _| {
                                                         let _ = commands.try_send(
                                                             AppCommand::InviteSharedMedia {
